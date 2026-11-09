@@ -1,0 +1,29 @@
+import { requestLoginCode, verifyLoginCode, endSession } from '../services/auth.js';
+import { SESSION_COOKIE } from '../constants.js';
+
+export default async function authRoutes(app) {
+  const { ctx } = app;
+  const strict = { config: { rateLimit: { max: 10, timeWindow: '10 minutes' } } };
+
+  app.post('/request-code', strict, async (req) => {
+    await requestLoginCode(ctx, req.body?.email);
+    return { ok: true };
+  });
+
+  app.post('/verify', strict, async (req, reply) => {
+    const { token, user, created } = await verifyLoginCode(ctx, {
+      email: req.body?.email, code: req.body?.code, ref: req.body?.ref,
+    });
+    reply.setCookie(SESSION_COOKIE, token, {
+      path: '/', httpOnly: true, sameSite: 'lax', secure: ctx.cfg.isProd,
+      maxAge: ctx.cfg.sessionDays * 86_400,
+    });
+    return { ok: true, created, needsUsername: !user.username };
+  });
+
+  app.post('/logout', async (req, reply) => {
+    await endSession(ctx.db, req.cookies[SESSION_COOKIE]);
+    reply.clearCookie(SESSION_COOKIE, { path: '/' });
+    return { ok: true };
+  });
+}

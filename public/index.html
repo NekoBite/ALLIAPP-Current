@@ -1,0 +1,228 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>ALLI Run</title>
+<meta name="theme-color" content="#0A0605">
+<style>
+  :root {
+    --bg: #0A0605; --panel: #15100E; --line: #2A201C; --text: #F4EDEA; --muted: #A39690;
+    --red: #E24522; --red-hot: #FF6A3D; --green: #3FCB7E; --amber: #F2B441;
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--bg); color: var(--text); font: 16px/1.5 system-ui, -apple-system, "Segoe UI", sans-serif; }
+  main { max-width: 480px; margin: 0 auto; padding: 24px 16px 48px; }
+  h1 { font-size: 24px; margin: 0 0 4px; } h1 span { color: var(--red); }
+  h2 { font-size: 15px; text-transform: uppercase; letter-spacing: .06em; color: var(--muted); margin: 0 0 10px; }
+  .sub { color: var(--muted); margin: 0 0 24px; }
+  .card { background: var(--panel); border: 1px solid var(--line); border-radius: 14px; padding: 18px; margin-bottom: 14px; }
+  label { display: block; font-size: 14px; color: var(--muted); margin-bottom: 6px; }
+  input { width: 100%; padding: 12px 14px; border-radius: 10px; border: 1px solid var(--line); background: #0F0A09; color: var(--text); font-size: 16px; }
+  button { width: 100%; padding: 13px; border: 0; border-radius: 10px; background: var(--red); color: #fff; font-weight: 600; font-size: 16px; margin-top: 12px; cursor: pointer; }
+  button:hover { background: var(--red-hot); } button:disabled { opacity: .5; cursor: default; }
+  button.ghost { background: transparent; border: 1px solid var(--line); color: var(--text); }
+  .row { display: flex; justify-content: space-between; gap: 12px; padding: 6px 0; }
+  .row b { font-variant-numeric: tabular-nums; }
+  .big { font-size: 32px; font-weight: 700; font-variant-numeric: tabular-nums; }
+  .mono { font-family: ui-monospace, Menlo, monospace; font-size: 13px; word-break: break-all; background: #0F0A09; padding: 10px; border-radius: 8px; border: 1px solid var(--line); }
+  .pill { display: inline-block; padding: 2px 10px; border-radius: 99px; font-size: 13px; font-weight: 600; }
+  .on { background: rgba(63,203,126,.15); color: var(--green); } .off { background: rgba(242,180,65,.15); color: var(--amber); }
+  .msg { min-height: 1.5em; font-size: 14px; margin-top: 10px; } .err { color: var(--red-hot); } .ok { color: var(--green); }
+  .note { font-size: 13px; color: var(--muted); }
+  table { width: 100%; border-collapse: collapse; font-size: 14px; } td { padding: 6px 0; border-bottom: 1px solid var(--line); }
+  td:last-child { text-align: right; font-variant-numeric: tabular-nums; }
+  [hidden] { display: none !important; }
+</style>
+</head>
+<body>
+<main>
+  <h1>ALLI <span>Run</span></h1>
+  <p class="sub" id="tagline">Sign in with your email to continue.</p>
+
+  <!-- Sign in -->
+  <section id="v-login" hidden>
+    <div class="card" id="ref-card" hidden><span class="note">Invited by</span> <b id="ref-name"></b></div>
+    <div class="card">
+      <form id="f-email">
+        <label for="email">Email</label>
+        <input id="email" type="email" autocomplete="email" required>
+        <button>Send code</button>
+      </form>
+      <form id="f-code" hidden>
+        <label for="code">6-digit code sent to <b id="code-to"></b></label>
+        <input id="code" inputmode="numeric" autocomplete="one-time-code" pattern="\d{6}" maxlength="6" required>
+        <button>Sign in</button>
+        <button type="button" class="ghost" id="b-back">Use a different email</button>
+      </form>
+      <div class="msg" id="m-login"></div>
+    </div>
+  </section>
+
+  <!-- Choose username -->
+  <section id="v-username" hidden>
+    <div class="card">
+      <h2>Pick your username</h2>
+      <p class="note">People you invite will see this name. It can't be changed later.</p>
+      <form id="f-username">
+        <input id="username" maxlength="20" placeholder="3–20 letters, numbers or _" required>
+        <button>Save username</button>
+      </form>
+      <div class="msg" id="m-username"></div>
+    </div>
+  </section>
+
+  <!-- Dashboard -->
+  <section id="v-home" hidden>
+    <div class="card">
+      <h2>Balance</h2>
+      <div class="big"><span id="balance">0</span> <span class="note">USDT</span></div>
+    </div>
+
+    <div class="card">
+      <h2>Membership</h2>
+      <div class="row"><span>Status</span><span id="m-status"></span></div>
+      <div class="row"><span>Expires</span><b id="m-expires">—</b></div>
+      <div class="row"><span>Run cycles</span><b id="m-cycles">0</b></div>
+      <button id="b-buy"></button>
+      <div class="msg" id="m-buy"></div>
+    </div>
+
+    <div class="card">
+      <h2>Deposit USDT</h2>
+      <p class="note">Send <b>USDT on BNB Smart Chain (BEP-20)</b> only. Other tokens or networks will be lost.</p>
+      <div class="mono" id="deposit">—</div>
+      <button class="ghost" data-copy="deposit" data-label="Copy address">Copy address</button>
+      <p class="note">Deposits appear about 1 minute after the transfer confirms.</p>
+    </div>
+
+    <div class="card">
+      <h2>Your invite link</h2>
+      <div class="mono" id="reflink">—</div>
+      <button class="ghost" data-copy="reflink" data-label="Copy link">Copy link</button>
+    </div>
+
+    <div class="card">
+      <h2>Your team</h2>
+      <table id="team"></table>
+    </div>
+
+    <div class="card">
+      <h2>History</h2>
+      <table id="history"></table>
+    </div>
+
+    <button class="ghost" id="b-logout">Sign out</button>
+  </section>
+</main>
+
+<script>
+const $ = (id) => document.getElementById(id);
+const show = (id) => { for (const v of ['v-login', 'v-username', 'v-home']) $(v).hidden = v !== id; };
+const fmt = (n) => Number(n).toLocaleString(undefined, { maximumFractionDigits: 2 });
+const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+
+async function api(path, opts = {}) {
+  const res = await fetch(path, {
+    method: opts.method || 'GET',
+    // Only declare JSON when there is a body: Fastify rejects an empty body sent as JSON.
+    headers: { ...(opts.body ? { 'content-type': 'application/json' } : {}), ...(opts.headers || {}) },
+    body: opts.body ? JSON.stringify(opts.body) : undefined,
+    credentials: 'same-origin',
+  });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) throw Object.assign(new Error(data.error || 'Request failed'), { status: res.status });
+  return data;
+}
+function say(el, text, cls = 'err') { $(el).className = `msg ${cls}`; $(el).textContent = text; }
+
+// Referral: /r/<username> is remembered until sign-up.
+const refMatch = location.pathname.match(/^\/r\/([A-Za-z0-9_]{3,20})$/);
+try { if (refMatch) localStorage.setItem('ref', refMatch[1]); } catch {}
+const getRef = () => { try { return localStorage.getItem('ref') || refMatch?.[1] || null; } catch { return refMatch?.[1] || null; } };
+
+let email = '';
+$('f-email').onsubmit = async (e) => {
+  e.preventDefault();
+  email = $('email').value.trim();
+  try {
+    await api('/api/auth/request-code', { method: 'POST', body: { email } });
+    $('code-to').textContent = email; $('f-email').hidden = true; $('f-code').hidden = false;
+    say('m-login', ''); $('code').focus();
+  } catch (err) { say('m-login', err.message); }
+};
+$('b-back').onclick = () => { $('f-code').hidden = true; $('f-email').hidden = false; say('m-login', ''); };
+$('f-code').onsubmit = async (e) => {
+  e.preventDefault();
+  try {
+    await api('/api/auth/verify', { method: 'POST', body: { email, code: $('code').value.trim(), ref: getRef() } });
+    try { localStorage.removeItem('ref'); } catch {}
+    if (refMatch) history.replaceState(null, '', '/');
+    load();
+  } catch (err) { say('m-login', err.message); }
+};
+
+$('f-username').onsubmit = async (e) => {
+  e.preventDefault();
+  try { await api('/api/me/username', { method: 'PUT', body: { username: $('username').value.trim() } }); load(); }
+  catch (err) { say('m-username', err.message); }
+};
+
+$('b-buy').onclick = async () => {
+  const btn = $('b-buy'); btn.disabled = true;
+  try {
+    const r = await api('/api/me/membership', { method: 'POST', headers: { 'idempotency-key': crypto.randomUUID() } });
+    say('m-buy', `Done. Membership active until ${new Date(r.membershipExpiresAt).toLocaleDateString()}.`, 'ok');
+    await load();
+  } catch (err) {
+    say('m-buy', err.status === 402 ? 'Not enough USDT. Deposit to the address below first.' : err.message);
+  } finally { btn.disabled = false; }
+};
+
+document.querySelectorAll('[data-copy]').forEach((b) => b.onclick = async () => {
+  try {
+    await navigator.clipboard.writeText($(b.dataset.copy).textContent);
+    b.textContent = 'Copied';
+    setTimeout(() => { b.textContent = b.dataset.label; }, 1500);
+  } catch {}
+});
+$('b-logout').onclick = async () => { await api('/api/auth/logout', { method: 'POST' }); location.href = '/'; };
+
+const KIND = { deposit: 'Deposit', membership_purchase: 'Membership', commission: 'Commission', withdrawal: 'Withdrawal', withdrawal_reversal: 'Withdrawal returned', adjustment: 'Adjustment' };
+
+async function load() {
+  let me;
+  try { me = await api('/api/me'); } catch (err) {
+    if (err.status !== 401) say('m-login', err.message);
+    const ref = getRef();
+    $('ref-card').hidden = !ref; $('ref-name').textContent = ref || '';
+    show('v-login'); return;
+  }
+  $('tagline').textContent = me.username ? `Signed in as ${me.username}` : me.email;
+  if (!me.username) { show('v-username'); return; }
+
+  $('balance').textContent = fmt(me.balance);
+  $('m-status').innerHTML = me.membership.active ? '<span class="pill on">Active</span>' : '<span class="pill off">Inactive</span>';
+  $('m-expires').textContent = me.membership.expiresAt ? new Date(me.membership.expiresAt).toLocaleDateString() : '—';
+  $('m-cycles').textContent = me.runCycles;
+  $('b-buy').textContent = `${me.membership.active ? 'Extend' : 'Buy'} membership · ${fmt(me.membershipPrice)} USDT`;
+  $('deposit').textContent = me.depositAddress || 'Not available yet';
+  $('reflink').textContent = me.referralLink;
+
+  const [team, tx] = await Promise.all([api('/api/me/downline'), api('/api/me/transactions')]);
+  $('team').innerHTML = team.members.length
+    ? team.members.map((m) => `<tr><td>Gen ${m.generation} · ${esc(m.username || '(no username yet)')}</td><td>${m.active ? '<span class="pill on">Active</span>' : '<span class="pill off">Inactive</span>'}</td></tr>`).join('')
+    : '<tr><td class="note">No one yet. Share your invite link.</td><td></td></tr>';
+  $('history').innerHTML = tx.length
+    ? tx.map((r) => {
+        let label = KIND[r.kind] || esc(r.kind);
+        if (r.kind === 'commission') label += ` · Gen ${r.generation} · ${esc(r.from_username || '')}`;
+        return `<tr><td>${label}<br><span class="note">${new Date(r.created_at).toLocaleString()}</span></td><td>${Number(r.amount) > 0 ? '+' : ''}${fmt(r.amount)}</td></tr>`;
+      }).join('')
+    : '<tr><td class="note">No transactions yet.</td><td></td></tr>';
+  show('v-home');
+}
+load();
+</script>
+</body>
+</html>

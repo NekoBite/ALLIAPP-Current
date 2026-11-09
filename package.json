@@ -1,0 +1,28 @@
+{
+  "name": "allirun-app",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "ALLI Run web app backend: email-code login, referral tree, custodial USDT balances, memberships and commissions.",
+  "engines": {
+    "node": ">=22"
+  },
+  "scripts": {
+    "start": "node src/server.js",
+    "worker:deposits": "node src/workers/deposits.js",
+    "migrate": "node src/migrate.js",
+    "make-superadmin": "node scripts/make-superadmin.js",
+    "set-initial-treasury": "node scripts/set-initial-treasury.js",
+    "test": "node --test --test-concurrency=1 test/*.test.js"
+  },
+  "dependencies": {
+    "@fastify/cookie": "^11.1.5",
+    "@fastify/rate-limit": "^11.2.2",
+    "@fastify/static": "^10.1.10",
+    "dotenv": "^18.0.10",
+    "ethers": "^6.17.0",
+    "fastify": "^5.12.8",
+    "mysql2": "^3.24.6",
+    "nodemailer": "^10.4.0"
+  }
+}
