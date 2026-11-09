@@ -1,0 +1,67 @@
+import { setUsername, isActiveMember, getUser } from '../services/users.js';
+import { balanceOf } from '../services/ledger.js';
+import { buyMembership } from '../services/purchase.js';
+import { downline } from '../services/referral.js';
+import { currentSettings } from '../services/settings.js';
+
+export default async function meRoutes(app) {
+  const { ctx } = app;
+  app.addHook('preHandler', app.requireUser);
+
+  app.get('/', async (req) => {
+    const u = req.user;
+    const { config } = await currentSettings(ctx.db);
+    let sponsor = null;
+    if (u.sponsor_id) sponsor = (await getUser(ctx.db, u.sponsor_id))?.username ?? null;
+    return {
+      email: u.email,
+      username: u.username,
+      role: u.role,
+      sponsor,
+      balance: await balanceOf(ctx.db, u.id),
+      depositAddress: u.deposit_address,
+      membership: { active: isActiveMember(u), expiresAt: u.membership_expires_at },
+      runCycles: u.run_cycles,
+      referralLink: u.username ? `${ctx.cfg.publicUrl}/r/${u.username}` : null,
+      membershipPrice: config.membershipPrice,
+      membershipDays: config.membershipDays,
+    };
+  });
+
+  app.put('/username', async (req) => {
+    return { username: await setUsername(ctx.db, req.user.id, req.body?.username) };
+  });
+
+  app.post('/membership', { config: { rateLimit: { max: 10, timeWindow: '1 minute' } } }, async (req) => {
+    const key = req.headers['idempotency-key'];
+    return buyMembership(ctx.db, {
+      userId: req.user.id,
+      idempotencyKey: typeof key === 'string' && key.length <= 64 ? key : null,
+    });
+  });
+
+  app.get('/downline', async (req) => {
+    const { config } = await currentSettings(ctx.db);
+    const depth = Math.max(1, config.commissionLevels.length);
+    const members = await downline(ctx.db, req.user.id, depth);
+    return {
+      generations: depth,
+      members: members.map(({ id, ...m }) => m), // no internal ids or emails to members
+    };
+  });
+
+  app.get('/transactions', async (req) => {
+    const [rows] = await ctx.db.query(
+      `SELECT l.id, l.amount, l.kind, l.created_at,
+              c.generation, buyer.username AS from_username, d.tx_hash
+         FROM ledger_entries l
+         LEFT JOIN commissions c ON l.kind = 'commission' AND c.purchase_id = l.ref_id AND c.beneficiary_id = l.user_id
+         LEFT JOIN purchases p ON p.id = c.purchase_id
+         LEFT JOIN users buyer ON buyer.id = p.user_id
+         LEFT JOIN deposits d ON l.ref_type = 'deposit' AND d.id = l.ref_id
+        WHERE l.user_id = ? ORDER BY l.id DESC LIMIT 100`,
+      [req.user.id],
+    );
+    return rows;
+  });
+}

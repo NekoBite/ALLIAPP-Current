@@ -1,0 +1,90 @@
+import { toUnits, fromUnits } from '../lib/money.js';
+import { audit } from './audit.js';
+
+export class ValidationError extends Error {
+  constructor(message) { super(message); this.statusCode = 400; }
+}
+
+const MAX_LEVELS = 20;
+
+function parseJson(v) {
+  return typeof v === 'string' ? JSON.parse(v) : v;
+}
+
+/** Latest settings version: { id, config, createdAt }. */
+export async function currentSettings(db, { forUpdate = false } = {}) {
+  const [rows] = await db.query(
+    `SELECT id, config, created_at FROM config_versions ORDER BY id DESC LIMIT 1${forUpdate ? ' FOR UPDATE' : ''}`,
+  );
+  if (!rows.length) throw new Error('No settings found — run migrations');
+  return { id: rows[0].id, config: parseJson(rows[0].config), createdAt: rows[0].created_at };
+}
+
+/**
+ * Commission for one level on a given price, in base units.
+ * percent: value is a percentage of the price ("10" = 10%, "2.5" = 2.5%).
+ * fixed:   value is a USDT amount.
+ */
+export function levelAmount(level, priceUnits) {
+  const v = toUnits(level.value);
+  if (level.type === 'fixed') return v;
+  // price * pct / 100, with pct carried at 18 decimals.
+  return (priceUnits * v) / (100n * 10n ** 18n);
+}
+
+/** Throws ValidationError unless cfg is a complete, safe settings object. Returns a normalised copy. */
+export function validateSettings(cfg) {
+  if (!cfg || typeof cfg !== 'object') throw new ValidationError('Settings must be an object');
+  const out = {};
+
+  let price;
+  try { price = toUnits(cfg.membershipPrice); } catch { throw new ValidationError('membershipPrice must be a number'); }
+  if (price <= 0n) throw new ValidationError('membershipPrice must be greater than 0');
+  out.membershipPrice = fromUnits(price);
+
+  for (const key of ['membershipDays', 'runCyclesPerMembership']) {
+    const n = cfg[key];
+    if (!Number.isInteger(n) || n < 0 || n > 3650) throw new ValidationError(`${key} must be a whole number between 0 and 3650`);
+    out[key] = n;
+  }
+  if (out.membershipDays === 0) throw new ValidationError('membershipDays must be at least 1');
+
+  out.requireActiveMembership = cfg.requireActiveMembership !== false;
+
+  if (!Array.isArray(cfg.commissionLevels)) throw new ValidationError('commissionLevels must be a list');
+  if (cfg.commissionLevels.length > MAX_LEVELS) throw new ValidationError(`At most ${MAX_LEVELS} commission levels`);
+  let total = 0n;
+  out.commissionLevels = cfg.commissionLevels.map((lvl, i) => {
+    const gen = i + 1;
+    if (!lvl || !['percent', 'fixed'].includes(lvl.type)) throw new ValidationError(`Gen ${gen}: type must be "percent" or "fixed"`);
+    let v;
+    try { v = toUnits(lvl.value); } catch { throw new ValidationError(`Gen ${gen}: value must be a number`); }
+    if (v < 0n) throw new ValidationError(`Gen ${gen}: value cannot be negative`);
+    if (lvl.type === 'percent' && v > toUnits('100')) throw new ValidationError(`Gen ${gen}: percent cannot exceed 100`);
+    const norm = { type: lvl.type, value: fromUnits(v) };
+    total += levelAmount(norm, price);
+    return norm;
+  });
+
+  // The guard that matters most: one typo must never let the system pay out more than it collected.
+  if (total > price) {
+    throw new ValidationError(
+      `Total commission (${fromUnits(total)} USDT) exceeds the membership price (${fromUnits(price)} USDT)`,
+    );
+  }
+  return out;
+}
+
+export async function saveSettings(db, { config, actorId, note = null, ip = null }) {
+  const normalised = validateSettings(config);
+  const before = await currentSettings(db);
+  const [res] = await db.query(
+    'INSERT INTO config_versions (config, created_by, note) VALUES (?, ?, ?)',
+    [JSON.stringify(normalised), actorId, note],
+  );
+  await audit(db, {
+    actorId, ip, action: 'settings.update',
+    details: { versionId: res.insertId, before: before.config, after: normalised, note },
+  });
+  return { id: res.insertId, config: normalised };
+}

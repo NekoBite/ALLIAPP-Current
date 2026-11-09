@@ -1,0 +1,158 @@
+import { test, before, after } from 'node:test';
+import assert from 'node:assert/strict';
+import { setup, makeUser, balance, login } from './helpers.js';
+import { buyMembership } from '../src/services/purchase.js';
+import { saveSettings, validateSettings, currentSettings } from '../src/services/settings.js';
+import { post } from '../src/services/ledger.js';
+import { withTx } from '../src/db.js';
+import { toUnits } from '../src/lib/money.js';
+
+let t;
+before(async () => {
+  t = await setup();
+  // 10% / 5% / 3% / 2% of 25 USDT = 2.5 / 1.25 / 0.75 / 0.5
+  await saveSettings(t.db, {
+    actorId: null,
+    config: {
+      membershipPrice: '25', membershipDays: 30, runCyclesPerMembership: 1, requireActiveMembership: true,
+      commissionLevels: [
+        { type: 'percent', value: '10' }, { type: 'percent', value: '5' },
+        { type: 'percent', value: '3' }, { type: 'percent', value: '2' },
+      ],
+    },
+  });
+});
+after(async () => { await t.close(); });
+
+/** g5 <- g4 <- g3 <- g2 <- g1 <- buyer ; returns ids */
+async function chain(prefix, { inactive = [] } = {}) {
+  const ids = {};
+  let sponsor = null;
+  for (const name of ['g5', 'g4', 'g3', 'g2', 'g1']) {
+    ids[name] = await makeUser(t, {
+      email: `${prefix}${name}@x.com`, username: `${prefix}${name}`, sponsorId: sponsor,
+      activeDays: inactive.includes(name) ? -1 : 30,
+    });
+    sponsor = ids[name];
+  }
+  ids.buyer = await makeUser(t, { email: `${prefix}buyer@x.com`, username: `${prefix}buyer`, sponsorId: sponsor, balance: '30' });
+  return ids;
+}
+
+test('pays 4 generations instantly, stops at gen 4, and debits the buyer', async () => {
+  const ids = await chain('a');
+  const r = await buyMembership(t.db, { userId: ids.buyer });
+  assert.deepEqual(r.commissions.map((c) => [c.generation, c.amount]), [[1, '2.5'], [2, '1.25'], [3, '0.75'], [4, '0.5']]);
+
+  assert.equal(await balance(t, ids.buyer), '5.000000000000000000');
+  assert.equal(await balance(t, ids.g1), '2.500000000000000000');
+  assert.equal(await balance(t, ids.g4), '0.500000000000000000');
+  assert.equal(await balance(t, ids.g5), '0.000000000000000000', 'gen 5 earns nothing');
+
+  const [[u]] = await t.db.query('SELECT run_cycles, membership_expires_at FROM users WHERE id = ?', [ids.buyer]);
+  assert.equal(u.run_cycles, 1);
+  assert.ok(new Date(u.membership_expires_at) > new Date(Date.now() + 29 * 86_400_000));
+});
+
+test('a lapsed sponsor is skipped and their share is not passed up', async () => {
+  const ids = await chain('b', { inactive: ['g2'] });
+  const r = await buyMembership(t.db, { userId: ids.buyer });
+  assert.deepEqual(r.commissions.map((c) => c.generation), [1, 3, 4]);
+  assert.equal(await balance(t, ids.g2), '0.000000000000000000');
+  assert.equal(await balance(t, ids.g5), '0.000000000000000000');
+});
+
+test('membership time and run cycles stack on renewal', async () => {
+  const ids = await chain('c');
+  await buyMembership(t.db, { userId: ids.buyer });
+  await withTx(t.db, (conn) => post(conn, { userId: ids.buyer, amount: toUnits('25'), kind: 'adjustment' }));
+  await buyMembership(t.db, { userId: ids.buyer });
+  const [[u]] = await t.db.query('SELECT run_cycles, membership_expires_at FROM users WHERE id = ?', [ids.buyer]);
+  assert.equal(u.run_cycles, 2);
+  assert.ok(new Date(u.membership_expires_at) > new Date(Date.now() + 59 * 86_400_000));
+});
+
+test('insufficient balance changes nothing', async () => {
+  const sponsor = await makeUser(t, { email: 'd-s@x.com', username: 'd_s', activeDays: 30 });
+  const poor = await makeUser(t, { email: 'd-p@x.com', username: 'd_p', sponsorId: sponsor, balance: '24.99' });
+  await assert.rejects(buyMembership(t.db, { userId: poor }), (e) => e.statusCode === 402);
+  assert.equal(await balance(t, poor), '24.990000000000000000');
+  assert.equal(await balance(t, sponsor), '0.000000000000000000');
+  const [[{ n }]] = await t.db.query('SELECT COUNT(*) AS n FROM purchases WHERE user_id = ?', [poor]);
+  assert.equal(n, 0);
+});
+
+test('concurrent purchases cannot overspend', async () => {
+  const buyer = await makeUser(t, { email: 'e@x.com', username: 'e_buyer', balance: '30' });
+  const results = await Promise.allSettled([1, 2, 3].map(() => buyMembership(t.db, { userId: buyer })));
+  assert.equal(results.filter((r) => r.status === 'fulfilled').length, 1);
+  assert.equal(await balance(t, buyer), '5.000000000000000000');
+});
+
+test('the same idempotency key buys only once', async () => {
+  const buyer = await makeUser(t, { email: 'f@x.com', username: 'f_buyer', balance: '100' });
+  const a = await buyMembership(t.db, { userId: buyer, idempotencyKey: 'k1' });
+  const b = await buyMembership(t.db, { userId: buyer, idempotencyKey: 'k1' });
+  assert.equal(b.duplicate, true);
+  assert.equal(b.purchaseId, a.purchaseId);
+  assert.equal(await balance(t, buyer), '75.000000000000000000');
+});
+
+test('ledger always matches balances', async () => {
+  const [rows] = await t.db.query(
+    `SELECT b.user_id FROM balances b LEFT JOIN (SELECT user_id, SUM(amount) s FROM ledger_entries GROUP BY user_id) l
+       ON l.user_id = b.user_id WHERE b.available <> COALESCE(l.s, 0)`,
+  );
+  assert.deepEqual(rows, []);
+});
+
+test('settings that would pay out more than the price are refused', () => {
+  const base = { membershipPrice: '25', membershipDays: 30, runCyclesPerMembership: 1 };
+  assert.throws(() => validateSettings({ ...base, commissionLevels: [{ type: 'percent', value: '60' }, { type: 'percent', value: '41' }] }), /exceeds/);
+  assert.throws(() => validateSettings({ ...base, commissionLevels: [{ type: 'fixed', value: '20' }, { type: 'fixed', value: '5.01' }] }), /exceeds/);
+  assert.throws(() => validateSettings({ ...base, commissionLevels: [{ type: 'percent', value: '-1' }] }), /negative/);
+  assert.throws(() => validateSettings({ ...base, membershipPrice: '0', commissionLevels: [] }), /greater than 0/);
+  const ok = validateSettings({ ...base, commissionLevels: [{ type: 'fixed', value: '5' }, { type: 'percent', value: '20' }] });
+  assert.equal(ok.commissionLevels.length, 2);
+});
+
+test('admin can change commission rates; past purchases keep the rate they used', async () => {
+  const adminId = await makeUser(t, { email: 'admin@x.com', username: 'boss' });
+  await t.db.query("UPDATE users SET role = 'admin' WHERE id = ?", [adminId]);
+  const { cookie } = await login(t, 'admin@x.com');
+
+  const before = await currentSettings(t.db);
+  const res = await t.app.inject({
+    method: 'PUT', url: '/api/admin/settings', headers: { cookie },
+    payload: { note: 'promo', config: { ...before.config, commissionLevels: [{ type: 'fixed', value: '5' }] } },
+  });
+  assert.equal(res.statusCode, 200, res.body);
+
+  const sponsor = await makeUser(t, { email: 'g-s@x.com', username: 'g_s', activeDays: 30 });
+  const buyer = await makeUser(t, { email: 'g-b@x.com', username: 'g_b', sponsorId: sponsor, balance: '25' });
+  const r = await buyMembership(t.db, { userId: buyer });
+  assert.deepEqual(r.commissions.map((c) => c.amount), ['5']);
+
+  const [[old]] = await t.db.query("SELECT rule FROM commissions WHERE generation = 1 ORDER BY id LIMIT 1");
+  assert.equal(old.rule, 'percent:10');
+
+  const [[a]] = await t.db.query("SELECT actor_id FROM audit_log WHERE action = 'settings.update' ORDER BY id DESC LIMIT 1");
+  assert.equal(a.actor_id, adminId);
+
+  const bad = await t.app.inject({
+    method: 'PUT', url: '/api/admin/settings', headers: { cookie },
+    payload: { config: { ...before.config, commissionLevels: [{ type: 'fixed', value: '26' }] } },
+  });
+  assert.equal(bad.statusCode, 400);
+});
+
+test('the downline lists generations 1-4 by username, without emails', async () => {
+  const [[top]] = await t.db.query("SELECT id FROM users WHERE username = 'ag5'");
+  await t.db.query("UPDATE users SET role = 'user' WHERE id = ?", [top.id]);
+  const { cookie } = await login(t, 'ag5@x.com');
+  const res = (await t.app.inject({ method: 'GET', url: '/api/me/downline', headers: { cookie } })).json();
+  // Settings now have 1 level (changed in the previous test), so depth follows the settings.
+  assert.equal(res.generations, 1);
+  assert.deepEqual(res.members.map((m) => [m.generation, m.username]), [[1, 'ag4']]);
+  assert.ok(!JSON.stringify(res).includes('@'));
+});
