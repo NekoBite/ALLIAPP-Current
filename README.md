@@ -19,7 +19,9 @@ Admin settings are versioned and audited. The treasury address is protected.
 | Usernames: self-chosen, unique ignoring case, set once | Done |
 | Per-user deposit address (HD-derived from an xpub; no keys on the server) | Done |
 | Deposit watcher: credits USDT transfers once, after confirmations | Done |
-| Buy membership from balance; time and run cycles stack | Done |
+| Buy membership from balance; time and run cycles stack (30 run cycles per membership) | Done |
+| Extra run cycles add-on: per-run price, monthly cap, commission on percent levels | Done |
+| Dashboard revenue = memberships + extra runs + withdrawal fees, shown per source | Done |
 | Commission paid instantly to N generations, configurable; lapsed members skipped | Done |
 | Admin API: prices, commission rates, durations; every change versioned and audited | Done |
 | Treasury change: superadmin, 2FA, wallet signature, 24 h delay, email alerts, cancel | Done |
@@ -46,6 +48,10 @@ Admin settings are versioned and audited. The treasury address is protected.
 
   Either all of it happens or none of it does. A balance can never go negative, even under
   double-clicks or concurrent requests.
+- **Extra run cycles** can be bought on top of an active membership. They cost `extraRunPrice`
+  per run (0.8333333 USDT, i.e. 25 USDT / 30), with at most `extraRunMaxPerMonth` per member per
+  calendar month. They pay commission on the **percent** levels only: a fixed 5 USDT level on a
+  0.83 USDT purchase would pay out more than the platform earned. Run cycles never expire.
 - **Commissions are credited instantly** to the sponsor's balance. No on-chain transfer happens
   per commission. Users move money out with withdrawals.
 - **Settings validation refuses** any configuration that would pay out more commission than the
@@ -156,7 +162,7 @@ Settings shape (`PUT /settings` with `{ "config": …, "note": "…" }`):
 {
   "membershipPrice": "25",
   "membershipDays": 30,
-  "runCyclesPerMembership": 1,
+  "runCyclesPerMembership": 30,
   "requireActiveMembership": true,
   "commissionLevels": [
     { "type": "percent", "value": "10" },
@@ -168,7 +174,10 @@ Settings shape (`PUT /settings` with `{ "config": …, "note": "…" }`):
   "minWithdrawal": "10",
   "withdrawalFee": "0",
   "dailyWithdrawalLimit": "1000",
-  "autoApproveBelow": "0"
+  "autoApproveBelow": "0",
+  "extraRunPrice": "0.8333333",
+  "extraRunMaxPerMonth": 300,
+  "extraRunCommission": true
 }
 ```
 

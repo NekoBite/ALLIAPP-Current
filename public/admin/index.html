@@ -325,16 +325,17 @@ async function pageDashboard(el) {
       </div>
       <div class="section-title">Financials <small>${esc(d.range.from)} → ${esc(d.range.to)}</small></div>
       <div class="grid g4">
-        <div class="card stat good"><div class="label">Revenue (USDT)</div><div class="value">${usdt(p.revenue)}</div><div class="sub">${num(p.memberships, 0)} memberships · fees ${usdt(p.withdrawalFees)}</div></div>
+        <div class="card stat good"><div class="label">Revenue (USDT)</div><div class="value">${usdt(p.revenue)}</div><div class="sub">memberships ${usdt(p.membershipRevenue)} · extra runs ${usdt(p.extraRunRevenue)} · fees ${usdt(p.withdrawalFees)}</div></div>
         <div class="card stat ${Number(p.commissions) > 0 ? 'bad' : ''}"><div class="label">Commission paid (USDT)</div><div class="value">${usdt(p.commissions)}</div><div class="sub">${num(p.commissionPayouts, 0)} payouts</div></div>
-        <div class="card stat ${net >= 0 ? 'good' : 'bad'}"><div class="label">Net (USDT)</div><div class="value">${usdt(p.net)}</div><div class="sub">revenue + fees − commissions</div></div>
+        <div class="card stat ${net >= 0 ? 'good' : 'bad'}"><div class="label">Net (USDT)</div><div class="value">${usdt(p.net)}</div><div class="sub">revenue − commissions</div></div>
         <div class="card stat"><div class="label">Deposits (USDT)</div><div class="value">${usdt(p.deposits)}</div><div class="sub">${num(p.depositCount, 0)} deposits</div></div>
       </div>
       <div class="grid g2" style="margin-top:14px">
-        <div class="card"><h3>Revenue per day</h3>${d.daily.length ? `<div class="bars">${d.daily.map((x) => `<div style="height:${(Number(x.revenue) / max) * 100}%" data-tip="${esc(day(x.day))}: ${usdt(x.revenue)} USDT · ${x.memberships} sold"></div>`).join('')}</div>` : '<div class="empty">No sales in this period</div>'}</div>
-        <div class="card"><h3>Activity</h3><div class="grid g3">
+        <div class="card"><h3>Revenue per day</h3>${d.daily.length ? `<div class="bars">${d.daily.map((x) => `<div style="height:${(Number(x.revenue) / max) * 100}%" data-tip="${esc(day(x.day))}: ${usdt(x.revenue)} USDT · ${x.memberships} memberships · ${x.extraRuns} extra runs"></div>`).join('')}</div>` : '<div class="empty">No sales in this period</div>'}</div>
+        <div class="card"><h3>Activity</h3><div class="grid g4">
           <div class="stat"><div class="value">${num(p.newMembers, 0)}</div><div class="sub">new members</div></div>
           <div class="stat"><div class="value">${num(p.memberships, 0)}</div><div class="sub">memberships sold</div></div>
+          <div class="stat"><div class="value">${num(p.extraRunsSold, 0)}</div><div class="sub">extra runs sold</div></div>
           <div class="stat"><div class="value">${usdt(p.withdrawalsPaid)}</div><div class="sub">USDT paid out (${num(p.withdrawalsPaidCount, 0)})</div></div>
         </div></div>
       </div>
@@ -383,7 +384,7 @@ async function memberDrawer(id, refresh) {
   const d = await api(`/admin/members/${id}`).catch(fail);
   if (!d) return;
   const m = d.member, st = memberStatus(m);
-  const KIND = { deposit: 'Deposit', membership_purchase: 'Membership', commission: 'Commission', withdrawal: 'Withdrawal', withdrawal_reversal: 'Withdrawal refunded', adjustment: 'Adjustment' };
+  const KIND = { deposit: 'Deposit', membership_purchase: 'Membership', extra_runs_purchase: 'Extra runs', commission: 'Commission', withdrawal: 'Withdrawal', withdrawal_reversal: 'Withdrawal refunded', adjustment: 'Adjustment' };
   ov.innerHTML = `<div class="drawer-bg"></div><div class="drawer">
     <div class="row" style="justify-content:space-between"><h2 style="margin:0">${esc(m.username || m.email)}</h2><button data-close>Close</button></div>
     <p>${pill(st)} ${m.legacy ? '<span class="pill p-grey">migrated</span>' : ''}</p>
@@ -396,7 +397,7 @@ async function memberDrawer(id, refresh) {
     </div>
     <div class="card"><dl class="kv">
       <dt>Email</dt><dd class="mono">${esc(m.email)}</dd><dt>Username</dt><dd>${esc(m.username || '— (not chosen yet)')}</dd>
-      <dt>Membership until</dt><dd>${dt(m.membership_expires_at)} · ${d.totals.memberships} purchased</dd><dt>Run cycles</dt><dd>${m.run_cycles}</dd>
+      <dt>Membership until</dt><dd>${dt(m.membership_expires_at)} · ${d.totals.memberships} purchased · ${d.totals.extraRunsBought} extra runs bought</dd><dt>Run cycles</dt><dd>${m.run_cycles}</dd>
       <dt>Deposit address</dt><dd>${addrLink(m.deposit_address)}</dd><dt>Registered</dt><dd>${dt(m.created_at)}</dd>
       <dt>Upline</dt><dd>${d.upline.length ? d.upline.map((u) => `Gen ${u.generation}: ${esc(u.username || '(no username)')}`).join(' · ') : '— (no sponsor)'}</dd>
       <dt>Downline</dt><dd>${d.generations.length ? d.generations.map((g) => `Gen ${g.generation}: ${g.members}`).join(' · ') : 'none'}</dd>
@@ -490,10 +491,10 @@ async function pageCommissions(el) {
     const r = await api(`/admin/commissions?${new URLSearchParams(Object.entries(f).filter(([, v]) => v))}`);
     const wrap = $('#ct', el);
     wrap.innerHTML = `<p class="note">${num(r.total, 0)} payouts · <b style="color:var(--text)">${usdt(r.amount)} USDT</b> in this range</p>
-      <div class="table-wrap"><table><thead><tr><th>Date</th><th>Beneficiary (upline)</th><th>Source (downline)</th><th>Gen</th><th>Rule</th><th class="num">Amount (USDT)</th><th>Status</th></tr></thead><tbody>
+      <div class="table-wrap"><table><thead><tr><th>Date</th><th>Beneficiary (upline)</th><th>Source (downline)</th><th>Purchase</th><th>Gen</th><th>Rule</th><th class="num">Amount (USDT)</th><th>Status</th></tr></thead><tbody>
       ${r.rows.map((c) => `<tr><td>${dt(c.created_at)}</td><td><button class="link" data-member="${c.beneficiary_id}">${esc(c.beneficiary || c.beneficiary_email)}</button></td>
-        <td>${esc(c.source || c.source_email)}</td><td><span class="pill p-grey">Gen ${c.generation}</span></td><td class="mono">${esc(c.rule.replace('percent:', '').replace('fixed:', 'fixed '))}${c.rule.startsWith('percent') ? '%' : ''}</td>
-        <td class="num">${usdt(c.amount)}</td><td>${pill('credited').replace('p-grey', 'p-green')}</td></tr>`).join('') || '<tr><td colspan="7" class="empty">No commissions in this range</td></tr>'}
+        <td>${esc(c.source || c.source_email)}</td><td>${c.purchase_kind === 'extra_runs' ? `${c.quantity} extra runs` : 'Membership'} <span class="note">${usdt(c.price)}</span></td><td><span class="pill p-grey">Gen ${c.generation}</span></td><td class="mono">${esc(c.rule.replace('percent:', '').replace('fixed:', 'fixed '))}${c.rule.startsWith('percent') ? '%' : ''}</td>
+        <td class="num">${usdt(c.amount)}</td><td>${pill('credited').replace('p-grey', 'p-green')}</td></tr>`).join('') || '<tr><td colspan="8" class="empty">No commissions in this range</td></tr>'}
       </tbody></table></div>`;
     wrap.appendChild(pager(r, (p) => { f.page = p; draw().catch(fail); }));
     wrap.querySelectorAll('[data-member]').forEach((b) => b.onclick = () => memberDrawer(Number(b.dataset.member)));
@@ -546,6 +547,16 @@ async function pageCommissionConfig(el) {
       </div>
       <div class="card"><h3>Per purchase</h3><div id="c-summary"></div></div>
     </div>
+    <div class="card" style="margin-top:14px"><h3>Extra runs add-on</h3>
+      <p class="note">Run cycles members can buy on top of an active membership. Run cycles never expire. Set the price to 0 to stop sales.</p>
+      <div class="grid g3">
+        <label class="field">Price per run (USDT)<input id="x-price" value="${esc(config.extraRunPrice)}" inputmode="decimal"></label>
+        <label class="field">Max per member per month (0 = no cap)<input id="x-max" type="number" min="0" value="${config.extraRunMaxPerMonth}"></label>
+        <div class="toggle"><div><b>Pays commission</b><div class="note">Percent levels only. Fixed-USDT levels apply to memberships.</div></div>
+          <label class="switch"><input type="checkbox" id="x-comm" ${config.extraRunCommission ? 'checked' : ''}><span></span></label></div>
+      </div>
+      <p class="note" id="x-eg"></p>
+    </div>
     <div class="card levels" style="margin-top:14px"><h3>Commission per generation</h3>
       <p class="note">Gen 1 is the direct sponsor. Add rows for deeper generations. The system refuses any setting that pays out more than the price.</p>
       <div id="c-levels"></div><button id="c-add">+ Add generation</button>
@@ -562,15 +573,22 @@ async function pageCommissionConfig(el) {
     $('#c-summary', el).innerHTML = `<dl class="kv"><dt>Max commission per purchase</dt><dd><b style="color:${total > price() ? 'var(--red)' : 'var(--amber)'}">${usdt(total)} USDT</b> (${price() ? num((total / price()) * 100, 2) : 0}%)</dd>
       <dt>Platform keeps at least</dt><dd><b style="color:var(--green)">${usdt(price() - total)} USDT</b></dd><dt>Generations paid</dt><dd>${levels.length}</dd></dl>
       ${total > price() ? '<p class="error">Total commission is more than the price. Saving will be refused.</p>' : ''}`;
+    const xp = Number($('#x-price', el).value) || 0;
+    const pct = levels.filter((l) => l.type === 'percent').reduce((a, l) => a + Number(l.value || 0), 0);
+    $('#x-eg', el).textContent = xp > 0
+      ? `30 extra runs cost ${usdt(xp * 30)} USDT; ${$('#x-comm', el).checked ? `${num(pct, 2)}% (${usdt((xp * 30 * pct) / 100)} USDT) goes to uplines as commission.` : 'no commission is paid.'}`
+      : 'Extra runs are not on sale.';
   };
   $('#c-levels', el).oninput = (e) => { const { i, k } = e.target.dataset; if (i !== undefined) { levels[i][k] = e.target.value; drawLevels(); $(`[data-i="${i}"][data-k="${k}"]`, el)?.focus(); } };
   $('#c-levels', el).onclick = (e) => { const i = e.target.dataset.del; if (i !== undefined) { levels.splice(Number(i), 1); drawLevels(); } };
   $('#c-add', el).onclick = () => { levels.push({ type: 'percent', value: '0' }); drawLevels(); };
   $('#c-price', el).oninput = drawLevels;
+  $('#x-price', el).oninput = $('#x-comm', el).onchange = drawLevels;
   drawLevels();
   $('#c-save', el).onclick = () => api('/admin/settings', { method: 'PUT', body: { note: $('#c-note', el).value || null, config: {
     membershipPrice: $('#c-price', el).value.trim(), membershipDays: Number($('#c-days', el).value), runCyclesPerMembership: Number($('#c-cycles', el).value),
     requireActiveMembership: $('#c-active', el).checked, commissionLevels: levels.map((l) => ({ type: l.type, value: String(l.value).trim() })),
+    extraRunPrice: $('#x-price', el).value.trim(), extraRunMaxPerMonth: Number($('#x-max', el).value), extraRunCommission: $('#x-comm', el).checked,
   } } }).then(() => toast('Saved. New purchases use these rates.')).catch(fail);
 }
 

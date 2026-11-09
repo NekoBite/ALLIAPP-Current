@@ -23,6 +23,12 @@ export const SETTING_DEFAULTS = Object.freeze({
   dailyWithdrawalLimit: '1000',
   // Requests at or below this amount skip admin review. '0' = review everything.
   autoApproveBelow: '0',
+  // Extra run cycles a member can buy on top of their membership. Price '0' = not for sale.
+  extraRunPrice: '0',
+  extraRunMaxPerMonth: 300, // per member per calendar month (UTC); 0 = no cap
+  // When on, extra-run purchases pay the PERCENT commission levels. Fixed-USDT levels apply to
+  // memberships only (a fixed 5 USDT on a 0.83 USDT purchase would pay out more than it earned).
+  extraRunCommission: true,
 });
 export const WITHDRAWAL_DEFAULTS = SETTING_DEFAULTS;
 
@@ -107,6 +113,21 @@ export function validateSettings(cfg) {
     if (v < 0n) throw new ValidationError(`${key} cannot be negative`);
     out[key] = fromUnits(v);
   }
+  let runPrice;
+  try { runPrice = toUnits(w.extraRunPrice); } catch { throw new ValidationError('extraRunPrice must be a number'); }
+  if (runPrice < 0n) throw new ValidationError('extraRunPrice cannot be negative');
+  out.extraRunPrice = fromUnits(runPrice);
+  if (!Number.isInteger(w.extraRunMaxPerMonth) || w.extraRunMaxPerMonth < 0 || w.extraRunMaxPerMonth > 100000) {
+    throw new ValidationError('extraRunMaxPerMonth must be a whole number from 0 to 100000');
+  }
+  out.extraRunMaxPerMonth = w.extraRunMaxPerMonth;
+  out.extraRunCommission = w.extraRunCommission !== false;
+  // Same guard as memberships: percent levels on extra runs must never total more than 100%.
+  const percentTotal = out.commissionLevels.filter((l) => l.type === 'percent').reduce((a, l) => a + toUnits(l.value), 0n);
+  if (out.extraRunCommission && percentTotal > toUnits('100')) {
+    throw new ValidationError('Percent commission levels total more than 100%, which extra-run purchases would pay out');
+  }
+
   if (toUnits(out.withdrawalFee) >= toUnits(out.minWithdrawal)) {
     throw new ValidationError('withdrawalFee must be smaller than minWithdrawal, or users could receive nothing');
   }

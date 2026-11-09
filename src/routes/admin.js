@@ -17,7 +17,10 @@ import { encrypt, decrypt, newTotpSecret, verifyTotp } from '../lib/crypto.js';
 import QRCode from 'qrcode';
 
 const PAGE_SIZE = 50;
-const COMMISSION_KEYS = ['membershipPrice', 'membershipDays', 'runCyclesPerMembership', 'requireActiveMembership', 'commissionLevels'];
+const COMMISSION_KEYS = [
+  'membershipPrice', 'membershipDays', 'runCyclesPerMembership', 'requireActiveMembership', 'commissionLevels',
+  'extraRunPrice', 'extraRunMaxPerMonth', 'extraRunCommission',
+];
 
 /** ?from=YYYY-MM-DD&to=YYYY-MM-DD (inclusive). Defaults to the last 30 days. */
 function dateRange(q, defaultDays = 30) {
@@ -104,27 +107,35 @@ export default async function adminRoutes(app) {
               (SELECT COALESCE(SUM(amount),0) FROM withdrawals WHERE status = 'pending_review') AS pendingWithdrawalsAmount,
               (SELECT COALESCE(SUM(available),0) FROM balances) AS memberBalances`,
     );
-    const [[period]] = await db.query(
-      `SELECT (SELECT COUNT(*) FROM users WHERE role = 'user' AND created_at >= ? AND created_at < ?) AS newMembers,
-              (SELECT COUNT(*) FROM purchases WHERE created_at >= ? AND created_at < ?) AS memberships,
-              (SELECT COALESCE(SUM(price),0) FROM purchases WHERE created_at >= ? AND created_at < ?) AS revenue,
+    const periodSql = `SELECT (SELECT COUNT(*) FROM users WHERE role = 'user' AND created_at >= ? AND created_at < ?) AS newMembers,
+              (SELECT COUNT(*) FROM purchases WHERE kind = 'membership' AND created_at >= ? AND created_at < ?) AS memberships,
+              (SELECT COALESCE(SUM(price),0) FROM purchases WHERE kind = 'membership' AND created_at >= ? AND created_at < ?) AS membershipRevenue,
+              (SELECT COALESCE(SUM(quantity),0) FROM purchases WHERE kind = 'extra_runs' AND created_at >= ? AND created_at < ?) AS extraRunsSold,
+              (SELECT COALESCE(SUM(price),0) FROM purchases WHERE kind = 'extra_runs' AND created_at >= ? AND created_at < ?) AS extraRunRevenue,
               (SELECT COALESCE(SUM(amount),0) FROM commissions WHERE created_at >= ? AND created_at < ?) AS commissions,
               (SELECT COUNT(*) FROM commissions WHERE created_at >= ? AND created_at < ?) AS commissionPayouts,
               (SELECT COALESCE(SUM(amount),0) FROM deposits WHERE created_at >= ? AND created_at < ?) AS deposits,
               (SELECT COUNT(*) FROM deposits WHERE created_at >= ? AND created_at < ?) AS depositCount,
               (SELECT COALESCE(SUM(net_amount),0) FROM withdrawals WHERE status = 'sent' AND sent_at >= ? AND sent_at < ?) AS withdrawalsPaid,
               (SELECT COUNT(*) FROM withdrawals WHERE status = 'sent' AND sent_at >= ? AND sent_at < ?) AS withdrawalsPaidCount,
-              (SELECT COALESCE(SUM(fee),0) FROM withdrawals WHERE status = 'sent' AND sent_at >= ? AND sent_at < ?) AS withdrawalFees`,
-      [...args, ...args, ...args, ...args, ...args, ...args, ...args, ...args, ...args, ...args],
+              (SELECT COALESCE(SUM(fee),0) FROM withdrawals WHERE status = 'sent' AND sent_at >= ? AND sent_at < ?) AS withdrawalFees`;
+    const [[period]] = await db.query(
+      periodSql,
+      // Every subquery filters on one [from, to) range, so repeat the pair once per subquery.
+      Array(periodSql.match(/\?/g).length / 2).fill(args).flat(),
     );
-    const net = toUnits(period.revenue) + toUnits(period.withdrawalFees) - toUnits(period.commissions);
+    // Revenue = everything members paid the platform: memberships + extra runs + withdrawal fees.
+    const revenue = toUnits(period.membershipRevenue) + toUnits(period.extraRunRevenue) + toUnits(period.withdrawalFees);
+    const net = revenue - toUnits(period.commissions);
     const [daily] = await db.query(
-      `SELECT DATE(created_at) AS day, COUNT(*) AS memberships, SUM(price) AS revenue, SUM(commission_total) AS commissions
+      `SELECT DATE(created_at) AS day,
+              SUM(kind = 'membership') AS memberships, SUM(CASE WHEN kind = 'extra_runs' THEN quantity ELSE 0 END) AS extraRuns,
+              SUM(price) AS revenue, SUM(commission_total) AS commissions
          FROM purchases WHERE created_at >= ? AND created_at < ? GROUP BY DATE(created_at) ORDER BY day`,
       args,
     );
     return {
-      range: r.label, totals, period: { ...period, net: fromUnits(net) }, daily,
+      range: r.label, totals, period: { ...period, revenue: fromUnits(revenue), net: fromUnits(net) }, daily,
       payout: await payoutStatus(db), treasury: await currentTreasury(db),
     };
   });
@@ -175,7 +186,8 @@ export default async function adminRoutes(app) {
       `SELECT (SELECT COALESCE(SUM(amount),0) FROM deposits WHERE user_id = ?) AS deposited,
               (SELECT COALESCE(SUM(amount),0) FROM commissions WHERE beneficiary_id = ?) AS commissionsEarned,
               (SELECT COALESCE(SUM(net_amount),0) FROM withdrawals WHERE user_id = ? AND status = 'sent') AS withdrawn,
-              (SELECT COUNT(*) FROM purchases WHERE user_id = ?) AS memberships`, [id, id, id, id],
+              (SELECT COUNT(*) FROM purchases WHERE user_id = ? AND kind = 'membership') AS memberships,
+              (SELECT COALESCE(SUM(quantity),0) FROM purchases WHERE user_id = ? AND kind = 'extra_runs') AS extraRunsBought`, [id, id, id, id, id],
     );
     return { member: u, upline: await upline(db, id, 4), generations, totals: sums, ledger, withdrawals };
   });
@@ -219,7 +231,7 @@ export default async function adminRoutes(app) {
     const [[agg]] = await db.query(`SELECT COUNT(*) AS total, COALESCE(SUM(c.amount),0) AS amount ${from}`, args);
     const [rows] = await db.query(
       `SELECT c.id, c.created_at, c.generation, c.amount, c.rule, ben.id AS beneficiary_id, ben.email AS beneficiary_email,
-              ben.username AS beneficiary, buyer.email AS source_email, buyer.username AS source, p.price
+              ben.username AS beneficiary, buyer.email AS source_email, buyer.username AS source, p.price, p.kind AS purchase_kind, p.quantity
          ${from} ORDER BY c.id DESC LIMIT ? OFFSET ?`,
       [...args, PAGE_SIZE, (p - 1) * PAGE_SIZE],
     );

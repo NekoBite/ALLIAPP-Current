@@ -88,6 +88,15 @@
       <div class="msg" id="m-buy"></div>
     </div>
 
+    <div class="card" id="xr-card" hidden>
+      <h2>Extra run cycles</h2>
+      <p class="note" id="xr-terms"></p>
+      <label for="xr-qty">How many</label>
+      <input id="xr-qty" type="number" min="1" step="1" value="10" inputmode="numeric">
+      <button id="b-xr"></button>
+      <div class="msg" id="m-xr"></div>
+    </div>
+
     <div class="card">
       <h2>Deposit USDT</h2>
       <p class="note">Send <b>USDT on BNB Smart Chain (BEP-20)</b> only. Other tokens or networks will be lost.</p>
@@ -234,9 +243,23 @@ async function cancelWithdrawal(id) {
 }
 $("w-list").onclick = (e) => { const id = e.target.dataset?.cancel; if (id) { e.preventDefault(); cancelWithdrawal(id); } };
 
+let xr = null;
+const xrTotal = () => (Number(xr?.price || 0) * Math.max(0, Number($('xr-qty').value) || 0));
+$('xr-qty').oninput = () => { if (xr) $('b-xr').textContent = `Buy ${Number($('xr-qty').value) || 0} run cycles · ${fmt(xrTotal())} USDT`; };
+$('b-xr').onclick = async () => {
+  const btn = $('b-xr'); btn.disabled = true;
+  try {
+    const r = await api('/api/me/extra-runs', { method: 'POST', body: { quantity: Number($('xr-qty').value) }, headers: { 'idempotency-key': crypto.randomUUID() } });
+    say('m-xr', `Added ${r.runCyclesAdded} run cycles.`, 'ok');
+    await load();
+  } catch (err) {
+    say('m-xr', err.status === 402 ? 'Not enough USDT. Deposit to the address below first.' : err.message);
+  } finally { btn.disabled = false; }
+};
+
 $('b-logout').onclick = async () => { await api('/api/auth/logout', { method: 'POST' }); location.href = '/'; };
 
-const KIND = { deposit: 'Deposit', membership_purchase: 'Membership', commission: 'Commission', withdrawal: 'Withdrawal', withdrawal_reversal: 'Withdrawal returned', adjustment: 'Adjustment' };
+const KIND = { deposit: 'Deposit', membership_purchase: 'Membership', extra_runs_purchase: 'Extra run cycles', commission: 'Commission', withdrawal: 'Withdrawal', withdrawal_reversal: 'Withdrawal returned', adjustment: 'Adjustment' };
 
 async function load() {
   let me;
@@ -261,6 +284,12 @@ async function load() {
   $('b-buy').textContent = `${me.membership.active ? 'Extend' : 'Buy'} membership · ${fmt(me.membershipPrice)} USDT`;
   $('deposit').textContent = me.depositAddress || 'Not available yet';
   $('reflink').textContent = me.referralLink;
+
+  xr = me.extraRuns;
+  $('xr-card').hidden = !(xr.onSale && me.membership.active);
+  const left = xr.maxPerMonth ? Math.max(0, xr.maxPerMonth - xr.boughtThisMonth) : null;
+  $('xr-terms').textContent = `${fmt(xr.price)} USDT per run cycle. Run cycles never expire.${left === null ? '' : ` You can buy ${left} more this month.`}`;
+  $('xr-qty').oninput();
 
   wSettings = me.withdrawals;
   $('w-paused').hidden = me.withdrawals.enabled;
