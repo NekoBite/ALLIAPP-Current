@@ -68,3 +68,15 @@ test('protected routes require a session', async () => {
   const { cookie } = await login(t, 'plain@example.com');
   assert.equal((await t.app.inject({ method: 'GET', url: '/api/admin/settings', headers: { cookie } })).statusCode, 403);
 });
+
+test('public info exposes the live price and commission levels, and nothing private', async () => {
+  const r = await t.app.inject({ method: 'GET', url: '/api/public/info' });
+  assert.equal(r.statusCode, 200);
+  const info = r.json();
+  assert.equal(info.membershipPrice, '25');
+  assert.ok(Array.isArray(info.commissionLevels));
+  assert.deepEqual(Object.keys(info).sort(), [
+    'commissionLevels', 'extraRunPrice', 'maintenance', 'maintenanceMessage', 'membershipDays',
+    'membershipPrice', 'referralRequired', 'runCyclesPerMembership',
+  ]);
+});

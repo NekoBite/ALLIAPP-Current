@@ -11,7 +11,7 @@ import { post } from '../services/ledger.js';
 import { withTx } from '../db.js';
 import { toUnits, fromUnits } from '../lib/money.js';
 import {
-  PERMISSIONS, STAFF_ROLES, permissionsOf, listStaff, addStaff, updateStaff, resetStaff2fa, setSuspended,
+  PERMISSIONS, STAFF_ROLES, permissionsOf, listStaff, addStaff, updateStaff, resetStaff2fa, setSuspended, assertSecondFactor,
 } from '../services/staff.js';
 import { encrypt, decrypt, newTotpSecret, verifyTotp } from '../lib/crypto.js';
 import QRCode from 'qrcode';
@@ -60,8 +60,10 @@ export default async function adminRoutes(app) {
     name: req.user.display_name,
     role: req.user.role,
     permissions: permissionsOf(req.user),
-    has2fa: !!req.user.totp_secret_enc,
-    mfaVerified: !!req.user.session_mfa_at,
+    // With ADMIN_2FA=off (testing) the sign-in steps are skipped and the UI shows a warning banner.
+    twoFactorOff: !cfg.adminRequire2fa,
+    has2fa: !cfg.adminRequire2fa || !!req.user.totp_secret_enc,
+    mfaVerified: !cfg.adminRequire2fa || !!req.user.session_mfa_at,
     permissionLabels: PERMISSIONS,
   }));
 
@@ -204,9 +206,7 @@ export default async function adminRoutes(app) {
     const id = Number(req.params.id);
     const reason = String(req.body?.reason ?? '').trim();
     if (!reason) throw new ValidationError('Give a reason for the adjustment');
-    if (!verifyTotp(decrypt(cfg.appSecret, req.user.totp_secret_enc), req.body?.totpCode)) {
-      throw Object.assign(new Error('Incorrect two-factor code'), { statusCode: 403 });
-    }
+    assertSecondFactor(cfg, req.user, req.body?.totpCode);
     let amount;
     try { amount = toUnits(req.body?.amount); } catch { throw new ValidationError('Enter an amount, e.g. 10 or -10'); }
     if (amount === 0n) throw new ValidationError('Amount cannot be zero');

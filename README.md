@@ -93,6 +93,21 @@ member requests ──► pending_review ──admin approves (2FA)──► app
   Keep the float to what a day or two of withdrawals needs, because it is the only money that
   sits next to a key on the server.
 
+## Member site design
+
+The member site (`public/index.html` + `public/theme.css`) follows the look of the previous Aura Run
+app: dark purple-navy background, cyan → purple → magenta gradients, Orbitron headings and Outfit
+body text (loaded from Google Fonts). Change the colours and fonts in the variables at the top of
+`theme.css` to re-skin everything.
+
+- **Public landing page** (signed out): hero, how it works, membership, referral levels, token,
+  FAQ. The price, days, run cycles, commission levels and extra-run price are **read live from the
+  settings** (`GET /api/public/info`), so the page can't advertise numbers the system doesn't pay.
+- **Sign-in / sign-up** is one email-code card (no passwords), with an "Invited by" banner on invite links.
+- **The signed-in dashboard** keeps all existing features in the new style.
+- The logo is a drawn wordmark. Add the client's real logo artwork in `index.html` once its
+  ownership is confirmed.
+
 ## Back office
 
 The back office runs at **`https://admin.allicoin.io/`**, served by the same app.
@@ -103,6 +118,11 @@ The back office runs at **`https://admin.allicoin.io/`**, served by the same app
 - **Sign-in:** staff sign in with an emailed code. On their first sign-in they **must set up an
   authenticator app** (2FA). After that, **every session needs a 2FA code** before any admin data
   loads. There are no passwords to leak or reset.
+- **Testing mode:** set `ADMIN_2FA=off` in `.env` and restart to skip the authenticator step. Staff
+  then sign in with the emailed code alone, and approving withdrawals, balance adjustments and
+  treasury changes stop asking for a 2FA code. (A treasury change still needs the new wallet's
+  signature and the 24-hour wait.) A red banner shows on every back-office page while it's off, and
+  the server logs a warning at startup. **Turn it back on (`ADMIN_2FA=on`) before real money moves.**
 - **Roles:** **SUPERADMIN** has full access, including staff, treasury changes and balance
   adjustments. **ADMIN** sees only the areas granted:
 

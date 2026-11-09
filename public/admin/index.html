@@ -100,6 +100,8 @@
   /* Sign-in */
   .auth { min-height: 100vh; display: grid; place-items: center; padding: 16px; }
   .auth .card { width: min(400px, 100%); padding: 28px; } .auth h2 { margin: 0 0 4px; } .auth form { display: flex; flex-direction: column; gap: 12px; margin-top: 18px; }
+  .banner-warn { background: var(--red-soft); border: 1px solid rgba(255,92,92,.45); color: var(--text); padding: 10px 14px; border-radius: 10px; margin-bottom: 18px; }
+  .banner-warn code { background: var(--panel-2); padding: 1px 6px; border-radius: 4px; }
   .qr { background: #fff; padding: 10px; border-radius: 8px; width: fit-content; margin: 8px auto; }
 
   @media (max-width: 1100px) { .g4 { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
@@ -173,6 +175,8 @@ function modal({ title, text = '', fields = [], confirm = 'Confirm', danger = fa
   });
 }
 const otpField = { name: 'code', label: 'Two-factor code from your authenticator app', type: 'otp', placeholder: '123456' };
+// Hidden while the server runs with ADMIN_2FA=off (testing mode).
+const otpFields = () => (state.me?.twoFactorOff ? [] : [otpField]);
 
 function pager(p, onGo) {
   const pages = Math.max(1, Math.ceil(p.total / p.pageSize));
@@ -235,13 +239,13 @@ async function route() {
       <div class="me"><div class="who"><b>${esc(state.me.email)}</b><small>${esc(state.me.role)}</small></div>
         <button class="link" id="logout" title="Sign out">Sign out</button></div>
     </aside>
-    <main id="main"></main>
+    <main id="main">${state.me.twoFactorOff ? '<div class="banner-warn"><b>Two-factor authentication is OFF</b> (testing mode). Anyone who can read the sign-in email can use this back office. Set <code>ADMIN_2FA=on</code> on the server before real money moves.</div>' : ''}<div id="page"></div></main>
   </div>`;
   $('#logout').onclick = async () => { await api('/auth/logout', { method: 'POST' }).catch(() => {}); state.me = null; location.hash = ''; route(); };
   if (can('withdrawals.process') || can('finance.view')) {
     api('/admin/withdrawals?status=pending_review').then((r) => { const b = $('#w-badge'); if (b && r.total) { b.hidden = false; b.textContent = r.total; } }).catch(() => {});
   }
-  try { await page.render($('#main')); } catch (err) { $('#main').innerHTML = `<div class="card error">${esc(err.message)}</div>`; }
+  try { await page.render($('#page')); } catch (err) { $('#main').innerHTML = `<div class="card error">${esc(err.message)}</div>`; }
 }
 window.addEventListener('hashchange', route);
 
@@ -425,7 +429,7 @@ async function memberDrawer(id, refresh) {
   };
   if (res) res.onclick = () => api(`/admin/members/${id}/restore`, { method: 'POST' }).then(() => { toast('Account restored'); reopen(); }).catch(fail);
   if (adj) adj.onclick = async () => {
-    const v = await modal({ title: 'Adjust balance', text: 'Use a negative number to deduct. This is recorded in the member\'s ledger and the audit log.', fields: [{ name: 'amount', label: 'Amount (USDT)', placeholder: 'e.g. 10 or -10' }, { name: 'reason', label: 'Reason', type: 'textarea' }, otpField], confirm: 'Apply adjustment' });
+    const v = await modal({ title: 'Adjust balance', text: 'Use a negative number to deduct. This is recorded in the member\'s ledger and the audit log.', fields: [{ name: 'amount', label: 'Amount (USDT)', placeholder: 'e.g. 10 or -10' }, { name: 'reason', label: 'Reason', type: 'textarea' }, ...otpFields()], confirm: 'Apply adjustment' });
     if (v) api(`/admin/members/${id}/adjust`, { method: 'POST', body: { amount: v.amount, reason: v.reason, totpCode: v.code } }).then(() => { toast('Balance adjusted'); reopen(); }).catch(fail);
   };
 }
@@ -468,7 +472,7 @@ async function pageWithdrawals(el) {
       const ids = [...wrap.querySelectorAll('.w-sel:checked')].map((c) => Number(c.value));
       if (!ids.length) return toast('Select withdrawals to approve first', true);
       const total = r.rows.filter((w) => ids.includes(w.id)).reduce((s, w) => s + Number(w.net_amount), 0);
-      const v = await modal({ title: `Approve ${ids.length} withdrawal${ids.length > 1 ? 's' : ''}`, text: `<b>${usdt(total)} USDT</b> will be sent from the payout wallet. On-chain transfers cannot be reversed.`, fields: [otpField], confirm: 'Approve' });
+      const v = await modal({ title: `Approve ${ids.length} withdrawal${ids.length > 1 ? 's' : ''}`, text: `<b>${usdt(total)} USDT</b> will be sent from the payout wallet. On-chain transfers cannot be reversed.`, fields: otpFields(), confirm: 'Approve' });
       if (v) api('/admin/withdrawals/approve', { method: 'POST', body: { ids, totpCode: v.code } }).then((x) => { toast(`${x.approved} approved`); draw(); }).catch(fail);
     };
   };
@@ -672,7 +676,7 @@ async function treasuryChange(el) {
   const v = await modal({
     title: 'Change treasury address', confirm: 'Schedule change',
     text: `Step 2 of 2. ${signature ? 'Signed with your wallet.' : 'Sign this exact message with the new wallet (e.g. MetaMask, or BscScan\'s "Verify Signature" tool) and paste the signature.'}<pre class="mono" style="white-space:pre-wrap;background:var(--panel-2);padding:8px;border-radius:8px">${esc(ch.message)}</pre>`,
-    fields: [{ name: 'signature', label: 'Signature', type: 'textarea', value: signature }, otpField],
+    fields: [{ name: 'signature', label: 'Signature', type: 'textarea', value: signature }, ...otpFields()],
   });
   if (!v) return;
   api('/admin/treasury/change', { method: 'POST', body: { nonce: ch.nonce, signature: v.signature.trim(), totpCode: v.code } })

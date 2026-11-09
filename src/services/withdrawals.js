@@ -1,7 +1,7 @@
 import { withTx } from '../db.js';
 import { toUnits, fromUnits } from '../lib/money.js';
 import { normaliseAddress } from '../lib/wallet.js';
-import { decrypt, verifyTotp } from '../lib/crypto.js';
+import { assertSecondFactor } from './staff.js';
 import { currentSettings, ValidationError } from './settings.js';
 import { post } from './ledger.js';
 import { audit } from './audit.js';
@@ -116,8 +116,7 @@ export async function cancelWithdrawal(ctx, { userId, id }) {
  */
 export async function approveWithdrawals(ctx, admin, { ids, totpCode, ip = null }) {
   const { db, cfg } = ctx;
-  if (!admin.totp_secret_enc) throw new Forbidden('Set up two-factor authentication before approving withdrawals');
-  if (!verifyTotp(decrypt(cfg.appSecret, admin.totp_secret_enc), totpCode)) throw new Forbidden('Incorrect two-factor code');
+  assertSecondFactor(cfg, admin, totpCode);
   const list = [...new Set((Array.isArray(ids) ? ids : []).map(Number).filter(Number.isInteger))];
   if (!list.length) throw new ValidationError('Select at least one withdrawal');
   if (list.length > 200) throw new ValidationError('Approve at most 200 at a time');

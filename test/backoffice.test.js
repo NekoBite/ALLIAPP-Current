@@ -194,3 +194,43 @@ test('with ADMIN_HOST set, the back office answers only on that host', async () 
     await app.close();
   }
 });
+
+test('ADMIN_2FA=off (testing mode): no 2FA step, money actions need no code, UI is told; default stays ON', async () => {
+  assert.equal(t.cfg.adminRequire2fa, true, 'on by default');
+
+  const app = await buildApp({ ...t.ctx, cfg: { ...t.cfg, adminRequire2fa: false } }, { logger: false });
+  try {
+    await makeUser(t, { email: 'notwofa@x.com', username: 'notwofa' });
+    await t.db.query("UPDATE users SET role = 'superadmin', totp_secret_enc = NULL WHERE email = 'notwofa@x.com'");
+    const { cookie } = await login(t, 'notwofa@x.com'); // emailed code only
+    const call = (m, url, payload) => app.inject({ method: m, url, headers: { cookie }, payload });
+
+    const me = (await call('GET', '/api/admin/me')).json();
+    assert.equal(me.twoFactorOff, true);
+    assert.equal(me.has2fa && me.mfaVerified, true, 'sign-in steps are skipped');
+    assert.equal((await call('GET', '/api/admin/members')).statusCode, 200, 'no 2FA needed to open the back office');
+
+    // Balance adjustment without any code
+    const id = await makeUser(t, { email: 'adj2@x.com', username: 'adj2', balance: '10' });
+    const r = await call('POST', `/api/admin/members/${id}/adjust`, { amount: '5', reason: 'testing' });
+    assert.equal(r.statusCode, 200, r.body);
+    assert.equal(await balance(t, id), '15.000000000000000000');
+
+    // Approving a withdrawal without a code
+    const { config } = await currentSettings(t.db);
+    await saveSettings(t.db, { actorId: null, config: { ...config, withdrawalsEnabled: true, minWithdrawal: '5', withdrawalFee: '0' } });
+    const { requestWithdrawal } = await import('../src/services/withdrawals.js');
+    const w = await requestWithdrawal(t.ctx, { userId: id, toAddress: '0x8ba1f109551bD432803012645Ac136ddd64DBA72', amount: '6' });
+    const a = await call('POST', '/api/admin/withdrawals/approve', { ids: [w.id] });
+    assert.equal(a.statusCode, 200, a.body);
+    assert.equal(a.json().approved, 1);
+  } finally {
+    await app.close();
+  }
+
+  // The normal app (default config) still demands the code for the same user.
+  const { cookie } = await login(t, 'notwofa@x.com');
+  const r = await t.app.inject({ method: 'GET', url: '/api/admin/members', headers: { cookie } });
+  assert.equal(r.statusCode, 403);
+  assert.equal(r.json().needs2faSetup, true);
+});
