@@ -10,6 +10,7 @@
   "scripts": {
     "start": "node src/server.js",
     "worker:deposits": "node src/workers/deposits.js",
+    "worker:payouts": "node --env-file=.env.payout src/workers/payouts.js",
     "migrate": "node src/migrate.js",
     "make-superadmin": "node scripts/make-superadmin.js",
     "set-initial-treasury": "node scripts/set-initial-treasury.js",

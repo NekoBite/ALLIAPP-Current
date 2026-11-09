@@ -3,6 +3,8 @@ import {
   currentTreasury, pendingTreasuryChanges, createTreasuryChallenge, requestTreasuryChange, cancelTreasuryChange,
 } from '../services/treasury.js';
 import { audit } from '../services/audit.js';
+import { approveWithdrawals, rejectWithdrawal } from '../services/withdrawals.js';
+import { payoutStatus } from '../services/payouts.js';
 import { encrypt, decrypt, newTotpSecret, verifyTotp } from '../lib/crypto.js';
 
 export default async function adminRoutes(app) {
@@ -101,6 +103,43 @@ export default async function adminRoutes(app) {
   app.post('/treasury/:id/cancel', superadmin, async (req) => {
     await cancelTreasuryChange(ctx, req.user, Number(req.params.id), req.ip);
     return { ok: true };
+  });
+
+  // ---- Withdrawals ----
+  const STATUSES = ['pending_review', 'approved', 'sending', 'sent', 'failed', 'rejected', 'cancelled'];
+  app.get('/withdrawals', support, async (req) => {
+    const status = STATUSES.includes(req.query.status) ? req.query.status : 'pending_review';
+    const [rows] = await db.query(
+      `SELECT w.id, w.to_address, w.amount, w.fee, w.net_amount, w.status, w.reason, w.tx_hash, w.error,
+              w.created_at, w.reviewed_at, w.sent_at, u.email, u.username, b.available AS balance_now,
+              r.email AS reviewed_by,
+              (SELECT COALESCE(SUM(amount),0) FROM deposits d WHERE d.user_id = w.user_id) AS total_deposited,
+              (SELECT COALESCE(SUM(amount),0) FROM commissions c WHERE c.beneficiary_id = w.user_id) AS total_commissions
+         FROM withdrawals w JOIN users u ON u.id = w.user_id
+         LEFT JOIN balances b ON b.user_id = w.user_id LEFT JOIN users r ON r.id = w.reviewed_by
+        WHERE w.status = ? ORDER BY w.id ${status === 'pending_review' || status === 'approved' ? 'ASC' : 'DESC'} LIMIT 200`,
+      [status],
+    );
+    return rows;
+  });
+
+  app.post('/withdrawals/approve', admin, async (req) => approveWithdrawals(ctx, req.user, {
+    ids: req.body?.ids, totpCode: req.body?.totpCode, ip: req.ip,
+  }));
+
+  app.post('/withdrawals/:id/reject', admin, async (req) => rejectWithdrawal(ctx, req.user, {
+    id: Number(req.params.id), reason: req.body?.reason, ip: req.ip,
+  }));
+
+  app.get('/payout', admin, async () => {
+    const [[q]] = await db.query(
+      `SELECT COALESCE(SUM(CASE WHEN status = 'approved' THEN net_amount END), 0) AS approved_total,
+              COUNT(CASE WHEN status = 'approved' THEN 1 END) AS approved_count,
+              COUNT(CASE WHEN status = 'pending_review' THEN 1 END) AS pending_count,
+              COUNT(CASE WHEN status = 'sending' THEN 1 END) AS sending_count
+         FROM withdrawals`,
+    );
+    return { wallet: await payoutStatus(db), queue: q };
   });
 
   app.get('/audit', superadmin, async () => {

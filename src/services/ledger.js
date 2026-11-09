@@ -8,12 +8,15 @@ export class InsufficientFunds extends Error {
 export async function post(conn, { userId, amount, kind, refType = null, refId = null }) {
   if (amount === 0n) return;
   const amt = fromUnits(amount < 0n ? -amount : amount);
+  // CAST is essential: MariaDB turns a string operand of + or - into a floating-point DOUBLE,
+  // so "available - '50.01'" would leave 99.990000000000010000 instead of 99.99.
   if (amount > 0n) {
-    await conn.query('UPDATE balances SET available = available + ? WHERE user_id = ?', [amt, userId]);
+    await conn.query('UPDATE balances SET available = available + CAST(? AS DECIMAL(38,18)) WHERE user_id = ?', [amt, userId]);
   } else {
     // Conditional update: never lets a balance go negative, even under concurrent requests.
     const [res] = await conn.query(
-      'UPDATE balances SET available = available - ? WHERE user_id = ? AND available >= ?',
+      `UPDATE balances SET available = available - CAST(? AS DECIMAL(38,18))
+        WHERE user_id = ? AND available >= CAST(? AS DECIMAL(38,18))`,
       [amt, userId, amt],
     );
     if (res.affectedRows === 0) throw new InsufficientFunds();

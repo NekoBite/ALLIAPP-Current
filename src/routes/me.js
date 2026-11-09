@@ -3,6 +3,7 @@ import { balanceOf } from '../services/ledger.js';
 import { buyMembership } from '../services/purchase.js';
 import { downline } from '../services/referral.js';
 import { currentSettings } from '../services/settings.js';
+import { requestWithdrawal, cancelWithdrawal, listUserWithdrawals } from '../services/withdrawals.js';
 
 export default async function meRoutes(app) {
   const { ctx } = app;
@@ -25,6 +26,12 @@ export default async function meRoutes(app) {
       referralLink: u.username ? `${ctx.cfg.publicUrl}/r/${u.username}` : null,
       membershipPrice: config.membershipPrice,
       membershipDays: config.membershipDays,
+      withdrawals: {
+        enabled: config.withdrawalsEnabled,
+        min: config.minWithdrawal,
+        fee: config.withdrawalFee,
+        dailyLimit: config.dailyWithdrawalLimit,
+      },
     };
   });
 
@@ -39,6 +46,20 @@ export default async function meRoutes(app) {
       idempotencyKey: typeof key === 'string' && key.length <= 64 ? key : null,
     });
   });
+
+  app.get('/withdrawals', async (req) => listUserWithdrawals(ctx.db, req.user.id));
+
+  app.post('/withdrawals', { config: { rateLimit: { max: 5, timeWindow: '1 minute' } } }, async (req) => {
+    const key = req.headers['idempotency-key'];
+    return requestWithdrawal(ctx, {
+      userId: req.user.id,
+      toAddress: req.body?.toAddress,
+      amount: req.body?.amount,
+      idempotencyKey: typeof key === 'string' && key.length <= 64 ? key : null,
+    });
+  });
+
+  app.post('/withdrawals/:id/cancel', async (req) => cancelWithdrawal(ctx, { userId: req.user.id, id: Number(req.params.id) }));
 
   app.get('/downline', async (req) => {
     const { config } = await currentSettings(ctx.db);

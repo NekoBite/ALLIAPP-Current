@@ -24,7 +24,7 @@ Admin settings are versioned and audited. The treasury address is protected.
 | Admin API: prices, commission rates, durations; every change versioned and audited | Done |
 | Treasury change: superadmin, 2FA, wallet signature, 24 h delay, email alerts, cancel | Done |
 | Member web UI: sign-in, username, balance, deposit, buy, invite link, team, history | Done |
-| **Withdrawals** (request → admin approval → payout wallet sends) | **Not built yet** |
+| Withdrawals: request → admin approval (2FA) → payout worker sends, with refunds on reject/cancel/failure | Done |
 | **Sweeper** (moves deposits from user addresses to the treasury) | **Not built yet** |
 | **Admin web UI** (the API exists; there are no screens yet) | **Not built yet** |
 | **Legacy user import** (emails, sponsor tree) | **Waiting for an export sample** |
@@ -48,6 +48,42 @@ Admin settings are versioned and audited. The treasury address is protected.
   per commission. Users move money out with withdrawals.
 - **Settings validation refuses** any configuration that would pay out more commission than the
   price.
+- **Every balance update casts amounts to an exact decimal in SQL.** MariaDB would otherwise do
+  the arithmetic in floating point. A test checks this with amounts like 0.1, 0.2 and 50.01.
+
+## Withdrawals
+
+```
+member requests ──► pending_review ──admin approves (2FA)──► approved ──worker signs──► sending ──confirmed──► sent
+                         │                                       │                         │
+                         ├─ member cancels ─► cancelled          └─ admin rejects ─►       └─ reverted / dropped ─► failed
+                         └─ admin rejects ──► rejected               rejected
+                                     (rejected, cancelled and failed are refunded in full)
+```
+
+- **The amount leaves the balance when the request is made**, so the same money can't be spent
+  or withdrawn twice. The user receives `amount − fee`, and the fee stays with the platform.
+- **Checks on each request:**
+  - Withdrawals must be switched on.
+  - The amount must be at least the minimum, and the user's withdrawals must stay within the
+    24-hour limit.
+  - The destination must be a valid address. The USDT contract and ALLI Run's own deposit
+    addresses are refused.
+- **An admin approves with their 2FA code.** They can approve up to 200 at once. Requests at or
+  below `autoApproveBelow` skip review; it defaults to 0, so every request is reviewed.
+- **The payout worker** (`npm run worker:payouts`) is the only process that holds
+  `PAYOUT_PRIVATE_KEY`. It sends one withdrawal at a time from a payout wallet that holds only a
+  float of USDT, plus BNB for gas:
+  - It **saves the signed transaction before broadcasting it**. After a crash or network error
+    it re-broadcasts that exact transaction instead of signing a new one, so nobody is paid twice.
+  - It waits for `PAYOUT_CONFIRMATIONS` blocks, marks the withdrawal sent, and emails the user a
+    BscScan link.
+  - A transaction that reverts is refunded. One that can never be mined, because its nonce was
+    used by something else, is also refunded, after checking its receipt one last time.
+  - If the wallet runs short of USDT or BNB, it stops and reports it at `GET /api/admin/payout`.
+- **Topping up:** the client sends USDT and a little BNB from the treasury to the payout wallet.
+  Keep the float to what a day or two of withdrawals needs, because it is the only money that
+  sits next to a key on the server.
 
 ## Admin
 
@@ -73,6 +109,10 @@ Admin API (`/api/admin/*`, cookie session):
 | `GET /treasury` | admin+ | Current and pending treasury |
 | `POST /treasury/challenge` → `POST /treasury/change` | superadmin | Request a change (signature + 2FA) |
 | `POST /treasury/:id/cancel` | superadmin | Cancel during the waiting period |
+| `GET /withdrawals?status=pending_review` | support+ | Review queue, with each user's deposit and commission totals |
+| `POST /withdrawals/approve` `{ids, totpCode}` | admin+ | Approve (2FA required) |
+| `POST /withdrawals/:id/reject` `{reason}` | admin+ | Reject and refund; the user sees the reason |
+| `GET /payout` | admin+ | Payout wallet balances, worker status, queue size |
 | `PUT /users/:id/role`, `GET /audit` | superadmin | Roles, audit log |
 
 Settings shape (`PUT /settings` with `{ "config": …, "note": "…" }`):
@@ -88,7 +128,12 @@ Settings shape (`PUT /settings` with `{ "config": …, "note": "…" }`):
     { "type": "percent", "value": "5" },
     { "type": "fixed",   "value": "1"  },
     { "type": "fixed",   "value": "0.5" }
-  ]
+  ],
+  "withdrawalsEnabled": false,
+  "minWithdrawal": "10",
+  "withdrawalFee": "0",
+  "dailyWithdrawalLimit": "1000",
+  "autoApproveBelow": "0"
 }
 ```
 
@@ -122,14 +167,22 @@ npm test                    # needs a MariaDB user that can create the allirun_t
    cp .env.example .env    # fill in every value
    npm run migrate
    ```
-4. **Run it with PM2**, as two processes: the web app and the deposit watcher.
+4. **Create the payout wallet.** Make a fresh wallet used only for payouts, then fund it with a
+   small USDT float and about 0.05 BNB for gas. Put its private key in a **separate** env file
+   that only the payout worker reads:
+   ```bash
+   install -m 600 /dev/null .env.payout
+   echo 'PAYOUT_PRIVATE_KEY=0x…' >> .env.payout
+   ```
+5. **Run it with PM2**, as three processes: the web app, the deposit watcher and the payout worker.
    ```bash
    npm i -g pm2
    pm2 start src/server.js --name allirun-web
    pm2 start src/workers/deposits.js --name allirun-deposits
+   pm2 start src/workers/payouts.js --name allirun-payouts --node-args="--env-file=.env.payout"
    pm2 save && pm2 startup
    ```
-5. **Proxy the site to the app.** In CyberPanel, go to Websites → allirun.allicoin.io →
+6. **Proxy the site to the app.** In CyberPanel, go to Websites → allirun.allicoin.io →
    vHost Conf and add:
    ```
    extprocessor allirunapp {
@@ -150,10 +203,15 @@ npm test                    # needs a MariaDB user that can create the allirun_t
    ```
    Then restart LiteSpeed. Keep the existing `/.well-known/acme-challenge` context so SSL
    renewals keep working.
-6. **Create the first superadmin and set the treasury** (see Admin above). Then set the
-   commission rates.
+7. **Create the first superadmin and set the treasury** (see Admin above). Then set the
+   commission rates. Switch withdrawals on in settings when the payout wallet is funded.
 
 ### Before taking real money
+
+- **Do a dry run on BNB Chain testnet** first, with `CHAIN_ID=97`, a testnet RPC, and a test
+  token as `USDT_ADDRESS`. Go through deposit, membership, commission and withdrawal end to end.
+  The chain code is covered by tests against a simulated chain and its signing has been checked
+  offline, but it hasn't yet run against a real network.
 
 - Run the full flow with a small real deposit, e.g. 26 USDT:
   1. Sign up through an invite link.

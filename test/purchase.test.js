@@ -156,3 +156,16 @@ test('the downline lists generations 1-4 by username, without emails', async () 
   assert.deepEqual(res.members.map((m) => [m.generation, m.username]), [[1, 'ag4']]);
   assert.ok(!JSON.stringify(res).includes('@'));
 });
+
+test('balances stay exact for amounts floating point cannot represent (0.1, 0.2, 50.01, 18-decimal dust)', async () => {
+  const u = await makeUser(t, { email: 'exact@x.com', username: 'exact' });
+  await withTx(t.db, async (conn) => {
+    for (const a of ['0.1', '0.2', '200', '0.000000000000000001']) await post(conn, { userId: u, amount: toUnits(a), kind: 'adjustment' });
+    for (const a of ['50.01', '0.3']) await post(conn, { userId: u, amount: -toUnits(a), kind: 'adjustment' });
+  });
+  assert.equal(await balance(t, u), '149.990000000000000001');
+  // The "never negative" guard must compare exactly too: draining to zero works, one unit more fails.
+  await withTx(t.db, (conn) => post(conn, { userId: u, amount: -toUnits('149.990000000000000001'), kind: 'adjustment' }));
+  assert.equal(await balance(t, u), '0.000000000000000000');
+  await assert.rejects(withTx(t.db, (conn) => post(conn, { userId: u, amount: -1n, kind: 'adjustment' })), (e) => e.statusCode === 402);
+});

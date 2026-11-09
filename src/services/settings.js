@@ -7,6 +7,19 @@ export class ValidationError extends Error {
 
 const MAX_LEVELS = 20;
 
+/**
+ * Withdrawal settings. Older saved settings don't have these keys, so they are filled from here.
+ * Defaults are the cautious launch values: withdrawals off, every request reviewed by an admin.
+ */
+export const WITHDRAWAL_DEFAULTS = Object.freeze({
+  withdrawalsEnabled: false,
+  minWithdrawal: '10',
+  withdrawalFee: '0',
+  dailyWithdrawalLimit: '1000',
+  // Requests at or below this amount skip admin review. '0' = review everything.
+  autoApproveBelow: '0',
+});
+
 function parseJson(v) {
   return typeof v === 'string' ? JSON.parse(v) : v;
 }
@@ -17,7 +30,11 @@ export async function currentSettings(db, { forUpdate = false } = {}) {
     `SELECT id, config, created_at FROM config_versions ORDER BY id DESC LIMIT 1${forUpdate ? ' FOR UPDATE' : ''}`,
   );
   if (!rows.length) throw new Error('No settings found — run migrations');
-  return { id: rows[0].id, config: parseJson(rows[0].config), createdAt: rows[0].created_at };
+  return {
+    id: rows[0].id,
+    config: { ...WITHDRAWAL_DEFAULTS, ...parseJson(rows[0].config) },
+    createdAt: rows[0].created_at,
+  };
 }
 
 /**
@@ -71,6 +88,18 @@ export function validateSettings(cfg) {
     throw new ValidationError(
       `Total commission (${fromUnits(total)} USDT) exceeds the membership price (${fromUnits(price)} USDT)`,
     );
+  }
+
+  const w = { ...WITHDRAWAL_DEFAULTS, ...cfg };
+  out.withdrawalsEnabled = w.withdrawalsEnabled === true;
+  for (const key of ['minWithdrawal', 'withdrawalFee', 'dailyWithdrawalLimit', 'autoApproveBelow']) {
+    let v;
+    try { v = toUnits(w[key]); } catch { throw new ValidationError(`${key} must be a number`); }
+    if (v < 0n) throw new ValidationError(`${key} cannot be negative`);
+    out[key] = fromUnits(v);
+  }
+  if (toUnits(out.withdrawalFee) >= toUnits(out.minWithdrawal)) {
+    throw new ValidationError('withdrawalFee must be smaller than minWithdrawal, or users could receive nothing');
   }
   return out;
 }
