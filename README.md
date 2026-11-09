@@ -19,14 +19,18 @@ Admin settings are versioned and audited. The treasury address is protected.
 | Usernames: self-chosen, unique ignoring case, set once | Done |
 | Per-user deposit address (HD-derived from an xpub; no keys on the server) | Done |
 | Deposit watcher: credits USDT transfers once, after confirmations | Done |
-| Buy membership from balance; time and run cycles stack | Done |
+| Buy membership from balance; time and run cycles stack (30 run cycles per membership) | Done |
+| Extra run cycles add-on: per-run price, monthly cap, commission on percent levels | Done |
+| Dashboard revenue = memberships + extra runs + withdrawal fees, shown per source | Done |
 | Commission paid instantly to N generations, configurable; lapsed members skipped | Done |
 | Admin API: prices, commission rates, durations; every change versioned and audited | Done |
 | Treasury change: superadmin, 2FA, wallet signature, 24 h delay, email alerts, cancel | Done |
 | Member web UI: sign-in, username, balance, deposit, buy, invite link, team, history | Done |
-| **Withdrawals** (request → admin approval → payout wallet sends) | **Not built yet** |
+| Withdrawals: request → admin approval (2FA) → payout worker sends, with refunds on reject/cancel/failure | Done |
 | **Sweeper** (moves deposits from user addresses to the treasury) | **Not built yet** |
-| **Admin web UI** (the API exists; there are no screens yet) | **Not built yet** |
+| Back office (dashboard, members, withdrawals, commissions, logs, commission config, settings, wallet & treasury, staff & roles) | Done |
+| Maintenance mode, invite-only sign-up, member suspension, superadmin balance adjustment | Done |
+| **Quests & rewards, tiers (Leather/Silver/Gold), stars → ALLI, tournaments** (vendor features) | **Waiting for the run-cycle and tier rules** |
 | **Legacy user import** (emails, sponsor tree) | **Waiting for an export sample** |
 | **Step counting / run cycles** | **Waiting for the run-cycle rules** |
 
@@ -44,10 +48,79 @@ Admin settings are versioned and audited. The treasury address is protected.
 
   Either all of it happens or none of it does. A balance can never go negative, even under
   double-clicks or concurrent requests.
+- **Extra run cycles** can be bought on top of an active membership. They cost `extraRunPrice`
+  per run (0.8333333 USDT, i.e. 25 USDT / 30), with at most `extraRunMaxPerMonth` per member per
+  calendar month. They pay commission on the **percent** levels only: a fixed 5 USDT level on a
+  0.83 USDT purchase would pay out more than the platform earned. Run cycles never expire.
 - **Commissions are credited instantly** to the sponsor's balance. No on-chain transfer happens
   per commission. Users move money out with withdrawals.
 - **Settings validation refuses** any configuration that would pay out more commission than the
   price.
+- **Every balance update casts amounts to an exact decimal in SQL.** MariaDB would otherwise do
+  the arithmetic in floating point. A test checks this with amounts like 0.1, 0.2 and 50.01.
+
+## Withdrawals
+
+```
+member requests ──► pending_review ──admin approves (2FA)──► approved ──worker signs──► sending ──confirmed──► sent
+                         │                                       │                         │
+                         ├─ member cancels ─► cancelled          └─ admin rejects ─►       └─ reverted / dropped ─► failed
+                         └─ admin rejects ──► rejected               rejected
+                                     (rejected, cancelled and failed are refunded in full)
+```
+
+- **The amount leaves the balance when the request is made**, so the same money can't be spent
+  or withdrawn twice. The user receives `amount − fee`, and the fee stays with the platform.
+- **Checks on each request:**
+  - Withdrawals must be switched on.
+  - The amount must be at least the minimum, and the user's withdrawals must stay within the
+    24-hour limit.
+  - The destination must be a valid address. The USDT contract and ALLI Run's own deposit
+    addresses are refused.
+- **An admin approves with their 2FA code.** They can approve up to 200 at once. Requests at or
+  below `autoApproveBelow` skip review; it defaults to 0, so every request is reviewed.
+- **The payout worker** (`npm run worker:payouts`) is the only process that holds
+  `PAYOUT_PRIVATE_KEY`. It sends one withdrawal at a time from a payout wallet that holds only a
+  float of USDT, plus BNB for gas:
+  - It **saves the signed transaction before broadcasting it**. After a crash or network error
+    it re-broadcasts that exact transaction instead of signing a new one, so nobody is paid twice.
+  - It waits for `PAYOUT_CONFIRMATIONS` blocks, marks the withdrawal sent, and emails the user a
+    BscScan link.
+  - A transaction that reverts is refunded. One that can never be mined, because its nonce was
+    used by something else, is also refunded, after checking its receipt one last time.
+  - If the wallet runs short of USDT or BNB, it stops and reports it at `GET /api/admin/payout`.
+- **Topping up:** the client sends USDT and a little BNB from the treasury to the payout wallet.
+  Keep the float to what a day or two of withdrawals needs, because it is the only money that
+  sits next to a key on the server.
+
+## Back office
+
+The back office runs at **`https://admin.allicoin.io/`**, served by the same app.
+
+- **Separate domain:** when `ADMIN_HOST` is set, the back-office page and admin API answer **only** on
+  that domain. The member site can't reach them, and the back office can't serve member pages.
+  Session cookies are per domain, so a member session never carries into the back office.
+- **Sign-in:** staff sign in with an emailed code. On their first sign-in they **must set up an
+  authenticator app** (2FA). After that, **every session needs a 2FA code** before any admin data
+  loads. There are no passwords to leak or reset.
+- **Roles:** **SUPERADMIN** has full access, including staff, treasury changes and balance
+  adjustments. **ADMIN** sees only the areas granted:
+
+  | Permission | Unlocks |
+  |---|---|
+  | `members.view` | Members list and member detail |
+  | `members.manage` | Suspend and restore members |
+  | `withdrawals.process` | Approve (with 2FA) and reject withdrawals |
+  | `finance.view` | Dashboard, commissions, settings history |
+  | `commission.edit` | Membership price, duration, run cycles, commission levels |
+  | `settings.edit` | Maintenance mode, invite-only sign-up, withdrawal rules |
+  | `wallet.view` | Payout wallet, withdrawal queue, treasury |
+  | `audit.view` | Admin logs and CSV export |
+
+- **Guards:** a superadmin can't demote or suspend themselves, and the last superadmin can't be
+  removed. Every staff action goes to the audit log.
+- **Customising:** the page is `public/admin/index.html`, a single file with no build step. The
+  colours are CSS variables at the top of the file, and each page is one function listed in `PAGES`.
 
 ## Admin
 
@@ -67,13 +140,21 @@ Admin API (`/api/admin/*`, cookie session):
 
 | Endpoint | Role | Purpose |
 |---|---|---|
-| `GET /stats`, `GET /users?q=` | support+ | Overview, user search |
-| `GET/PUT /settings`, `GET /settings/history` | admin+ | Price, days, run cycles, commission levels |
-| `POST /2fa/setup`, `POST /2fa/confirm` | admin+ | Authenticator app (required for treasury changes) |
-| `GET /treasury` | admin+ | Current and pending treasury |
+| `GET /me`, `POST /2fa/setup`, `/2fa/confirm`, `/2fa/verify` | any staff | Session info and 2FA (needed before anything else) |
+| `GET /dashboard?from=&to=` | finance.view | Totals, period financials, daily revenue, payout wallet |
+| `GET /members?q=&status=&from=&to=&page=`, `GET /members/:id` | members.view | Member search and detail (ledger, upline, downline) |
+| `POST /members/:id/suspend` `{reason}`, `/restore` | members.manage | Suspend or restore an account |
+| `POST /members/:id/adjust` `{amount, reason, totpCode}` | superadmin | Manual balance correction through the ledger |
+| `GET /commissions?generation=&from=&to=&q=` | finance.view | Commission history |
+| `GET/PUT /settings`, `GET /settings/history` | commission.edit / settings.edit | Changing commission keys needs `commission.edit`, others need `settings.edit` |
+| `GET /wallet`, `GET /treasury` | wallet.view | Payout wallet, queue, unswept deposits, treasury |
+| `GET/POST /staff`, `PATCH /staff/:id`, `POST /staff/:id/reset-2fa`, `/suspend`, `/restore` | superadmin | Staff and permissions |
+| `GET /audit`, `GET /audit.csv` | audit.view | Admin logs and export |
 | `POST /treasury/challenge` → `POST /treasury/change` | superadmin | Request a change (signature + 2FA) |
 | `POST /treasury/:id/cancel` | superadmin | Cancel during the waiting period |
-| `PUT /users/:id/role`, `GET /audit` | superadmin | Roles, audit log |
+| `GET /withdrawals?status=pending_review` | withdrawals.process or finance.view | Review queue, with each user's deposit and commission totals |
+| `POST /withdrawals/approve` `{ids, totpCode}` | withdrawals.process | Approve (2FA required) |
+| `POST /withdrawals/:id/reject` `{reason}` | withdrawals.process | Reject and refund; the user sees the reason |
 
 Settings shape (`PUT /settings` with `{ "config": …, "note": "…" }`):
 
@@ -81,14 +162,22 @@ Settings shape (`PUT /settings` with `{ "config": …, "note": "…" }`):
 {
   "membershipPrice": "25",
   "membershipDays": 30,
-  "runCyclesPerMembership": 1,
+  "runCyclesPerMembership": 30,
   "requireActiveMembership": true,
   "commissionLevels": [
     { "type": "percent", "value": "10" },
     { "type": "percent", "value": "5" },
     { "type": "fixed",   "value": "1"  },
     { "type": "fixed",   "value": "0.5" }
-  ]
+  ],
+  "withdrawalsEnabled": false,
+  "minWithdrawal": "10",
+  "withdrawalFee": "0",
+  "dailyWithdrawalLimit": "1000",
+  "autoApproveBelow": "0",
+  "extraRunPrice": "0.8333333",
+  "extraRunMaxPerMonth": 300,
+  "extraRunCommission": true
 }
 ```
 
@@ -122,14 +211,22 @@ npm test                    # needs a MariaDB user that can create the allirun_t
    cp .env.example .env    # fill in every value
    npm run migrate
    ```
-4. **Run it with PM2**, as two processes: the web app and the deposit watcher.
+4. **Create the payout wallet.** Make a fresh wallet used only for payouts, then fund it with a
+   small USDT float and about 0.05 BNB for gas. Put its private key in a **separate** env file
+   that only the payout worker reads:
+   ```bash
+   install -m 600 /dev/null .env.payout
+   echo 'PAYOUT_PRIVATE_KEY=0x…' >> .env.payout
+   ```
+5. **Run it with PM2**, as three processes: the web app, the deposit watcher and the payout worker.
    ```bash
    npm i -g pm2
    pm2 start src/server.js --name allirun-web
    pm2 start src/workers/deposits.js --name allirun-deposits
+   pm2 start src/workers/payouts.js --name allirun-payouts --node-args="--env-file=.env.payout"
    pm2 save && pm2 startup
    ```
-5. **Proxy the site to the app.** In CyberPanel, go to Websites → allirun.allicoin.io →
+6. **Proxy the site to the app.** In CyberPanel, go to Websites → allirun.allicoin.io →
    vHost Conf and add:
    ```
    extprocessor allirunapp {
@@ -150,10 +247,31 @@ npm test                    # needs a MariaDB user that can create the allirun_t
    ```
    Then restart LiteSpeed. Keep the existing `/.well-known/acme-challenge` context so SSL
    renewals keep working.
-6. **Create the first superadmin and set the treasury** (see Admin above). Then set the
-   commission rates.
+
+   **Do the same for the back office:**
+   - Create a website for `admin.allicoin.io` in CyberPanel and issue its SSL.
+   - Add the same `extprocessor` + `context /` block to its vHost Conf, pointing at the same
+     `127.0.0.1:3000`.
+   - Set `ADMIN_HOST=admin.allicoin.io` in `.env`.
+   - Optionally allow only the office's IP addresses on that vhost: Websites →
+     admin.allicoin.io → Access Control in CyberPanel, or an `accessControl` block in vHost Conf.
+   - **Check the domain isolation after deploying.** It relies on the proxy passing the original
+     hostname through:
+     ```bash
+     curl -s -o /dev/null -w "%{http_code}\n" https://admin.allicoin.io/admin/   # expect 200
+     curl -s -o /dev/null -w "%{http_code}\n" https://allirun.allicoin.io/admin/      # expect 404
+     ```
+     If both return 404, the proxy is replacing the hostname. Add `X-Forwarded-Host` in the
+     vhost's proxy settings so the app sees the real domain.
+7. **Create the first superadmin and set the treasury** (see Admin above). Then set the
+   commission rates. Switch withdrawals on in settings when the payout wallet is funded.
 
 ### Before taking real money
+
+- **Do a dry run on BNB Chain testnet** first, with `CHAIN_ID=97`, a testnet RPC, and a test
+  token as `USDT_ADDRESS`. Go through deposit, membership, commission and withdrawal end to end.
+  The chain code is covered by tests against a simulated chain and its signing has been checked
+  offline, but it hasn't yet run against a real network.
 
 - Run the full flow with a small real deposit, e.g. 26 USDT:
   1. Sign up through an invite link.

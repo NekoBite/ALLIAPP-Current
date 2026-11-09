@@ -7,6 +7,7 @@ import { buildApp } from '../src/app.js';
 import { createUser } from '../src/services/users.js';
 import { post } from '../src/services/ledger.js';
 import { toUnits } from '../src/lib/money.js';
+import { encrypt, decrypt, totpAt } from '../src/lib/crypto.js';
 
 // Well-known test mnemonic (Hardhat/Anvil). Never use for real funds.
 export const TEST_MNEMONIC = 'test test test test test test test test test test test junk';
@@ -15,7 +16,8 @@ export const TEST_XPUB = HDNodeWallet.fromPhrase(TEST_MNEMONIC, undefined, "m/44
 const TEST_DB = process.env.TEST_DB_NAME || 'allirun_test';
 
 export async function setup() {
-  const cfg = loadConfig({ depositXpub: TEST_XPUB });
+  // Every test request comes from one IP, so the production rate limits are raised here.
+  const cfg = loadConfig({ depositXpub: TEST_XPUB, authRateLimit: 100_000, rateLimitPerMinute: 100_000, loginCodesPerHour: 100_000 });
   cfg.db = { ...cfg.db, database: TEST_DB, password: process.env.DB_PASSWORD ?? 'test' };
   const admin = await mysql.createConnection({ ...cfg.db, database: undefined });
   await admin.query(`DROP DATABASE IF EXISTS \`${TEST_DB}\``);
@@ -58,4 +60,27 @@ export async function login(t, email, ref) {
 export async function balance(t, userId) {
   const [[r]] = await t.db.query('SELECT available FROM balances WHERE user_id = ?', [userId]);
   return r.available;
+}
+
+export const STAFF_TOTP = 'JBSWY3DPEHPK3PXPJBSWY3DPEHPK3PXP';
+export const staffTotpNow = (secret = STAFF_TOTP) => totpAt(secret, Math.floor(Date.now() / 30_000));
+
+/**
+ * Makes an existing user staff (with 2FA enrolled) and signs them in through the real
+ * email-code + 2FA flow. Returns { cookie }.
+ */
+export async function staffLogin(t, email, { role = 'admin', permissions = null } = {}) {
+  const perms = role === 'superadmin' ? null : JSON.stringify(permissions ?? [
+    'members.view', 'members.manage', 'withdrawals.process', 'finance.view',
+    'commission.edit', 'settings.edit', 'wallet.view', 'audit.view',
+  ]);
+  const [[u]] = await t.db.query('SELECT totp_secret_enc FROM users WHERE email = ?', [email]);
+  await t.db.query('UPDATE users SET role = ?, permissions = ?, totp_secret_enc = ? WHERE email = ?', [
+    role, perms, u?.totp_secret_enc ?? encrypt(t.cfg.appSecret, STAFF_TOTP), email,
+  ]);
+  const { cookie } = await login(t, email);
+  const secret = u?.totp_secret_enc ? decrypt(t.cfg.appSecret, u.totp_secret_enc) : STAFF_TOTP;
+  const r = await t.app.inject({ method: 'POST', url: '/api/admin/2fa/verify', headers: { cookie }, payload: { code: staffTotpNow(secret) } });
+  if (r.statusCode !== 200) throw new Error(`2FA verify failed: ${r.body}`);
+  return { cookie };
 }

@@ -10,6 +10,7 @@
   "scripts": {
     "start": "node src/server.js",
     "worker:deposits": "node src/workers/deposits.js",
+    "worker:payouts": "node --env-file=.env.payout src/workers/payouts.js",
     "migrate": "node src/migrate.js",
     "make-superadmin": "node scripts/make-superadmin.js",
     "set-initial-treasury": "node scripts/set-initial-treasury.js",
@@ -23,6 +24,7 @@
     "ethers": "^6.17.0",
     "fastify": "^5.12.8",
     "mysql2": "^3.24.6",
-    "nodemailer": "^10.4.0"
+    "nodemailer": "^10.4.0",
+    "qrcode": "^1.5.4"
   }
 }

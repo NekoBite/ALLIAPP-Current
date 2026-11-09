@@ -1,25 +1,73 @@
 import { withTx } from '../db.js';
 import { toUnits, fromUnits } from '../lib/money.js';
-import { currentSettings, levelAmount } from './settings.js';
+import { currentSettings, levelAmount, ValidationError } from './settings.js';
 import { post } from './ledger.js';
 import { isActiveMember } from './users.js';
 
+/** Returns the earlier purchase for this idempotency key, if any. */
+async function findDuplicate(conn, userId, idempotencyKey) {
+  if (!idempotencyKey) return null;
+  const [rows] = await conn.query('SELECT id FROM purchases WHERE user_id = ? AND idempotency_key = ?', [userId, idempotencyKey]);
+  return rows[0] ? { purchaseId: rows[0].id, duplicate: true } : null;
+}
+
+async function insertPurchase(conn, { userId, kind, quantity, runCycles, price, settingsId, idempotencyKey }) {
+  try {
+    const [res] = await conn.query(
+      `INSERT INTO purchases (user_id, kind, quantity, run_cycles_granted, price, commission_total, config_version_id, idempotency_key)
+       VALUES (?, ?, ?, ?, ?, 0, ?, ?)`,
+      [userId, kind, quantity, runCycles, fromUnits(price), settingsId, idempotencyKey],
+    );
+    return Number(res.insertId);
+  } catch (err) {
+    if (err.code === 'ER_DUP_ENTRY') throw Object.assign(new Error('Duplicate request'), { statusCode: 409 });
+    throw err;
+  }
+}
+
 /**
- * Buys one membership from the user's balance and pays commissions up the sponsor chain,
- * all in one transaction: either everything happens or nothing does.
- *
- * Membership time stacks (a renewal extends from the current expiry); run cycles are added.
- * A sponsor whose membership has lapsed is skipped when requireActiveMembership is on — their
- * share is not passed further up (no "compression"), it stays with the house.
+ * Pays commission up the sponsor chain for one purchase, one generation at a time.
+ * A sponsor whose membership has lapsed is skipped when requireActiveMembership is on: their
+ * share is not passed further up (no "compression"), it stays with the platform.
+ * With percentOnly, fixed-USDT levels are skipped (used for small extra-run purchases).
+ */
+async function payCommissions(conn, { buyer, purchaseId, price, cfg, now, percentOnly = false }) {
+  const paid = [];
+  let total = 0n;
+  let sponsorId = buyer.sponsor_id;
+  for (let i = 0; i < cfg.commissionLevels.length && sponsorId; i++) {
+    const generation = i + 1;
+    const [[sponsor]] = await conn.query('SELECT * FROM users WHERE id = ?', [sponsorId]);
+    if (!sponsor) break;
+    const level = cfg.commissionLevels[i];
+    const amount = percentOnly && level.type !== 'percent' ? 0n : levelAmount(level, price);
+    const eligible = !cfg.requireActiveMembership || isActiveMember(sponsor, now);
+    if (eligible && amount > 0n) {
+      await conn.query(
+        'INSERT INTO commissions (purchase_id, beneficiary_id, generation, amount, rule) VALUES (?, ?, ?, ?, ?)',
+        [purchaseId, sponsor.id, generation, fromUnits(amount), `${level.type}:${level.value}`],
+      );
+      await post(conn, { userId: sponsor.id, amount, kind: 'commission', refType: 'purchase', refId: purchaseId });
+      total += amount;
+      paid.push({ generation, userId: sponsor.id, username: sponsor.username, amount: fromUnits(amount) });
+    }
+    sponsorId = sponsor.sponsor_id;
+  }
+  // Belt and braces: settings validation already forbids this.
+  if (total > price) throw new Error('Commission total exceeds price');
+  await conn.query('UPDATE purchases SET commission_total = ? WHERE id = ?', [fromUnits(total), purchaseId]);
+  return paid;
+}
+
+/**
+ * Buys one membership from the user's balance and pays commissions, all in one transaction:
+ * either everything happens or nothing does. Membership time stacks (a renewal extends from the
+ * current expiry); run cycles are added and never expire.
  */
 export async function buyMembership(db, { userId, idempotencyKey = null, now = new Date() }) {
   return withTx(db, async (conn) => {
-    if (idempotencyKey) {
-      const [dupe] = await conn.query(
-        'SELECT id FROM purchases WHERE user_id = ? AND idempotency_key = ?', [userId, idempotencyKey],
-      );
-      if (dupe.length) return { purchaseId: dupe[0].id, duplicate: true };
-    }
+    const dupe = await findDuplicate(conn, userId, idempotencyKey);
+    if (dupe) return dupe;
 
     const [[buyer]] = await conn.query('SELECT * FROM users WHERE id = ? FOR UPDATE', [userId]);
     if (!buyer) throw Object.assign(new Error('User not found'), { statusCode: 404 });
@@ -27,20 +75,9 @@ export async function buyMembership(db, { userId, idempotencyKey = null, now = n
     const settings = await currentSettings(conn);
     const cfg = settings.config;
     const price = toUnits(cfg.membershipPrice);
-
-    let purchaseId;
-    try {
-      const [res] = await conn.query(
-        `INSERT INTO purchases (user_id, kind, price, commission_total, config_version_id, idempotency_key)
-         VALUES (?, 'membership', ?, 0, ?, ?)`,
-        [userId, fromUnits(price), settings.id, idempotencyKey],
-      );
-      purchaseId = Number(res.insertId);
-    } catch (err) {
-      if (err.code === 'ER_DUP_ENTRY') throw Object.assign(new Error('Duplicate request'), { statusCode: 409 });
-      throw err;
-    }
-
+    const purchaseId = await insertPurchase(conn, {
+      userId, kind: 'membership', quantity: 1, runCycles: cfg.runCyclesPerMembership, price, settingsId: settings.id, idempotencyKey,
+    });
     await post(conn, { userId, amount: -price, kind: 'membership_purchase', refType: 'purchase', refId: purchaseId });
 
     const base = buyer.membership_expires_at && new Date(buyer.membership_expires_at) > now
@@ -51,39 +88,65 @@ export async function buyMembership(db, { userId, idempotencyKey = null, now = n
       [expires, cfg.runCyclesPerMembership, userId],
     );
 
-    // Walk up the tree one generation at a time.
-    const paid = [];
-    let total = 0n;
-    let currentSponsorId = buyer.sponsor_id;
-    for (let i = 0; i < cfg.commissionLevels.length && currentSponsorId; i++) {
-      const generation = i + 1;
-      const [[sponsor]] = await conn.query('SELECT * FROM users WHERE id = ?', [currentSponsorId]);
-      if (!sponsor) break;
-      const level = cfg.commissionLevels[i];
-      const amount = levelAmount(level, price);
-      const eligible = !cfg.requireActiveMembership || isActiveMember(sponsor, now);
-      if (eligible && amount > 0n) {
-        await conn.query(
-          'INSERT INTO commissions (purchase_id, beneficiary_id, generation, amount, rule) VALUES (?, ?, ?, ?, ?)',
-          [purchaseId, sponsor.id, generation, fromUnits(amount), `${level.type}:${level.value}`],
-        );
-        await post(conn, { userId: sponsor.id, amount, kind: 'commission', refType: 'purchase', refId: purchaseId });
-        total += amount;
-        paid.push({ generation, userId: sponsor.id, username: sponsor.username, amount: fromUnits(amount) });
-      }
-      currentSponsorId = sponsor.sponsor_id;
-    }
-
-    // Belt and braces: settings validation already forbids this.
-    if (total > price) throw new Error('Commission total exceeds price');
-    await conn.query('UPDATE purchases SET commission_total = ? WHERE id = ?', [fromUnits(total), purchaseId]);
-
+    const commissions = await payCommissions(conn, { buyer, purchaseId, price, cfg, now });
     return {
       purchaseId,
       price: fromUnits(price),
       membershipExpiresAt: expires.toISOString(),
       runCyclesAdded: cfg.runCyclesPerMembership,
-      commissions: paid,
+      commissions,
     };
+  });
+}
+
+/** Extra run cycles bought this calendar month (UTC). */
+export async function extraRunsThisMonth(db, userId, now = new Date()) {
+  const monthStart = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), 1));
+  const [[r]] = await db.query(
+    "SELECT COALESCE(SUM(quantity), 0) AS n FROM purchases WHERE user_id = ? AND kind = 'extra_runs' AND created_at >= ?",
+    [userId, monthStart],
+  );
+  return Number(r.n);
+}
+
+/**
+ * Buys `quantity` extra run cycles on top of an active membership. Run cycles never expire.
+ * Pays the percent commission levels when extraRunCommission is on.
+ */
+export async function buyExtraRuns(db, { userId, quantity, idempotencyKey = null, now = new Date() }) {
+  const qty = Number(quantity);
+  if (!Number.isInteger(qty) || qty < 1 || qty > 10000) throw new ValidationError('Choose how many run cycles to buy (a whole number)');
+
+  return withTx(db, async (conn) => {
+    const dupe = await findDuplicate(conn, userId, idempotencyKey);
+    if (dupe) return dupe;
+
+    const [[buyer]] = await conn.query('SELECT * FROM users WHERE id = ? FOR UPDATE', [userId]);
+    if (!buyer) throw Object.assign(new Error('User not found'), { statusCode: 404 });
+
+    const settings = await currentSettings(conn);
+    const cfg = settings.config;
+    const unit = toUnits(cfg.extraRunPrice);
+    if (unit === 0n) throw new ValidationError('Extra run cycles are not on sale at the moment');
+    if (!isActiveMember(buyer, now)) throw new ValidationError('You need an active membership to buy extra run cycles');
+    if (cfg.extraRunMaxPerMonth > 0) {
+      // The buyer row is locked above, so two simultaneous purchases can't both pass this check.
+      const used = await extraRunsThisMonth(conn, userId, now);
+      if (used + qty > cfg.extraRunMaxPerMonth) {
+        throw new ValidationError(`You can buy up to ${cfg.extraRunMaxPerMonth} extra run cycles a month (${Math.max(0, cfg.extraRunMaxPerMonth - used)} left this month)`);
+      }
+    }
+
+    const price = unit * BigInt(qty);
+    const purchaseId = await insertPurchase(conn, {
+      userId, kind: 'extra_runs', quantity: qty, runCycles: qty, price, settingsId: settings.id, idempotencyKey,
+    });
+    await post(conn, { userId, amount: -price, kind: 'extra_runs_purchase', refType: 'purchase', refId: purchaseId });
+    await conn.query('UPDATE users SET run_cycles = run_cycles + ? WHERE id = ?', [qty, userId]);
+
+    const commissions = cfg.extraRunCommission
+      ? await payCommissions(conn, { buyer, purchaseId, price, cfg, now, percentOnly: true })
+      : [];
+    return { purchaseId, price: fromUnits(price), runCyclesAdded: qty, commissions };
   });
 }

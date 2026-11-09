@@ -11,7 +11,7 @@ if (!cfg.chain.rpcUrl) {
 }
 
 const db = createPool(cfg.db);
-const provider = new JsonRpcProvider(cfg.chain.rpcUrl, 56, { staticNetwork: true });
+const provider = new JsonRpcProvider(cfg.chain.rpcUrl, cfg.chain.chainId, { staticNetwork: true });
 const INTERVAL_MS = Number(process.env.DEPOSIT_POLL_MS || 15_000);
 let stopping = false;
 

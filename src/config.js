@@ -22,6 +22,9 @@ export function loadConfig(overrides = {}) {
     port: int('PORT', 3000),
     host: process.env.HOST || '127.0.0.1',
     publicUrl: process.env.PUBLIC_URL || 'http://localhost:3000',
+    // Back-office hostname, e.g. admin.allicoin.io. When set, the admin UI and /api/admin
+    // answer only on this host. Left empty (local development), the back office is at /admin/.
+    adminHost: (process.env.ADMIN_HOST || '').toLowerCase(),
 
     db: {
       host: process.env.DB_HOST || '127.0.0.1',
@@ -41,6 +44,8 @@ export function loadConfig(overrides = {}) {
 
     chain: {
       rpcUrl: process.env.BSC_RPC_URL || '',
+      // 56 = BNB Smart Chain mainnet, 97 = testnet (for a dry run with test USDT).
+      chainId: int('CHAIN_ID', 56),
       // BEP-20 USDT ("BSC-USD") on BNB Smart Chain. Verify on BscScan before going live.
       usdtAddress: process.env.USDT_ADDRESS || '0x55d398326f99059fF775485246999027B3197955',
       confirmations: int('DEPOSIT_CONFIRMATIONS', 15),
@@ -61,6 +66,9 @@ export function loadConfig(overrides = {}) {
     sessionDays: int('SESSION_DAYS', 30),
     loginCodeMinutes: int('LOGIN_CODE_MINUTES', 10),
     loginCodesPerHour: int('LOGIN_CODES_PER_HOUR', 5),
+    // Per-IP limits: sign-in endpoints per 10 minutes, and all requests per minute.
+    authRateLimit: int('AUTH_RATE_LIMIT', 10),
+    rateLimitPerMinute: int('RATE_LIMIT_PER_MINUTE', 120),
   };
   return { ...cfg, ...overrides };
 }
