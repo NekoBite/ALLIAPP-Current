@@ -1,0 +1,196 @@
+import { test, before, after } from 'node:test';
+import assert from 'node:assert/strict';
+import { setup, makeUser, login, balance, staffLogin, staffTotpNow } from './helpers.js';
+import { buildApp } from '../src/app.js';
+import { saveSettings, currentSettings } from '../src/services/settings.js';
+import { buyMembership } from '../src/services/purchase.js';
+import { encrypt } from '../src/lib/crypto.js';
+
+let t;
+before(async () => { t = await setup(); });
+after(async () => { await t.close(); });
+
+const req = (method, url, cookie, payload) => t.app.inject({ method, url, headers: cookie ? { cookie } : {}, payload });
+async function patchSettings(patch) {
+  const { config } = await currentSettings(t.db);
+  await saveSettings(t.db, { actorId: null, config: { ...config, ...patch } });
+}
+
+test('back office needs staff + 2FA set up + 2FA passed in this session', async () => {
+  await makeUser(t, { email: 'member@x.com', username: 'member1' });
+  const { cookie: memberCookie } = await login(t, 'member@x.com');
+  assert.equal((await req('GET', '/api/admin/me', memberCookie)).statusCode, 403);
+
+  await makeUser(t, { email: 'new.staff@x.com', username: 'newstaff' });
+  await t.db.query("UPDATE users SET role = 'admin', permissions = JSON_ARRAY('members.view') WHERE email = 'new.staff@x.com'");
+  const { cookie } = await login(t, 'new.staff@x.com');
+  let r = await req('GET', '/api/admin/members', cookie);
+  assert.equal(r.statusCode, 403);
+  assert.equal(r.json().needs2faSetup, true);
+
+  // Set up 2FA: confirming it also passes the check for this session.
+  const s = (await req('POST', '/api/admin/2fa/setup', cookie)).json();
+  assert.equal((await req('POST', '/api/admin/2fa/confirm', cookie, { code: staffTotpNow(s.secret) })).statusCode, 200);
+  assert.equal((await req('GET', '/api/admin/members', cookie)).statusCode, 200);
+
+  // A fresh sign-in needs the 2FA code again.
+  const { cookie: second } = await login(t, 'new.staff@x.com');
+  r = await req('GET', '/api/admin/members', second);
+  assert.equal(r.json().needs2fa, true);
+  assert.equal((await req('POST', '/api/admin/2fa/verify', second, { code: '000000' === staffTotpNow(s.secret) ? '111111' : '000000' })).statusCode, 400);
+  assert.equal((await req('POST', '/api/admin/2fa/verify', second, { code: staffTotpNow(s.secret) })).statusCode, 200);
+  assert.equal((await req('GET', '/api/admin/members', second)).statusCode, 200);
+});
+
+test('permissions are enforced per area', async () => {
+  await makeUser(t, { email: 'viewer@x.com', username: 'viewer' });
+  const { cookie } = await staffLogin(t, 'viewer@x.com', { permissions: ['members.view'] });
+  assert.equal((await req('GET', '/api/admin/members', cookie)).statusCode, 200);
+  for (const [m, u] of [['GET', '/api/admin/dashboard'], ['GET', '/api/admin/commissions'], ['GET', '/api/admin/audit'],
+    ['GET', '/api/admin/wallet'], ['GET', '/api/admin/staff'], ['POST', '/api/admin/members/1/suspend']]) {
+    assert.equal((await req(m, u, cookie, {})).statusCode, 403, `${m} ${u}`);
+  }
+  const { config } = await currentSettings(t.db);
+  const r = await req('PUT', '/api/admin/settings', cookie, { config: { maintenanceMode: !config.maintenanceMode } });
+  assert.equal(r.statusCode, 403);
+
+  // settings.edit alone can toggle system switches but not prices or commissions.
+  await makeUser(t, { email: 'ops2@x.com', username: 'ops2' });
+  const { cookie: ops } = await staffLogin(t, 'ops2@x.com', { permissions: ['settings.edit'] });
+  assert.equal((await req('PUT', '/api/admin/settings', ops, { config: { withdrawalsEnabled: true } })).statusCode, 200);
+  assert.equal((await req('PUT', '/api/admin/settings', ops, { config: { membershipPrice: '30' } })).statusCode, 403);
+  assert.equal((await currentSettings(t.db)).config.membershipPrice, '25');
+});
+
+test('maintenance mode closes the member API but not sign-in, status or staff', async () => {
+  await patchSettings({ maintenanceMode: true, maintenanceMessage: 'Back at 6pm' });
+  const { cookie } = await login(t, 'member@x.com');
+  const r = await req('GET', '/api/me', cookie);
+  assert.equal(r.statusCode, 503);
+  assert.equal(r.json().error, 'Back at 6pm');
+  assert.deepEqual((await req('GET', '/api/status')).json(), { maintenance: true, message: 'Back at 6pm', referralRequired: false });
+  const { cookie: staff } = await staffLogin(t, 'viewer@x.com', { permissions: ['members.view'] });
+  assert.equal((await req('GET', '/api/me', staff)).statusCode, 200);
+  await patchSettings({ maintenanceMode: false });
+  assert.equal((await req('GET', '/api/me', cookie)).statusCode, 200);
+});
+
+test('invite-only sign-up: no account without a valid invite, and the code still works with one', async () => {
+  await patchSettings({ referralRequired: true });
+  const email = 'invited@x.com';
+  await req('POST', '/api/auth/request-code', null, { email });
+  const code = t.sent.at(-1).subject.match(/(\d{6})/)[1];
+  let r = await req('POST', '/api/auth/verify', null, { email, code });
+  assert.equal(r.statusCode, 400);
+  assert.match(r.json().error, /invitation only/);
+  r = await req('POST', '/api/auth/verify', null, { email, code, ref: 'nobody_here' });
+  assert.equal(r.statusCode, 400);
+  r = await req('POST', '/api/auth/verify', null, { email, code, ref: 'member1' });
+  assert.equal(r.statusCode, 200, r.body);
+  // Existing members can still sign in without a link.
+  await login(t, 'member@x.com');
+  await patchSettings({ referralRequired: false });
+});
+
+test('suspending signs the member out everywhere and blocks sign-in; restoring lets them back', async () => {
+  const id = await makeUser(t, { email: 'bad@x.com', username: 'bad_actor' });
+  const { cookie: memberCookie } = await login(t, 'bad@x.com');
+  await makeUser(t, { email: 'mgr@x.com', username: 'mgr' });
+  const { cookie } = await staffLogin(t, 'mgr@x.com');
+  assert.equal((await req('POST', `/api/admin/members/${id}/suspend`, cookie, {})).statusCode, 400, 'reason required');
+  assert.equal((await req('POST', `/api/admin/members/${id}/suspend`, cookie, { reason: 'Multiple accounts' })).statusCode, 200);
+  assert.equal((await req('GET', '/api/me', memberCookie)).statusCode, 401);
+  await assert.rejects(login(t, 'bad@x.com'), /suspended/);
+  const list = (await req('GET', '/api/admin/members?status=suspended', cookie)).json();
+  assert.ok(list.rows.some((m) => m.id === id));
+  assert.equal((await req('POST', `/api/admin/members/${id}/restore`, cookie)).statusCode, 200);
+  await login(t, 'bad@x.com');
+});
+
+test('balance adjustment: superadmin + 2FA + reason only, and it goes through the ledger', async () => {
+  const id = await makeUser(t, { email: 'adj@x.com', username: 'adjme', balance: '10' });
+  await makeUser(t, { email: 'boss@x.com', username: 'boss' });
+  const { cookie } = await staffLogin(t, 'boss@x.com', { role: 'superadmin' });
+  const { cookie: admin } = await staffLogin(t, 'mgr@x.com');
+  assert.equal((await req('POST', `/api/admin/members/${id}/adjust`, admin, { amount: '5', reason: 'x', totpCode: staffTotpNow() })).statusCode, 403);
+  assert.equal((await req('POST', `/api/admin/members/${id}/adjust`, cookie, { amount: '5', reason: '', totpCode: staffTotpNow() })).statusCode, 400);
+  assert.equal((await req('POST', `/api/admin/members/${id}/adjust`, cookie, { amount: '5', reason: 'legacy', totpCode: 'nope' })).statusCode, 403);
+  assert.equal((await req('POST', `/api/admin/members/${id}/adjust`, cookie, { amount: '-2.5', reason: 'Legacy balance correction', totpCode: staffTotpNow() })).statusCode, 200);
+  assert.equal(await balance(t, id), '7.500000000000000000');
+  assert.equal((await req('POST', `/api/admin/members/${id}/adjust`, cookie, { amount: '-100', reason: 'too much', totpCode: staffTotpNow() })).statusCode, 402);
+  const detail = (await req('GET', `/api/admin/members/${id}`, cookie)).json();
+  assert.equal(detail.ledger[0].kind, 'adjustment');
+});
+
+test('staff management: add by email, edit permissions, last-superadmin and self guards', async () => {
+  const { cookie } = await staffLogin(t, 'boss@x.com', { role: 'superadmin' });
+  let r = await req('POST', '/api/admin/staff', cookie, { email: 'Jeab@Example.com', name: 'Jeab', role: 'admin', permissions: ['members.view', 'withdrawals.process'] });
+  assert.equal(r.statusCode, 200, r.body);
+  const newId = r.json().id;
+  assert.equal((await req('POST', '/api/admin/staff', cookie, { email: 'x@x.com', permissions: ['god.mode'] })).statusCode, 400);
+
+  r = await req('PATCH', `/api/admin/staff/${newId}`, cookie, { permissions: ['members.view'] });
+  assert.equal(r.statusCode, 200);
+  const staff = (await req('GET', '/api/admin/staff', cookie)).json().staff;
+  assert.deepEqual(staff.find((s) => s.id === newId).permissions, ['members.view']);
+
+  const [[me]] = await t.db.query("SELECT id FROM users WHERE email = 'boss@x.com'");
+  assert.equal((await req('PATCH', `/api/admin/staff/${me.id}`, cookie, { role: 'admin' })).statusCode, 400, 'no self-demotion');
+
+  // The last superadmin cannot be demoted or suspended (by another superadmin either).
+  await makeUser(t, { email: 'boss2@x.com', username: 'boss2' });
+  const { cookie: boss2 } = await staffLogin(t, 'boss2@x.com', { role: 'superadmin' });
+  assert.equal((await req('PATCH', `/api/admin/staff/${me.id}`, boss2, { role: 'admin' })).statusCode, 200, 'fine while boss2 remains');
+  const [[b2]] = await t.db.query("SELECT id FROM users WHERE email = 'boss2@x.com'");
+  await t.db.query("UPDATE users SET role = 'superadmin', permissions = NULL WHERE id = ?", [me.id]);
+  await t.db.query("UPDATE users SET role = 'admin', permissions = JSON_ARRAY() WHERE role = 'superadmin' AND id NOT IN (?, ?)", [me.id, b2.id]);
+  await t.db.query("UPDATE users SET role = 'admin' WHERE id = ?", [b2.id]);
+  const { cookie: bossAgain } = await staffLogin(t, 'boss@x.com', { role: 'superadmin' });
+  assert.equal((await req('POST', `/api/admin/staff/${me.id}/suspend`, bossAgain, { reason: 'x' })).statusCode, 400, 'no self-suspend');
+
+  // A non-superadmin cannot reach staff management at all.
+  const { cookie: admin } = await staffLogin(t, 'mgr@x.com');
+  assert.equal((await req('POST', '/api/admin/staff', admin, { email: 'evil@x.com', role: 'superadmin' })).statusCode, 403);
+});
+
+test('audit log lists and exports CSV with formula cells neutralised', async () => {
+  const { cookie } = await staffLogin(t, 'boss@x.com', { role: 'superadmin' });
+  const list = (await req('GET', '/api/admin/audit?action=staff', cookie)).json();
+  assert.ok(list.rows.some((r) => r.action === 'staff.add'));
+  await t.db.query("INSERT INTO audit_log (actor_id, action, details) VALUES (NULL, '=HYPERLINK(\"http://evil\")', NULL)");
+  const csv = await req('GET', '/api/admin/audit.csv', cookie);
+  assert.equal(csv.statusCode, 200);
+  assert.match(csv.headers['content-type'], /text\/csv/);
+  assert.ok(csv.body.includes(`"'=HYPERLINK(""http://evil"")"`), 'formula escaped');
+});
+
+test('dashboard: revenue, commissions and net for the period', async () => {
+  await patchSettings({ commissionLevels: [{ type: 'percent', value: '20' }, { type: 'percent', value: '10' }] });
+  const s = await makeUser(t, { email: 'dash-s@x.com', username: 'dash_s', activeDays: 30 });
+  const b = await makeUser(t, { email: 'dash-b@x.com', username: 'dash_b', sponsorId: s, balance: '25' });
+  await buyMembership(t.db, { userId: b });
+  const { cookie } = await staffLogin(t, 'boss@x.com', { role: 'superadmin' });
+  const d = (await req('GET', '/api/admin/dashboard', cookie)).json();
+  assert.equal(Number(d.period.revenue), 25);
+  assert.equal(Number(d.period.commissions), 5);
+  assert.equal(d.period.net, '20');
+  assert.equal(d.daily.length, 1);
+});
+
+test('with ADMIN_HOST set, the back office answers only on that host', async () => {
+  const ctx = { ...t.ctx, cfg: { ...t.cfg, adminHost: 'backoffice.allicoin.io' } };
+  const app = await buildApp(ctx, { logger: false });
+  try {
+    const { cookie } = await staffLogin(t, 'boss@x.com', { role: 'superadmin' });
+    const on = (host, url) => app.inject({ method: 'GET', url, headers: { host, cookie } });
+    assert.equal((await on('allirun.allicoin.io', '/api/admin/me')).statusCode, 404);
+    assert.equal((await on('allirun.allicoin.io', '/admin/')).statusCode, 404);
+    assert.equal((await on('backoffice.allicoin.io', '/api/admin/me')).statusCode, 200);
+    assert.equal((await on('backoffice.allicoin.io', '/admin/')).statusCode, 200);
+    assert.equal((await on('backoffice.allicoin.io', '/')).statusCode, 302);
+    assert.equal((await on('backoffice.allicoin.io', '/api/me')).statusCode, 404, 'member API not on the admin host');
+    assert.equal((await on('allirun.allicoin.io', '/api/me')).statusCode, 200);
+  } finally {
+    await app.close();
+  }
+});

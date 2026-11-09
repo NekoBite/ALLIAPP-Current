@@ -26,7 +26,9 @@ Admin settings are versioned and audited. The treasury address is protected.
 | Member web UI: sign-in, username, balance, deposit, buy, invite link, team, history | Done |
 | Withdrawals: request → admin approval (2FA) → payout worker sends, with refunds on reject/cancel/failure | Done |
 | **Sweeper** (moves deposits from user addresses to the treasury) | **Not built yet** |
-| **Admin web UI** (the API exists; there are no screens yet) | **Not built yet** |
+| Back office (dashboard, members, withdrawals, commissions, logs, commission config, settings, wallet & treasury, staff & roles) | Done |
+| Maintenance mode, invite-only sign-up, member suspension, superadmin balance adjustment | Done |
+| **Quests & rewards, tiers (Leather/Silver/Gold), stars → ALLI, tournaments** (vendor features) | **Waiting for the run-cycle and tier rules** |
 | **Legacy user import** (emails, sponsor tree) | **Waiting for an export sample** |
 | **Step counting / run cycles** | **Waiting for the run-cycle rules** |
 
@@ -85,6 +87,35 @@ member requests ──► pending_review ──admin approves (2FA)──► app
   Keep the float to what a day or two of withdrawals needs, because it is the only money that
   sits next to a key on the server.
 
+## Back office
+
+The back office runs at **`https://backoffice.allicoin.io/`**, served by the same app.
+
+- **Separate domain:** when `ADMIN_HOST` is set, the back-office page and admin API answer **only** on
+  that domain. The member site can't reach them, and the back office can't serve member pages.
+  Session cookies are per domain, so a member session never carries into the back office.
+- **Sign-in:** staff sign in with an emailed code. On their first sign-in they **must set up an
+  authenticator app** (2FA). After that, **every session needs a 2FA code** before any admin data
+  loads. There are no passwords to leak or reset.
+- **Roles:** **SUPERADMIN** has full access, including staff, treasury changes and balance
+  adjustments. **ADMIN** sees only the areas granted:
+
+  | Permission | Unlocks |
+  |---|---|
+  | `members.view` | Members list and member detail |
+  | `members.manage` | Suspend and restore members |
+  | `withdrawals.process` | Approve (with 2FA) and reject withdrawals |
+  | `finance.view` | Dashboard, commissions, settings history |
+  | `commission.edit` | Membership price, duration, run cycles, commission levels |
+  | `settings.edit` | Maintenance mode, invite-only sign-up, withdrawal rules |
+  | `wallet.view` | Payout wallet, withdrawal queue, treasury |
+  | `audit.view` | Admin logs and CSV export |
+
+- **Guards:** a superadmin can't demote or suspend themselves, and the last superadmin can't be
+  removed. Every staff action goes to the audit log.
+- **Customising:** the page is `public/admin/index.html`, a single file with no build step. The
+  colours are CSS variables at the top of the file, and each page is one function listed in `PAGES`.
+
 ## Admin
 
 Make the first superadmin from the server shell. They must have signed in once first:
@@ -103,17 +134,21 @@ Admin API (`/api/admin/*`, cookie session):
 
 | Endpoint | Role | Purpose |
 |---|---|---|
-| `GET /stats`, `GET /users?q=` | support+ | Overview, user search |
-| `GET/PUT /settings`, `GET /settings/history` | admin+ | Price, days, run cycles, commission levels |
-| `POST /2fa/setup`, `POST /2fa/confirm` | admin+ | Authenticator app (required for treasury changes) |
-| `GET /treasury` | admin+ | Current and pending treasury |
+| `GET /me`, `POST /2fa/setup`, `/2fa/confirm`, `/2fa/verify` | any staff | Session info and 2FA (needed before anything else) |
+| `GET /dashboard?from=&to=` | finance.view | Totals, period financials, daily revenue, payout wallet |
+| `GET /members?q=&status=&from=&to=&page=`, `GET /members/:id` | members.view | Member search and detail (ledger, upline, downline) |
+| `POST /members/:id/suspend` `{reason}`, `/restore` | members.manage | Suspend or restore an account |
+| `POST /members/:id/adjust` `{amount, reason, totpCode}` | superadmin | Manual balance correction through the ledger |
+| `GET /commissions?generation=&from=&to=&q=` | finance.view | Commission history |
+| `GET/PUT /settings`, `GET /settings/history` | commission.edit / settings.edit | Changing commission keys needs `commission.edit`, others need `settings.edit` |
+| `GET /wallet`, `GET /treasury` | wallet.view | Payout wallet, queue, unswept deposits, treasury |
+| `GET/POST /staff`, `PATCH /staff/:id`, `POST /staff/:id/reset-2fa`, `/suspend`, `/restore` | superadmin | Staff and permissions |
+| `GET /audit`, `GET /audit.csv` | audit.view | Admin logs and export |
 | `POST /treasury/challenge` → `POST /treasury/change` | superadmin | Request a change (signature + 2FA) |
 | `POST /treasury/:id/cancel` | superadmin | Cancel during the waiting period |
-| `GET /withdrawals?status=pending_review` | support+ | Review queue, with each user's deposit and commission totals |
-| `POST /withdrawals/approve` `{ids, totpCode}` | admin+ | Approve (2FA required) |
-| `POST /withdrawals/:id/reject` `{reason}` | admin+ | Reject and refund; the user sees the reason |
-| `GET /payout` | admin+ | Payout wallet balances, worker status, queue size |
-| `PUT /users/:id/role`, `GET /audit` | superadmin | Roles, audit log |
+| `GET /withdrawals?status=pending_review` | withdrawals.process or finance.view | Review queue, with each user's deposit and commission totals |
+| `POST /withdrawals/approve` `{ids, totpCode}` | withdrawals.process | Approve (2FA required) |
+| `POST /withdrawals/:id/reject` `{reason}` | withdrawals.process | Reject and refund; the user sees the reason |
 
 Settings shape (`PUT /settings` with `{ "config": …, "note": "…" }`):
 
@@ -203,6 +238,22 @@ npm test                    # needs a MariaDB user that can create the allirun_t
    ```
    Then restart LiteSpeed. Keep the existing `/.well-known/acme-challenge` context so SSL
    renewals keep working.
+
+   **Do the same for the back office:**
+   - Create a website for `backoffice.allicoin.io` in CyberPanel and issue its SSL.
+   - Add the same `extprocessor` + `context /` block to its vHost Conf, pointing at the same
+     `127.0.0.1:3000`.
+   - Set `ADMIN_HOST=backoffice.allicoin.io` in `.env`.
+   - Optionally allow only the office's IP addresses on that vhost: Websites →
+     backoffice.allicoin.io → Access Control in CyberPanel, or an `accessControl` block in vHost Conf.
+   - **Check the domain isolation after deploying.** It relies on the proxy passing the original
+     hostname through:
+     ```bash
+     curl -s -o /dev/null -w "%{http_code}\n" https://backoffice.allicoin.io/admin/   # expect 200
+     curl -s -o /dev/null -w "%{http_code}\n" https://allirun.allicoin.io/admin/      # expect 404
+     ```
+     If both return 404, the proxy is replacing the hostname. Add `X-Forwarded-Host` in the
+     vhost's proxy settings so the app sees the real domain.
 7. **Create the first superadmin and set the treasury** (see Admin above). Then set the
    commission rates. Switch withdrawals on in settings when the payout wallet is funded.
 

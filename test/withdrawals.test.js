@@ -1,7 +1,7 @@
 import { test, before, after, beforeEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { Wallet, keccak256, toUtf8Bytes } from 'ethers';
-import { setup, makeUser, login, balance } from './helpers.js';
+import { setup, makeUser, login, balance, staffLogin } from './helpers.js';
 import { currentSettings, saveSettings } from '../src/services/settings.js';
 import { requestWithdrawal, approveWithdrawals } from '../src/services/withdrawals.js';
 import { processNextPayout } from '../src/services/payouts.js';
@@ -124,7 +124,7 @@ test('member can cancel while pending; admin rejection refunds and emails the re
   assert.equal(await balance(t, u), '100.000000000000000000');
 
   const b = await requestWithdrawal(t.ctx, { userId: u, toAddress: EXTERNAL, amount: '30' });
-  const { cookie: adminCookie } = await login(t, 'ops@x.com');
+  const { cookie: adminCookie } = await staffLogin(t, 'ops@x.com');
   const r = await t.app.inject({ method: 'POST', url: `/api/admin/withdrawals/${b.id}/reject`, headers: { cookie: adminCookie }, payload: { reason: 'Please verify your account' } });
   assert.equal(r.statusCode, 200, r.body);
   assert.equal(await balance(t, u), '100.000000000000000000');
@@ -267,7 +267,7 @@ test('payout wallet short of USDT or gas: waits and reports, sends nothing', asy
   assert.match((await processNextPayout(t.ctx, chain)).message, /BNB for gas/);
   assert.equal(chain.signed.length, 0);
 
-  const { cookie } = await login(t, 'ops@x.com');
+  const { cookie } = await staffLogin(t, 'ops@x.com');
   const s = (await t.app.inject({ method: 'GET', url: '/api/admin/payout', headers: { cookie } })).json();
   assert.match(s.wallet.message, /BNB for gas/);
   assert.equal(s.queue.approved_count, 1);
@@ -278,7 +278,7 @@ test('an approved withdrawal rejected before signing is never sent', async () =>
   const u = await newUser('100');
   const w = await requestWithdrawal(t.ctx, { userId: u, toAddress: EXTERNAL, amount: '30' });
   await approveWithdrawals(t.ctx, adminUser, { ids: [w.id], totpCode: totpNow() });
-  const { cookie } = await login(t, 'ops@x.com');
+  const { cookie } = await staffLogin(t, 'ops@x.com');
   await t.app.inject({ method: 'POST', url: `/api/admin/withdrawals/${w.id}/reject`, headers: { cookie }, payload: { reason: 'fraud check' } });
   assert.equal((await processNextPayout(t.ctx, chain)).action, 'idle');
   assert.equal(chain.signed.length, 0);

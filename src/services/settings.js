@@ -11,7 +11,12 @@ const MAX_LEVELS = 20;
  * Withdrawal settings. Older saved settings don't have these keys, so they are filled from here.
  * Defaults are the cautious launch values: withdrawals off, every request reviewed by an admin.
  */
-export const WITHDRAWAL_DEFAULTS = Object.freeze({
+export const SETTING_DEFAULTS = Object.freeze({
+  // Maintenance mode closes the member site (the back office stays open).
+  maintenanceMode: false,
+  maintenanceMessage: 'ALLI Run is being upgraded. Please check back soon.',
+  // When on, new accounts can only be created through a valid invite link.
+  referralRequired: false,
   withdrawalsEnabled: false,
   minWithdrawal: '10',
   withdrawalFee: '0',
@@ -19,6 +24,7 @@ export const WITHDRAWAL_DEFAULTS = Object.freeze({
   // Requests at or below this amount skip admin review. '0' = review everything.
   autoApproveBelow: '0',
 });
+export const WITHDRAWAL_DEFAULTS = SETTING_DEFAULTS;
 
 function parseJson(v) {
   return typeof v === 'string' ? JSON.parse(v) : v;
@@ -32,7 +38,7 @@ export async function currentSettings(db, { forUpdate = false } = {}) {
   if (!rows.length) throw new Error('No settings found — run migrations');
   return {
     id: rows[0].id,
-    config: { ...WITHDRAWAL_DEFAULTS, ...parseJson(rows[0].config) },
+    config: { ...SETTING_DEFAULTS, ...parseJson(rows[0].config) },
     createdAt: rows[0].created_at,
   };
 }
@@ -90,7 +96,10 @@ export function validateSettings(cfg) {
     );
   }
 
-  const w = { ...WITHDRAWAL_DEFAULTS, ...cfg };
+  const w = { ...SETTING_DEFAULTS, ...cfg };
+  out.maintenanceMode = w.maintenanceMode === true;
+  out.maintenanceMessage = String(w.maintenanceMessage ?? '').trim().slice(0, 300) || SETTING_DEFAULTS.maintenanceMessage;
+  out.referralRequired = w.referralRequired === true;
   out.withdrawalsEnabled = w.withdrawalsEnabled === true;
   for (const key of ['minWithdrawal', 'withdrawalFee', 'dailyWithdrawalLimit', 'autoApproveBelow']) {
     let v;

@@ -5,50 +5,285 @@ import {
 import { audit } from '../services/audit.js';
 import { approveWithdrawals, rejectWithdrawal } from '../services/withdrawals.js';
 import { payoutStatus } from '../services/payouts.js';
+import { markSessionMfa } from '../services/auth.js';
+import { upline } from '../services/referral.js';
+import { post } from '../services/ledger.js';
+import { withTx } from '../db.js';
+import { toUnits, fromUnits } from '../lib/money.js';
+import {
+  PERMISSIONS, STAFF_ROLES, permissionsOf, listStaff, addStaff, updateStaff, resetStaff2fa, setSuspended,
+} from '../services/staff.js';
 import { encrypt, decrypt, newTotpSecret, verifyTotp } from '../lib/crypto.js';
+import QRCode from 'qrcode';
+
+const PAGE_SIZE = 50;
+const COMMISSION_KEYS = ['membershipPrice', 'membershipDays', 'runCyclesPerMembership', 'requireActiveMembership', 'commissionLevels'];
+
+/** ?from=YYYY-MM-DD&to=YYYY-MM-DD (inclusive). Defaults to the last 30 days. */
+function dateRange(q, defaultDays = 30) {
+  const iso = /^\d{4}-\d{2}-\d{2}$/;
+  const today = new Date();
+  const to = iso.test(q.to ?? '') ? new Date(`${q.to}T00:00:00Z`) : new Date(Date.UTC(today.getUTCFullYear(), today.getUTCMonth(), today.getUTCDate()));
+  const from = iso.test(q.from ?? '') ? new Date(`${q.from}T00:00:00Z`) : new Date(to.getTime() - (defaultDays - 1) * 86_400_000);
+  const toExclusive = new Date(to.getTime() + 86_400_000);
+  return { from, toExclusive, label: { from: from.toISOString().slice(0, 10), to: to.toISOString().slice(0, 10) } };
+}
+
+const page = (q) => Math.max(1, Number.parseInt(q.page, 10) || 1);
+const like = (s) => `%${String(s).replace(/[%_\\]/g, '\\$&')}%`;
+const csvCell = (v) => {
+  const s = v === null || v === undefined ? '' : typeof v === 'object' && !(v instanceof Date) ? JSON.stringify(v) : v instanceof Date ? v.toISOString() : String(v);
+  // Prefix formula-looking cells so spreadsheets don't execute them.
+  const safe = /^[=+\-@]/.test(s) ? `'${s}` : s;
+  return /[",\n]/.test(safe) ? `"${safe.replace(/"/g, '""')}"` : safe;
+};
 
 export default async function adminRoutes(app) {
   const { ctx } = app;
   const { db, cfg } = ctx;
-  const admin = { preHandler: app.requireRole('admin') };
-  const superadmin = { preHandler: app.requireRole('superadmin') };
-  const support = { preHandler: app.requireRole('support') };
+  const need = (permission) => ({ preHandler: app.requireStaff(permission) });
 
-  // ---- Overview ----
-  app.get('/stats', support, async () => {
-    const [[s]] = await db.query(
-      `SELECT (SELECT COUNT(*) FROM users) AS users,
-              (SELECT COUNT(*) FROM users WHERE membership_expires_at > UTC_TIMESTAMP()) AS activeMembers,
-              (SELECT COALESCE(SUM(amount),0) FROM deposits) AS totalDeposits,
-              (SELECT COALESCE(SUM(price),0) FROM purchases) AS totalSales,
-              (SELECT COALESCE(SUM(commission_total),0) FROM purchases) AS totalCommissions,
-              (SELECT COALESCE(SUM(available),0) FROM balances) AS userBalances`,
-    );
-    return s;
-  });
+  /** Signed-in staff, before the 2FA check (used to set up and pass 2FA). */
+  const staffOnly = {
+    preHandler: async (req, reply) => {
+      if (!req.user) return reply.code(401).send({ error: 'Sign in required' });
+      if (!STAFF_ROLES.includes(req.user.role)) return reply.code(403).send({ error: 'This account does not have back-office access' });
+    },
+  };
 
-  app.get('/users', support, async (req) => {
-    const q = String(req.query.q ?? '').trim();
-    const like = `%${q.replace(/[%_\\]/g, '\\$&')}%`;
-    const [rows] = await db.query(
-      `SELECT u.id, u.email, u.username, u.role, u.membership_expires_at, u.run_cycles, u.created_at,
-              s.username AS sponsor_username, b.available AS balance
-         FROM users u LEFT JOIN users s ON s.id = u.sponsor_id LEFT JOIN balances b ON b.user_id = u.id
-        WHERE ? = '' OR u.email LIKE ? OR u.username LIKE ?
-        ORDER BY u.id DESC LIMIT 200`,
-      [q, like, like],
-    );
-    return rows;
-  });
-
-  // ---- Prices & commissions (versioned; every change is audited) ----
-  app.get('/settings', admin, async () => currentSettings(db));
-
-  app.put('/settings', admin, async (req) => saveSettings(db, {
-    config: req.body?.config, note: req.body?.note ?? null, actorId: req.user.id, ip: req.ip,
+  // ======================= Session =======================
+  app.get('/me', staffOnly, async (req) => ({
+    email: req.user.email,
+    name: req.user.display_name,
+    role: req.user.role,
+    permissions: permissionsOf(req.user),
+    has2fa: !!req.user.totp_secret_enc,
+    mfaVerified: !!req.user.session_mfa_at,
+    permissionLabels: PERMISSIONS,
   }));
 
-  app.get('/settings/history', admin, async () => {
+  app.post('/2fa/setup', staffOnly, async (req) => {
+    if (req.user.totp_secret_enc) throw new ValidationError('Two-factor is already enabled');
+    const secret = newTotpSecret();
+    await db.query('UPDATE users SET totp_pending_enc = ? WHERE id = ?', [encrypt(cfg.appSecret, secret), req.user.id]);
+    const label = encodeURIComponent(`ALLI Run:${req.user.email}`);
+    const otpauthUrl = `otpauth://totp/${label}?secret=${secret}&issuer=ALLI%20Run`;
+    return { secret, otpauthUrl, qrSvg: await QRCode.toString(otpauthUrl, { type: 'svg', margin: 0, width: 180 }) };
+  });
+
+  app.post('/2fa/confirm', staffOnly, async (req) => {
+    if (!req.user.totp_pending_enc) throw new ValidationError('Start two-factor setup first');
+    const secret = decrypt(cfg.appSecret, req.user.totp_pending_enc);
+    if (!verifyTotp(secret, req.body?.code)) throw new ValidationError('Incorrect code');
+    await db.query('UPDATE users SET totp_secret_enc = totp_pending_enc, totp_pending_enc = NULL WHERE id = ?', [req.user.id]);
+    await markSessionMfa(db, req.user.session_hash);
+    await audit(db, { actorId: req.user.id, ip: req.ip, action: '2fa.enabled' });
+    return { ok: true };
+  });
+
+  app.post('/2fa/verify', { ...staffOnly, config: { rateLimit: { max: cfg.authRateLimit, timeWindow: '10 minutes' } } }, async (req) => {
+    if (!req.user.totp_secret_enc) throw new ValidationError('Set up two-factor first');
+    if (!verifyTotp(decrypt(cfg.appSecret, req.user.totp_secret_enc), req.body?.code)) {
+      await audit(db, { actorId: req.user.id, ip: req.ip, action: '2fa.failed' });
+      throw new ValidationError('Incorrect code');
+    }
+    await markSessionMfa(db, req.user.session_hash);
+    await audit(db, { actorId: req.user.id, ip: req.ip, action: 'staff.signin' });
+    return { ok: true };
+  });
+
+  // ======================= Dashboard =======================
+  app.get('/dashboard', need('finance.view'), async (req) => {
+    const r = dateRange(req.query);
+    const args = [r.from, r.toExclusive];
+    const [[totals]] = await db.query(
+      `SELECT (SELECT COUNT(*) FROM users WHERE role = 'user') AS members,
+              (SELECT COUNT(*) FROM users WHERE role = 'user' AND membership_expires_at > UTC_TIMESTAMP()) AS activeMembers,
+              (SELECT COUNT(*) FROM users WHERE suspended_at IS NOT NULL) AS suspended,
+              (SELECT COUNT(*) FROM withdrawals WHERE status = 'pending_review') AS pendingWithdrawals,
+              (SELECT COALESCE(SUM(amount),0) FROM withdrawals WHERE status = 'pending_review') AS pendingWithdrawalsAmount,
+              (SELECT COALESCE(SUM(available),0) FROM balances) AS memberBalances`,
+    );
+    const [[period]] = await db.query(
+      `SELECT (SELECT COUNT(*) FROM users WHERE role = 'user' AND created_at >= ? AND created_at < ?) AS newMembers,
+              (SELECT COUNT(*) FROM purchases WHERE created_at >= ? AND created_at < ?) AS memberships,
+              (SELECT COALESCE(SUM(price),0) FROM purchases WHERE created_at >= ? AND created_at < ?) AS revenue,
+              (SELECT COALESCE(SUM(amount),0) FROM commissions WHERE created_at >= ? AND created_at < ?) AS commissions,
+              (SELECT COUNT(*) FROM commissions WHERE created_at >= ? AND created_at < ?) AS commissionPayouts,
+              (SELECT COALESCE(SUM(amount),0) FROM deposits WHERE created_at >= ? AND created_at < ?) AS deposits,
+              (SELECT COUNT(*) FROM deposits WHERE created_at >= ? AND created_at < ?) AS depositCount,
+              (SELECT COALESCE(SUM(net_amount),0) FROM withdrawals WHERE status = 'sent' AND sent_at >= ? AND sent_at < ?) AS withdrawalsPaid,
+              (SELECT COUNT(*) FROM withdrawals WHERE status = 'sent' AND sent_at >= ? AND sent_at < ?) AS withdrawalsPaidCount,
+              (SELECT COALESCE(SUM(fee),0) FROM withdrawals WHERE status = 'sent' AND sent_at >= ? AND sent_at < ?) AS withdrawalFees`,
+      [...args, ...args, ...args, ...args, ...args, ...args, ...args, ...args, ...args, ...args],
+    );
+    const net = toUnits(period.revenue) + toUnits(period.withdrawalFees) - toUnits(period.commissions);
+    const [daily] = await db.query(
+      `SELECT DATE(created_at) AS day, COUNT(*) AS memberships, SUM(price) AS revenue, SUM(commission_total) AS commissions
+         FROM purchases WHERE created_at >= ? AND created_at < ? GROUP BY DATE(created_at) ORDER BY day`,
+      args,
+    );
+    return {
+      range: r.label, totals, period: { ...period, net: fromUnits(net) }, daily,
+      payout: await payoutStatus(db), treasury: await currentTreasury(db),
+    };
+  });
+
+  // ======================= Members =======================
+  app.get('/members', need('members.view'), async (req) => {
+    const q = String(req.query.q ?? '').trim();
+    const status = req.query.status;
+    const where = ["u.role = 'user'"];
+    const args = [];
+    if (q) { where.push('(u.email LIKE ? OR u.username LIKE ? OR u.deposit_address = ?)'); args.push(like(q), like(q), q); }
+    if (status === 'active') where.push('u.membership_expires_at > UTC_TIMESTAMP() AND u.suspended_at IS NULL');
+    if (status === 'inactive') where.push('(u.membership_expires_at IS NULL OR u.membership_expires_at <= UTC_TIMESTAMP()) AND u.suspended_at IS NULL');
+    if (status === 'suspended') where.push('u.suspended_at IS NOT NULL');
+    if (req.query.from || req.query.to) {
+      const r = dateRange(req.query, 3650);
+      where.push('u.created_at >= ? AND u.created_at < ?'); args.push(r.from, r.toExclusive);
+    }
+    const p = page(req.query);
+    const [[{ total }]] = await db.query(`SELECT COUNT(*) AS total FROM users u WHERE ${where.join(' AND ')}`, args);
+    const [rows] = await db.query(
+      `SELECT u.id, u.email, u.username, u.membership_expires_at, u.run_cycles, u.created_at, u.suspended_at,
+              s.username AS sponsor, b.available AS balance,
+              (SELECT COUNT(*) FROM users d WHERE d.sponsor_id = u.id) AS directs
+         FROM users u LEFT JOIN users s ON s.id = u.sponsor_id LEFT JOIN balances b ON b.user_id = u.id
+        WHERE ${where.join(' AND ')} ORDER BY u.id DESC LIMIT ? OFFSET ?`,
+      [...args, PAGE_SIZE, (p - 1) * PAGE_SIZE],
+    );
+    return { rows, total, page: p, pageSize: PAGE_SIZE };
+  });
+
+  app.get('/members/:id', need('members.view'), async (req) => {
+    const id = Number(req.params.id);
+    const [[u]] = await db.query(
+      `SELECT u.id, u.email, u.username, u.role, u.membership_expires_at, u.run_cycles, u.created_at, u.deposit_address,
+              u.suspended_at, u.suspended_reason, u.legacy, b.available AS balance
+         FROM users u LEFT JOIN balances b ON b.user_id = u.id WHERE u.id = ?`, [id],
+    );
+    if (!u) throw Object.assign(new Error('Member not found'), { statusCode: 404 });
+    const [generations] = await db.query(
+      `WITH RECURSIVE t AS (SELECT id, 1 AS g FROM users WHERE sponsor_id = ?
+         UNION ALL SELECT x.id, t.g + 1 FROM users x JOIN t ON x.sponsor_id = t.id WHERE t.g < 4)
+       SELECT g AS generation, COUNT(*) AS members FROM t GROUP BY g ORDER BY g`, [id],
+    );
+    const [ledger] = await db.query('SELECT id, amount, kind, ref_type, ref_id, created_at FROM ledger_entries WHERE user_id = ? ORDER BY id DESC LIMIT 100', [id]);
+    const [withdrawals] = await db.query('SELECT id, to_address, amount, net_amount, status, tx_hash, created_at FROM withdrawals WHERE user_id = ? ORDER BY id DESC LIMIT 50', [id]);
+    const [[sums]] = await db.query(
+      `SELECT (SELECT COALESCE(SUM(amount),0) FROM deposits WHERE user_id = ?) AS deposited,
+              (SELECT COALESCE(SUM(amount),0) FROM commissions WHERE beneficiary_id = ?) AS commissionsEarned,
+              (SELECT COALESCE(SUM(net_amount),0) FROM withdrawals WHERE user_id = ? AND status = 'sent') AS withdrawn,
+              (SELECT COUNT(*) FROM purchases WHERE user_id = ?) AS memberships`, [id, id, id, id],
+    );
+    return { member: u, upline: await upline(db, id, 4), generations, totals: sums, ledger, withdrawals };
+  });
+
+  app.post('/members/:id/suspend', need('members.manage'), async (req) => setSuspended(ctx, req.user, {
+    id: Number(req.params.id), suspended: true, reason: req.body?.reason, ip: req.ip,
+  }));
+  app.post('/members/:id/restore', need('members.manage'), async (req) => setSuspended(ctx, req.user, {
+    id: Number(req.params.id), suspended: false, ip: req.ip,
+  }));
+
+  // Manual balance correction: superadmin only, 2FA code and reason required, fully audited.
+  app.post('/members/:id/adjust', need('superadmin'), async (req) => {
+    const id = Number(req.params.id);
+    const reason = String(req.body?.reason ?? '').trim();
+    if (!reason) throw new ValidationError('Give a reason for the adjustment');
+    if (!verifyTotp(decrypt(cfg.appSecret, req.user.totp_secret_enc), req.body?.totpCode)) {
+      throw Object.assign(new Error('Incorrect two-factor code'), { statusCode: 403 });
+    }
+    let amount;
+    try { amount = toUnits(req.body?.amount); } catch { throw new ValidationError('Enter an amount, e.g. 10 or -10'); }
+    if (amount === 0n) throw new ValidationError('Amount cannot be zero');
+    await withTx(db, (conn) => post(conn, { userId: id, amount, kind: 'adjustment', refType: 'admin', refId: req.user.id }));
+    await audit(db, { actorId: req.user.id, ip: req.ip, action: 'member.adjust_balance', details: { userId: id, amount: fromUnits(amount), reason } });
+    return { ok: true };
+  });
+
+  // ======================= Commissions =======================
+  app.get('/commissions', need('finance.view'), async (req) => {
+    const r = dateRange(req.query);
+    const where = ['c.created_at >= ? AND c.created_at < ?'];
+    const args = [r.from, r.toExclusive];
+    const gen = Number.parseInt(req.query.generation, 10);
+    if (gen > 0) { where.push('c.generation = ?'); args.push(gen); }
+    const q = String(req.query.q ?? '').trim();
+    if (q) { where.push('(ben.email LIKE ? OR ben.username LIKE ? OR buyer.email LIKE ? OR buyer.username LIKE ?)'); args.push(like(q), like(q), like(q), like(q)); }
+    const from = `FROM commissions c JOIN users ben ON ben.id = c.beneficiary_id
+                  JOIN purchases p ON p.id = c.purchase_id JOIN users buyer ON buyer.id = p.user_id
+                 WHERE ${where.join(' AND ')}`;
+    const p = page(req.query);
+    const [[agg]] = await db.query(`SELECT COUNT(*) AS total, COALESCE(SUM(c.amount),0) AS amount ${from}`, args);
+    const [rows] = await db.query(
+      `SELECT c.id, c.created_at, c.generation, c.amount, c.rule, ben.id AS beneficiary_id, ben.email AS beneficiary_email,
+              ben.username AS beneficiary, buyer.email AS source_email, buyer.username AS source, p.price
+         ${from} ORDER BY c.id DESC LIMIT ? OFFSET ?`,
+      [...args, PAGE_SIZE, (p - 1) * PAGE_SIZE],
+    );
+    return { rows, total: agg.total, amount: agg.amount, page: p, pageSize: PAGE_SIZE, range: r.label };
+  });
+
+  // ======================= Withdrawals =======================
+  const W_STATUSES = ['pending_review', 'approved', 'sending', 'sent', 'failed', 'rejected', 'cancelled'];
+  app.get('/withdrawals', {
+    preHandler: async (req, reply) => {
+      await app.requireStaff(null)(req, reply);
+      if (!reply.sent && !['withdrawals.process', 'finance.view'].some((p) => permissionsOf(req.user).includes(p))) {
+        return reply.code(403).send({ error: 'You do not have permission for this' });
+      }
+    },
+  }, async (req) => {
+    const status = W_STATUSES.includes(req.query.status) ? req.query.status : 'pending_review';
+    const q = String(req.query.q ?? '').trim();
+    const where = ['w.status = ?'];
+    const args = [status];
+    if (q) { where.push('(u.email LIKE ? OR u.username LIKE ? OR w.to_address = ? OR w.tx_hash = ?)'); args.push(like(q), like(q), q, q.toLowerCase()); }
+    const p = page(req.query);
+    const [[{ total }]] = await db.query(`SELECT COUNT(*) AS total FROM withdrawals w JOIN users u ON u.id = w.user_id WHERE ${where.join(' AND ')}`, args);
+    const [rows] = await db.query(
+      `SELECT w.id, w.user_id, w.to_address, w.amount, w.fee, w.net_amount, w.status, w.reason, w.tx_hash, w.error,
+              w.created_at, w.reviewed_at, w.sent_at, u.email, u.username, b.available AS balance_now, r.email AS reviewed_by,
+              (SELECT COALESCE(SUM(amount),0) FROM deposits d WHERE d.user_id = w.user_id) AS total_deposited,
+              (SELECT COALESCE(SUM(amount),0) FROM commissions c WHERE c.beneficiary_id = w.user_id) AS total_commissions
+         FROM withdrawals w JOIN users u ON u.id = w.user_id
+         LEFT JOIN balances b ON b.user_id = w.user_id LEFT JOIN users r ON r.id = w.reviewed_by
+        WHERE ${where.join(' AND ')} ORDER BY w.id ${['pending_review', 'approved'].includes(status) ? 'ASC' : 'DESC'} LIMIT ? OFFSET ?`,
+      [...args, PAGE_SIZE, (p - 1) * PAGE_SIZE],
+    );
+    return { rows, total, page: p, pageSize: PAGE_SIZE };
+  });
+
+  app.post('/withdrawals/approve', need('withdrawals.process'), async (req) => approveWithdrawals(ctx, req.user, {
+    ids: req.body?.ids, totpCode: req.body?.totpCode, ip: req.ip,
+  }));
+  app.post('/withdrawals/:id/reject', need('withdrawals.process'), async (req) => rejectWithdrawal(ctx, req.user, {
+    id: Number(req.params.id), reason: req.body?.reason, ip: req.ip,
+  }));
+
+  // ======================= Settings =======================
+  app.get('/settings', need(null), async () => currentSettings(db));
+
+  app.put('/settings', need(null), async (req) => {
+    const incoming = req.body?.config;
+    if (!incoming || typeof incoming !== 'object') throw new ValidationError('config is required');
+    const { config: current } = await currentSettings(db);
+    const merged = { ...current, ...incoming };
+    const changed = Object.keys(merged).filter((k) => JSON.stringify(merged[k]) !== JSON.stringify(current[k]));
+    const perms = permissionsOf(req.user);
+    if (changed.some((k) => COMMISSION_KEYS.includes(k)) && !perms.includes('commission.edit')) {
+      throw Object.assign(new Error('You do not have permission to change prices or commissions'), { statusCode: 403 });
+    }
+    if (changed.some((k) => !COMMISSION_KEYS.includes(k)) && !perms.includes('settings.edit')) {
+      throw Object.assign(new Error('You do not have permission to change system settings'), { statusCode: 403 });
+    }
+    if (!changed.length) return currentSettings(db);
+    return saveSettings(db, { config: merged, note: req.body?.note ?? null, actorId: req.user.id, ip: req.ip });
+  });
+
+  app.get('/settings/history', need('finance.view'), async () => {
     const [rows] = await db.query(
       `SELECT c.id, c.config, c.note, c.created_at, u.email AS created_by
          FROM config_versions c LEFT JOIN users u ON u.id = c.created_by ORDER BY c.id DESC LIMIT 50`,
@@ -56,82 +291,24 @@ export default async function adminRoutes(app) {
     return rows;
   });
 
-  // ---- Roles (superadmin only) ----
-  app.put('/users/:id/role', superadmin, async (req) => {
-    const role = req.body?.role;
-    if (!['user', 'support', 'admin', 'superadmin'].includes(role)) throw new ValidationError('Unknown role');
-    const id = Number(req.params.id);
-    if (id === req.user.id) throw new ValidationError('You cannot change your own role');
-    await db.query('UPDATE users SET role = ? WHERE id = ?', [role, id]);
-    await audit(db, { actorId: req.user.id, ip: req.ip, action: 'user.role', details: { userId: id, role } });
-    return { ok: true };
-  });
-
-  // ---- Two-factor authentication (needed for treasury changes) ----
-  app.post('/2fa/setup', admin, async (req) => {
-    if (req.user.totp_secret_enc) throw new ValidationError('Two-factor is already enabled');
-    const secret = newTotpSecret();
-    await db.query('UPDATE users SET totp_pending_enc = ? WHERE id = ?', [encrypt(cfg.appSecret, secret), req.user.id]);
-    const label = encodeURIComponent(`ALLI Run:${req.user.email}`);
-    return { secret, otpauthUrl: `otpauth://totp/${label}?secret=${secret}&issuer=ALLI%20Run` };
-  });
-
-  app.post('/2fa/confirm', admin, async (req) => {
-    if (!req.user.totp_pending_enc) throw new ValidationError('Start two-factor setup first');
-    const secret = decrypt(cfg.appSecret, req.user.totp_pending_enc);
-    if (!verifyTotp(secret, req.body?.code)) throw new ValidationError('Incorrect code');
-    await db.query(
-      'UPDATE users SET totp_secret_enc = totp_pending_enc, totp_pending_enc = NULL WHERE id = ?', [req.user.id],
+  // ======================= Wallets & treasury =======================
+  app.get('/wallet', need('wallet.view'), async () => {
+    const [[queue]] = await db.query(
+      `SELECT COALESCE(SUM(CASE WHEN status = 'approved' THEN net_amount END), 0) AS approved_total,
+              COUNT(CASE WHEN status = 'approved' THEN 1 END) AS approved_count,
+              COUNT(CASE WHEN status = 'pending_review' THEN 1 END) AS pending_count,
+              COUNT(CASE WHEN status = 'sending' THEN 1 END) AS sending_count
+         FROM withdrawals`,
     );
-    await audit(db, { actorId: req.user.id, ip: req.ip, action: '2fa.enabled' });
-    return { ok: true };
+    const [[deposits]] = await db.query('SELECT COALESCE(SUM(amount),0) AS unswept, COUNT(*) AS n FROM deposits WHERE swept_at IS NULL');
+    return {
+      payout: await payoutStatus(db), queue, unsweptDeposits: deposits,
+      treasury: await currentTreasury(db), pendingTreasury: await pendingTreasuryChanges(db),
+      treasuryDelayHours: cfg.treasuryChangeDelayHours, usdtAddress: cfg.chain.usdtAddress, chainId: cfg.chain.chainId,
+    };
   });
-
-  // ---- Treasury ----
-  app.get('/treasury', admin, async () => ({
-    current: await currentTreasury(db),
-    pending: await pendingTreasuryChanges(db),
-    delayHours: cfg.treasuryChangeDelayHours,
-  }));
-
-  app.post('/treasury/challenge', superadmin, async (req) => createTreasuryChallenge(ctx, req.user, req.body?.address));
-
-  app.post('/treasury/change', superadmin, async (req) => requestTreasuryChange(ctx, req.user, {
-    nonce: req.body?.nonce, signature: req.body?.signature, totpCode: req.body?.totpCode, ip: req.ip,
-  }));
-
-  app.post('/treasury/:id/cancel', superadmin, async (req) => {
-    await cancelTreasuryChange(ctx, req.user, Number(req.params.id), req.ip);
-    return { ok: true };
-  });
-
-  // ---- Withdrawals ----
-  const STATUSES = ['pending_review', 'approved', 'sending', 'sent', 'failed', 'rejected', 'cancelled'];
-  app.get('/withdrawals', support, async (req) => {
-    const status = STATUSES.includes(req.query.status) ? req.query.status : 'pending_review';
-    const [rows] = await db.query(
-      `SELECT w.id, w.to_address, w.amount, w.fee, w.net_amount, w.status, w.reason, w.tx_hash, w.error,
-              w.created_at, w.reviewed_at, w.sent_at, u.email, u.username, b.available AS balance_now,
-              r.email AS reviewed_by,
-              (SELECT COALESCE(SUM(amount),0) FROM deposits d WHERE d.user_id = w.user_id) AS total_deposited,
-              (SELECT COALESCE(SUM(amount),0) FROM commissions c WHERE c.beneficiary_id = w.user_id) AS total_commissions
-         FROM withdrawals w JOIN users u ON u.id = w.user_id
-         LEFT JOIN balances b ON b.user_id = w.user_id LEFT JOIN users r ON r.id = w.reviewed_by
-        WHERE w.status = ? ORDER BY w.id ${status === 'pending_review' || status === 'approved' ? 'ASC' : 'DESC'} LIMIT 200`,
-      [status],
-    );
-    return rows;
-  });
-
-  app.post('/withdrawals/approve', admin, async (req) => approveWithdrawals(ctx, req.user, {
-    ids: req.body?.ids, totpCode: req.body?.totpCode, ip: req.ip,
-  }));
-
-  app.post('/withdrawals/:id/reject', admin, async (req) => rejectWithdrawal(ctx, req.user, {
-    id: Number(req.params.id), reason: req.body?.reason, ip: req.ip,
-  }));
-
-  app.get('/payout', admin, async () => {
+  // Kept for API compatibility with the first release.
+  app.get('/payout', need('wallet.view'), async () => {
     const [[q]] = await db.query(
       `SELECT COALESCE(SUM(CASE WHEN status = 'approved' THEN net_amount END), 0) AS approved_total,
               COUNT(CASE WHEN status = 'approved' THEN 1 END) AS approved_count,
@@ -141,12 +318,64 @@ export default async function adminRoutes(app) {
     );
     return { wallet: await payoutStatus(db), queue: q };
   });
+  app.get('/treasury', need('wallet.view'), async () => ({
+    current: await currentTreasury(db), pending: await pendingTreasuryChanges(db), delayHours: cfg.treasuryChangeDelayHours,
+  }));
+  app.post('/treasury/challenge', need('superadmin'), async (req) => createTreasuryChallenge(ctx, req.user, req.body?.address));
+  app.post('/treasury/change', need('superadmin'), async (req) => requestTreasuryChange(ctx, req.user, {
+    nonce: req.body?.nonce, signature: req.body?.signature, totpCode: req.body?.totpCode, ip: req.ip,
+  }));
+  app.post('/treasury/:id/cancel', need('superadmin'), async (req) => {
+    await cancelTreasuryChange(ctx, req.user, Number(req.params.id), req.ip);
+    return { ok: true };
+  });
 
-  app.get('/audit', superadmin, async () => {
+  // ======================= Staff & roles (superadmin) =======================
+  app.get('/staff', need('superadmin'), async () => ({ staff: await listStaff(db), permissions: PERMISSIONS }));
+  app.post('/staff', need('superadmin'), async (req) => addStaff(ctx, req.user, {
+    email: req.body?.email, role: req.body?.role, permissions: req.body?.permissions ?? [], displayName: req.body?.name, ip: req.ip,
+  }));
+  app.patch('/staff/:id', need('superadmin'), async (req) => updateStaff(ctx, req.user, {
+    id: Number(req.params.id), role: req.body?.role, permissions: req.body?.permissions, ip: req.ip,
+  }));
+  app.post('/staff/:id/reset-2fa', need('superadmin'), async (req) => resetStaff2fa(ctx, req.user, { id: Number(req.params.id), ip: req.ip }));
+  app.post('/staff/:id/suspend', need('superadmin'), async (req) => setSuspended(ctx, req.user, {
+    id: Number(req.params.id), suspended: true, reason: req.body?.reason, ip: req.ip,
+  }));
+  app.post('/staff/:id/restore', need('superadmin'), async (req) => setSuspended(ctx, req.user, {
+    id: Number(req.params.id), suspended: false, ip: req.ip,
+  }));
+
+  // ======================= Audit log =======================
+  function auditQuery(q) {
+    const r = dateRange(q, 90);
+    const where = ['a.created_at >= ? AND a.created_at < ?'];
+    const args = [r.from, r.toExclusive];
+    if (q.actor) { where.push('u.email LIKE ?'); args.push(like(q.actor)); }
+    if (q.action) { where.push('a.action LIKE ?'); args.push(like(q.action)); }
+    return { where: where.join(' AND '), args };
+  }
+  app.get('/audit', need('audit.view'), async (req) => {
+    const { where, args } = auditQuery(req.query);
+    const p = page(req.query);
+    const [[{ total }]] = await db.query(`SELECT COUNT(*) AS total FROM audit_log a LEFT JOIN users u ON u.id = a.actor_id WHERE ${where}`, args);
     const [rows] = await db.query(
       `SELECT a.id, a.action, a.details, a.ip, a.created_at, u.email AS actor
-         FROM audit_log a LEFT JOIN users u ON u.id = a.actor_id ORDER BY a.id DESC LIMIT 200`,
+         FROM audit_log a LEFT JOIN users u ON u.id = a.actor_id WHERE ${where} ORDER BY a.id DESC LIMIT ? OFFSET ?`,
+      [...args, PAGE_SIZE, (p - 1) * PAGE_SIZE],
     );
-    return rows;
+    return { rows, total, page: p, pageSize: PAGE_SIZE };
+  });
+  app.get('/audit.csv', need('audit.view'), async (req, reply) => {
+    const { where, args } = auditQuery(req.query);
+    const [rows] = await db.query(
+      `SELECT a.created_at, u.email AS actor, a.action, a.details, a.ip
+         FROM audit_log a LEFT JOIN users u ON u.id = a.actor_id WHERE ${where} ORDER BY a.id DESC LIMIT 50000`, args,
+    );
+    const lines = [['timestamp', 'admin', 'action', 'details', 'ip'].join(',')];
+    for (const r of rows) lines.push([r.created_at, r.actor ?? 'system', r.action, r.details, r.ip].map(csvCell).join(','));
+    await audit(db, { actorId: req.user.id, ip: req.ip, action: 'audit.export', details: { rows: rows.length } });
+    reply.header('content-type', 'text/csv; charset=utf-8').header('content-disposition', 'attachment; filename="alli-run-audit.csv"');
+    return lines.join('\n');
   });
 }

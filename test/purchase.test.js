@@ -1,6 +1,6 @@
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
-import { setup, makeUser, balance, login } from './helpers.js';
+import { setup, makeUser, balance, login, staffLogin } from './helpers.js';
 import { buyMembership } from '../src/services/purchase.js';
 import { saveSettings, validateSettings, currentSettings } from '../src/services/settings.js';
 import { post } from '../src/services/ledger.js';
@@ -118,8 +118,7 @@ test('settings that would pay out more than the price are refused', () => {
 
 test('admin can change commission rates; past purchases keep the rate they used', async () => {
   const adminId = await makeUser(t, { email: 'admin@x.com', username: 'boss' });
-  await t.db.query("UPDATE users SET role = 'admin' WHERE id = ?", [adminId]);
-  const { cookie } = await login(t, 'admin@x.com');
+  const { cookie } = await staffLogin(t, 'admin@x.com');
 
   const before = await currentSettings(t.db);
   const res = await t.app.inject({

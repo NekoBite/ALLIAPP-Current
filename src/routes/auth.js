@@ -3,7 +3,7 @@ import { SESSION_COOKIE } from '../constants.js';
 
 export default async function authRoutes(app) {
   const { ctx } = app;
-  const strict = { config: { rateLimit: { max: 10, timeWindow: '10 minutes' } } };
+  const strict = { config: { rateLimit: { max: ctx.cfg.authRateLimit, timeWindow: '10 minutes' } } };
 
   app.post('/request-code', strict, async (req) => {
     await requestLoginCode(ctx, req.body?.email);

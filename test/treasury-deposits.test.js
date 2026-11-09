@@ -1,7 +1,7 @@
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { Wallet, zeroPadValue, toBeHex } from 'ethers';
-import { setup, makeUser, login, balance } from './helpers.js';
+import { setup, makeUser, login, balance, staffLogin } from './helpers.js';
 import { totpAt, decrypt } from '../src/lib/crypto.js';
 import { currentTreasury, setInitialTreasury } from '../src/services/treasury.js';
 import { scanDeposits, TRANSFER_TOPIC } from '../src/services/deposits.js';
@@ -64,7 +64,7 @@ test('treasury change: needs the new wallet\'s signature + 2FA, then waits befor
 
 test('a pending treasury change can be cancelled', async () => {
   const [[sa]] = await t.db.query("SELECT * FROM users WHERE email = 'root@x.com'");
-  const { cookie } = await login(t, 'root@x.com');
+  const { cookie } = await staffLogin(t, 'root@x.com', { role: 'superadmin' });
   const secret = decrypt(t.cfg.appSecret, sa.totp_secret_enc);
   const w = Wallet.createRandom();
   const call = (url, payload) => t.app.inject({ method: 'POST', url, headers: { cookie }, payload });
@@ -78,8 +78,7 @@ test('a pending treasury change can be cancelled', async () => {
 
 test('admins (non-super) cannot touch the treasury', async () => {
   const id = await makeUser(t, { email: 'mid@x.com', username: 'midadmin' });
-  await t.db.query("UPDATE users SET role = 'admin' WHERE id = ?", [id]);
-  const { cookie } = await login(t, 'mid@x.com');
+  const { cookie } = await staffLogin(t, 'mid@x.com');
   const r = await t.app.inject({ method: 'POST', url: '/api/admin/treasury/challenge', headers: { cookie }, payload: { address: Wallet.createRandom().address } });
   assert.equal(r.statusCode, 403);
 });
