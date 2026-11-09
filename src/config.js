@@ -22,7 +22,7 @@ export function loadConfig(overrides = {}) {
     port: int('PORT', 3000),
     host: process.env.HOST || '127.0.0.1',
     publicUrl: process.env.PUBLIC_URL || 'http://localhost:3000',
-    // Back-office hostname, e.g. backoffice.allicoin.io. When set, the admin UI and /api/admin
+    // Back-office hostname, e.g. admin.allicoin.io. When set, the admin UI and /api/admin
     // answer only on this host. Left empty (local development), the back office is at /admin/.
     adminHost: (process.env.ADMIN_HOST || '').toLowerCase(),
 

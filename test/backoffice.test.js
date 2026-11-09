@@ -178,17 +178,17 @@ test('dashboard: revenue, commissions and net for the period', async () => {
 });
 
 test('with ADMIN_HOST set, the back office answers only on that host', async () => {
-  const ctx = { ...t.ctx, cfg: { ...t.cfg, adminHost: 'backoffice.allicoin.io' } };
+  const ctx = { ...t.ctx, cfg: { ...t.cfg, adminHost: 'admin.allicoin.io' } };
   const app = await buildApp(ctx, { logger: false });
   try {
     const { cookie } = await staffLogin(t, 'boss@x.com', { role: 'superadmin' });
     const on = (host, url) => app.inject({ method: 'GET', url, headers: { host, cookie } });
     assert.equal((await on('allirun.allicoin.io', '/api/admin/me')).statusCode, 404);
     assert.equal((await on('allirun.allicoin.io', '/admin/')).statusCode, 404);
-    assert.equal((await on('backoffice.allicoin.io', '/api/admin/me')).statusCode, 200);
-    assert.equal((await on('backoffice.allicoin.io', '/admin/')).statusCode, 200);
-    assert.equal((await on('backoffice.allicoin.io', '/')).statusCode, 302);
-    assert.equal((await on('backoffice.allicoin.io', '/api/me')).statusCode, 404, 'member API not on the admin host');
+    assert.equal((await on('admin.allicoin.io', '/api/admin/me')).statusCode, 200);
+    assert.equal((await on('admin.allicoin.io', '/admin/')).statusCode, 200);
+    assert.equal((await on('admin.allicoin.io', '/')).statusCode, 302);
+    assert.equal((await on('admin.allicoin.io', '/api/me')).statusCode, 404, 'member API not on the admin host');
     assert.equal((await on('allirun.allicoin.io', '/api/me')).statusCode, 200);
   } finally {
     await app.close();

@@ -95,7 +95,7 @@ member requests ──► pending_review ──admin approves (2FA)──► app
 
 ## Back office
 
-The back office runs at **`https://backoffice.allicoin.io/`**, served by the same app.
+The back office runs at **`https://admin.allicoin.io/`**, served by the same app.
 
 - **Separate domain:** when `ADMIN_HOST` is set, the back-office page and admin API answer **only** on
   that domain. The member site can't reach them, and the back office can't serve member pages.
@@ -249,16 +249,16 @@ npm test                    # needs a MariaDB user that can create the allirun_t
    renewals keep working.
 
    **Do the same for the back office:**
-   - Create a website for `backoffice.allicoin.io` in CyberPanel and issue its SSL.
+   - Create a website for `admin.allicoin.io` in CyberPanel and issue its SSL.
    - Add the same `extprocessor` + `context /` block to its vHost Conf, pointing at the same
      `127.0.0.1:3000`.
-   - Set `ADMIN_HOST=backoffice.allicoin.io` in `.env`.
+   - Set `ADMIN_HOST=admin.allicoin.io` in `.env`.
    - Optionally allow only the office's IP addresses on that vhost: Websites →
-     backoffice.allicoin.io → Access Control in CyberPanel, or an `accessControl` block in vHost Conf.
+     admin.allicoin.io → Access Control in CyberPanel, or an `accessControl` block in vHost Conf.
    - **Check the domain isolation after deploying.** It relies on the proxy passing the original
      hostname through:
      ```bash
-     curl -s -o /dev/null -w "%{http_code}\n" https://backoffice.allicoin.io/admin/   # expect 200
+     curl -s -o /dev/null -w "%{http_code}\n" https://admin.allicoin.io/admin/   # expect 200
      curl -s -o /dev/null -w "%{http_code}\n" https://allirun.allicoin.io/admin/      # expect 404
      ```
      If both return 404, the proxy is replacing the hostname. Add `X-Forwarded-Host` in the
