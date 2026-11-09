@@ -95,18 +95,20 @@ member requests ──► pending_review ──admin approves (2FA)──► app
 
 ## Member site design
 
-The member site (`public/index.html` + `public/theme.css`) follows the look of the previous Aura Run
-app: dark purple-navy background, cyan → purple → magenta gradients, Orbitron headings and Outfit
-body text (loaded from Google Fonts). Change the colours and fonts in the variables at the top of
-`theme.css` to re-skin everything.
+The member site (`public/index.html` + `public/theme.css`) follows the layout and type of the previous
+Aura Run app: Orbitron headings and Outfit body text (loaded from Google Fonts). Change the
+colours and fonts in the variables at the top of `theme.css` to re-skin everything.
 
 - **Public landing page** (signed out): hero, how it works, membership, referral levels, token,
   FAQ. The price, days, run cycles, commission levels and extra-run price are **read live from the
   settings** (`GET /api/public/info`), so the page can't advertise numbers the system doesn't pay.
 - **Sign-in / sign-up** is one email-code card (no passwords), with an "Invited by" banner on invite links.
 - **The signed-in dashboard** keeps all existing features in the new style.
-- The logo is a drawn wordmark. Add the client's real logo artwork in `index.html` once its
-  ownership is confirmed.
+- **Colours and logo:** the palette is the ALLI green (emerald to lime, on a dark green-black
+  background), set in the variables at the top of `theme.css`; the back office uses the same green.
+  The logo is the ALLI Coin "A" mark in green, in `public/logo.svg` (also used as the favicon).
+  To use a different green, change the `142 71% 45%` style values in `theme.css` and the fill in
+  `logo.svg`.
 
 ## Back office
 
