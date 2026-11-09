@@ -1,148 +1,266 @@
 <!doctype html>
-<html lang="en">
+<html lang="en" class="dark">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-<title>ALLI Run</title>
-<meta name="theme-color" content="#0A0605">
-<style>
-  :root {
-    --bg: #0A0605; --panel: #15100E; --line: #2A201C; --text: #F4EDEA; --muted: #A39690;
-    --red: #E24522; --red-hot: #FF6A3D; --green: #3FCB7E; --amber: #F2B441;
-  }
-  * { box-sizing: border-box; }
-  body { margin: 0; background: var(--bg); color: var(--text); font: 16px/1.5 system-ui, -apple-system, "Segoe UI", sans-serif; }
-  main { max-width: 480px; margin: 0 auto; padding: 24px 16px 48px; }
-  h1 { font-size: 24px; margin: 0 0 4px; } h1 span { color: var(--red); }
-  h2 { font-size: 15px; text-transform: uppercase; letter-spacing: .06em; color: var(--muted); margin: 0 0 10px; }
-  .sub { color: var(--muted); margin: 0 0 24px; }
-  .card { background: var(--panel); border: 1px solid var(--line); border-radius: 14px; padding: 18px; margin-bottom: 14px; }
-  label { display: block; font-size: 14px; color: var(--muted); margin-bottom: 6px; }
-  input { width: 100%; padding: 12px 14px; border-radius: 10px; border: 1px solid var(--line); background: #0F0A09; color: var(--text); font-size: 16px; }
-  button { width: 100%; padding: 13px; border: 0; border-radius: 10px; background: var(--red); color: #fff; font-weight: 600; font-size: 16px; margin-top: 12px; cursor: pointer; }
-  button:hover { background: var(--red-hot); } button:disabled { opacity: .5; cursor: default; }
-  button.ghost { background: transparent; border: 1px solid var(--line); color: var(--text); }
-  .row { display: flex; justify-content: space-between; gap: 12px; padding: 6px 0; }
-  .row b { font-variant-numeric: tabular-nums; }
-  .big { font-size: 32px; font-weight: 700; font-variant-numeric: tabular-nums; }
-  .mono { font-family: ui-monospace, Menlo, monospace; font-size: 13px; word-break: break-all; background: #0F0A09; padding: 10px; border-radius: 8px; border: 1px solid var(--line); }
-  .pill { display: inline-block; padding: 2px 10px; border-radius: 99px; font-size: 13px; font-weight: 600; }
-  .on { background: rgba(63,203,126,.15); color: var(--green); } .off { background: rgba(242,180,65,.15); color: var(--amber); }
-  .msg { min-height: 1.5em; font-size: 14px; margin-top: 10px; } .err { color: var(--red-hot); } .ok { color: var(--green); }
-  .note { font-size: 13px; color: var(--muted); }
-  table { width: 100%; border-collapse: collapse; font-size: 14px; } td { padding: 6px 0; border-bottom: 1px solid var(--line); }
-  td:last-child { text-align: right; font-variant-numeric: tabular-nums; }
-  [hidden] { display: none !important; }
-</style>
+<title>ALLI Run — Move, Glow &amp; Earn</title>
+<meta name="description" content="ALLI Run: move-to-earn rewards in ALLICOIN on BNB Smart Chain, with a transparent 4-generation referral program.">
+<meta name="theme-color" content="#080514">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Orbitron:wght@500;700;900&family=Outfit:wght@300;400;500;600;700&display=swap">
+<link rel="stylesheet" href="/theme.css">
 </head>
 <body>
-<main>
-  <h1>ALLI <span>Run</span></h1>
-  <p class="sub" id="tagline">Sign in with your email to continue.</p>
 
-  <!-- Sign in -->
-  <section id="v-login" hidden>
-    <div class="card" id="ref-card" hidden><span class="note">Invited by</span> <b id="ref-name"></b></div>
-    <div class="card">
-      <form id="f-email">
-        <label for="email">Email</label>
-        <input id="email" type="email" autocomplete="email" required>
-        <button>Send code</button>
-      </form>
-      <form id="f-code" hidden>
-        <label for="code">6-digit code sent to <b id="code-to"></b></label>
-        <input id="code" inputmode="numeric" autocomplete="one-time-code" pattern="\d{6}" maxlength="6" required>
-        <button>Sign in</button>
-        <button type="button" class="ghost" id="b-back">Use a different email</button>
-      </form>
-      <div class="msg" id="m-login"></div>
-    </div>
-  </section>
+<header class="nav">
+  <div class="wrap">
+    <a class="brand" href="/" data-home>
+      <span class="logo"><svg viewBox="0 0 24 24" fill="none" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="m13 4 3 3-2.5 3.5L17 14l-3 6"/><path d="m10 21 2-5-3-2 2-4"/><circle cx="14.5" cy="3.5" r="1.3"/></svg></span>
+      <span>ALLI <span class="grad">RUN</span></span>
+    </a>
+    <nav class="links" id="nav-links">
+      <a href="#how" data-anchor>How it works</a>
+      <a href="#membership" data-anchor>Membership</a>
+      <a href="#token" data-anchor>Token</a>
+      <a href="#faq" data-anchor>FAQ</a>
+    </nav>
+    <span class="spacer"></span>
+    <span id="nav-out" class="row" style="gap:10px;padding:0">
+      <a class="btn ghost small" href="#login" id="nav-login">Log in</a>
+      <a class="btn primary small" href="#signup" id="nav-signup">Sign up</a>
+    </span>
+    <span id="nav-in" class="row" style="gap:12px;padding:0" hidden>
+      <span class="who" id="nav-who"></span>
+      <button class="btn ghost small" id="b-logout">Sign out</button>
+    </span>
+  </div>
+</header>
 
-  <!-- Choose username -->
-  <section id="v-username" hidden>
-    <div class="card">
-      <h2>Pick your username</h2>
-      <p class="note">People you invite will see this name. It can't be changed later.</p>
-      <form id="f-username">
-        <input id="username" maxlength="20" placeholder="3–20 letters, numbers or _" required>
-        <button>Save username</button>
-      </form>
-      <div class="msg" id="m-username"></div>
-    </div>
-  </section>
+<!-- ============================ Landing ============================ -->
+<main id="v-landing" hidden>
+  <div class="wrap">
+    <section class="hero">
+      <div class="orb"><svg viewBox="0 0 24 24" fill="none" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m13 4 3 3-2.5 3.5L17 14l-3 6"/><path d="m10 21 2-5-3-2 2-4"/><circle cx="14.5" cy="3.5" r="1.3"/></svg></div>
+      <div style="margin-top:20px"><span class="badge">⚡ Move-to-Earn · BNB Smart Chain</span></div>
+      <h1>Run The Future. <span class="grad">Earn The Glow.</span></h1>
+      <p class="lead">Turn your daily run into real on-chain rewards, and grow with a transparent referral program paid in <span class="gold">ALLICOIN</span> and USDT.</p>
+      <div class="cta">
+        <a class="btn primary" href="#signup">Start for free</a>
+        <a class="btn ghost" href="#how" data-anchor>How it works</a>
+      </div>
+      <div class="fine">Sign up with just your email. No password to remember.</div>
+    </section>
 
-  <!-- Dashboard -->
-  <section id="v-home" hidden>
-    <div class="card">
-      <h2>Balance</h2>
-      <div class="big"><span id="balance">0</span> <span class="note">USDT</span></div>
-    </div>
-
-    <div class="card">
-      <h2>Membership</h2>
-      <div class="row"><span>Status</span><span id="m-status"></span></div>
-      <div class="row"><span>Expires</span><b id="m-expires">—</b></div>
-      <div class="row"><span>Run cycles</span><b id="m-cycles">0</b></div>
-      <button id="b-buy"></button>
-      <div class="msg" id="m-buy"></div>
+    <div class="cards c4" style="margin-top:8px">
+      <div class="card"><span class="ico"><svg viewBox="0 0 24 24"><path d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71"/><path d="M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71"/></svg></span><h3>On-chain on BNB</h3><p>Rewards in ALLICOIN (BEP-20)</p></div>
+      <div class="card"><span class="ico"><svg viewBox="0 0 24 24"><path d="M20 13c0 5-3.5 7.5-7.66 8.95a1 1 0 0 1-.67-.01C7.5 20.5 4 18 4 13V6a1 1 0 0 1 1-1c2 0 4.5-1.2 6.24-2.72a1.17 1.17 0 0 1 1.52 0C14.51 3.81 17 5 19 5a1 1 0 0 1 1 1z"/><path d="m9 12 2 2 4-4"/></svg></span><h3>Verifiable token</h3><p>Contract is public on BscScan</p></div>
+      <div class="card"><span class="ico"><svg viewBox="0 0 24 24"><path d="M19 7V4a1 1 0 0 0-1-1H5a2 2 0 0 0 0 4h15a1 1 0 0 1 1 1v4h-3a2 2 0 0 0 0 4h3a1 1 0 0 0 1-1v-2a1 1 0 0 0-1-1"/><path d="M3 5v14a2 2 0 0 0 2 2h15a1 1 0 0 0 1-1v-4"/></svg></span><h3>Wallet included</h3><p>Your deposit address is created at sign-up</p></div>
+      <div class="card"><span class="ico"><svg viewBox="0 0 24 24"><path d="M12 17V3"/><path d="m6 11 6 6 6-6"/><path d="M19 21H5"/></svg></span><h3>Withdraw anytime</h3><p>Send USDT to your own BNB Chain wallet</p></div>
     </div>
 
-    <div class="card" id="xr-card" hidden>
-      <h2>Extra run cycles</h2>
-      <p class="note" id="xr-terms"></p>
-      <label for="xr-qty">How many</label>
-      <input id="xr-qty" type="number" min="1" step="1" value="10" inputmode="numeric">
-      <button id="b-xr"></button>
-      <div class="msg" id="m-xr"></div>
-    </div>
+    <section class="block" id="how">
+      <h2>How it works</h2>
+      <p class="sub">Four simple steps from sign-up to your first reward.</p>
+      <div class="cards c4">
+        <div class="card"><span class="step-n">01</span><span class="ico"><svg viewBox="0 0 24 24"><path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><line x1="19" x2="19" y1="8" y2="14"/><line x1="22" x2="16" y1="11" y2="11"/></svg></span><h3>Sign up free</h3><p>Create an account with your email. We generate your wallet address automatically.</p></div>
+        <div class="card"><span class="step-n">02</span><span class="ico"><svg viewBox="0 0 24 24"><path d="M12 17V3"/><path d="m6 11 6 6 6-6"/><path d="M19 21H5"/></svg></span><h3>Deposit USDT</h3><p>Send USDT (BEP-20) to your address. It appears in your balance after confirmation.</p></div>
+        <div class="card"><span class="step-n">03</span><span class="ico"><svg viewBox="0 0 24 24"><path d="M4 14a1 1 0 0 1-.78-1.63l9.9-10.2a.5.5 0 0 1 .86.46l-1.92 6.02A1 1 0 0 0 13 10h7a1 1 0 0 1 .78 1.63l-9.9 10.2a.5.5 0 0 1-.86-.46l1.92-6.02A1 1 0 0 0 11 14z"/></svg></span><h3>Activate membership</h3><p id="how-3">Activate your membership from your balance to unlock run cycles and team commission.</p></div>
+        <div class="card"><span class="step-n">04</span><span class="ico"><svg viewBox="0 0 24 24"><path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M22 21v-2a4 4 0 0 0-3-3.87"/><path d="M16 3.13a4 4 0 0 1 0 7.75"/></svg></span><h3>Invite &amp; earn more</h3><p id="how-4">Build a team and earn commission every time a member in your team activates.</p></div>
+      </div>
+    </section>
 
-    <div class="card">
-      <h2>Deposit USDT</h2>
-      <p class="note">Send <b>USDT on BNB Smart Chain (BEP-20)</b> only. Other tokens or networks will be lost.</p>
-      <div class="mono" id="deposit">—</div>
-      <button class="ghost" data-copy="deposit" data-label="Copy address">Copy address</button>
-      <p class="note">Deposits appear about 1 minute after the transfer confirms.</p>
-    </div>
+    <section class="block" id="membership">
+      <h2>One membership. <span class="grad">Everything unlocked.</span></h2>
+      <p class="sub">Run cycles never expire. Your membership keeps you in the referral program.</p>
+      <div class="card plan">
+        <span class="tag">MEMBERSHIP</span>
+        <h3 style="margin-top:6px">Member</h3>
+        <div class="price"><span id="plan-price">…</span> <small>USDT / <span id="plan-days">…</span> days</small></div>
+        <ul>
+          <li><span id="plan-runs">Run cycles with every activation</span></li>
+          <li>Run cycles never expire, even if your membership lapses</li>
+          <li id="plan-comm">Earn commission from your team</li>
+          <li id="plan-extra" hidden></li>
+        </ul>
+        <a class="btn primary block" href="#signup">Get started</a>
+      </div>
+    </section>
 
-    <div class="card" id="withdraw-card">
-      <h2>Withdraw USDT</h2>
-      <p class="note" id="w-paused" hidden>Withdrawals are paused at the moment.</p>
-      <form id="f-withdraw">
-        <label for="w-to">To your wallet address (BNB Smart Chain / BEP-20)</label>
-        <input id="w-to" autocomplete="off" spellcheck="false" placeholder="0x…" required>
-        <label for="w-amount" style="margin-top:12px">Amount (USDT)</label>
-        <input id="w-amount" inputmode="decimal" autocomplete="off" required>
-        <p class="note" id="w-terms"></p>
-        <button id="b-withdraw">Request withdrawal</button>
-      </form>
-      <div class="msg" id="m-withdraw"></div>
-      <table id="w-list"></table>
-    </div>
+    <section class="block">
+      <div class="refpanel">
+        <div>
+          <span class="badge" style="display:inline-block;font-size:12px;padding:3px 12px;border-radius:99px;color:var(--gold);background:hsl(38 78% 74% / .1);border:1px solid hsl(38 78% 74% / .3)">Referral program</span>
+          <h2 style="margin-top:12px" id="ref-title">Build your team. Earn deeper.</h2>
+          <p class="muted" style="margin:12px 0 18px">Share your invite link and earn a commission every time someone in your team activates a membership. Paid instantly in USDT to your balance.</p>
+          <a class="btn primary" href="#signup">Get my link</a>
+        </div>
+        <div class="gens" id="gens"></div>
+      </div>
+    </section>
 
-    <div class="card">
-      <h2>Your invite link</h2>
-      <div class="mono" id="reflink">—</div>
-      <button class="ghost" data-copy="reflink" data-label="Copy link">Copy link</button>
-    </div>
+    <section class="block" id="token">
+      <div class="token">
+        <span class="ico" style="margin:0 auto"><svg viewBox="0 0 24 24"><path d="M20 13c0 5-3.5 7.5-7.66 8.95a1 1 0 0 1-.67-.01C7.5 20.5 4 18 4 13V6a1 1 0 0 1 1-1c2 0 4.5-1.2 6.24-2.72a1.17 1.17 0 0 1 1.52 0C14.51 3.81 17 5 19 5a1 1 0 0 1 1 1z"/><path d="m9 12 2 2 4-4"/></svg></span>
+        <h2 style="margin-top:14px;font-size:26px">ALLICOIN — verifiable on <span class="grad">BNB Chain</span></h2>
+        <p class="muted" style="max-width:520px;margin:10px auto 0">ALLICOIN is a real BEP-20 token with a fixed supply of 10,000,000,000 and no mint function. The contract is public. Don't trust, verify.</p>
+        <div class="addr">0x823FD06ADaA5588140552C50e453885d35a5A1Fd</div><br>
+        <a class="btn ghost small" href="https://bscscan.com/token/0x823fd06adaa5588140552c50e453885d35a5a1fd" target="_blank" rel="noopener">View on BscScan ↗</a>
+        <div class="facts">
+          <div><b class="c1">BEP-20</b><span>Token standard</span></div>
+          <div><b class="c2">BNB Chain</b><span>Network</span></div>
+          <div><b class="c3">ALLI</b><span>Symbol</span></div>
+        </div>
+      </div>
+    </section>
 
-    <div class="card">
-      <h2>Your team</h2>
-      <table id="team"></table>
-    </div>
+    <section class="block" id="faq">
+      <h2>Frequently asked questions</h2>
+      <p class="sub"></p>
+      <div class="faq">
+        <details><summary>Is it free to sign up?</summary><p>Yes. Creating an account only needs your email. A membership is paid from your USDT balance when you choose to activate it.</p></details>
+        <details><summary>How do I log in?</summary><p>Enter your email and we send you a 6-digit code. There is no password to remember or lose.</p></details>
+        <details><summary>How do I deposit?</summary><p>Your dashboard shows your personal BNB Chain address. Send USDT on the <b>BNB Smart Chain (BEP-20)</b> network only. Other tokens or networks cannot be recovered. Deposits show up after the network confirms them, usually within a minute or two.</p></details>
+        <details><summary>How does the referral program work?</summary><p>Share your invite link. When someone who joined through your team activates a membership, you earn a commission, paid straight to your balance. The percentages for each generation are shown above and come from the live settings.</p></details>
+        <details><summary>How do I withdraw?</summary><p>Request a withdrawal to your own BNB Chain wallet from your dashboard. Requests are reviewed, then sent on-chain, and you get an email with the transaction link. On-chain transfers can't be reversed, so check your address carefully.</p></details>
+        <details><summary>What is ALLICOIN (ALLI)?</summary><p>ALLICOIN is the reward token of the ALLI ecosystem, a BEP-20 token on BNB Smart Chain. Its contract is public on BscScan. No third-party audit has been published for it.</p></details>
+      </div>
+    </section>
 
-    <div class="card">
-      <h2>History</h2>
-      <table id="history"></table>
-    </div>
+    <section class="block" style="padding-top:8px">
+      <div class="cta-end">
+        <h2>Ready to <span class="grad">Move, Glow &amp; Earn?</span></h2>
+        <p class="muted" style="margin:10px 0 20px">Join with your email and get your wallet address in seconds.</p>
+        <a class="btn primary" href="#signup">Create free account</a>
+      </div>
+    </section>
+  </div>
+  <footer class="foot"><div class="wrap">
+    <span>© 2026 ALLI Run · Built on BNB Smart Chain. Digital assets are volatile and can lose value. This is not financial advice.</span>
+    <span><a href="https://bscscan.com/token/0x823fd06adaa5588140552c50e453885d35a5a1fd" target="_blank" rel="noopener">Token</a><a href="#login">Log in</a><a href="#signup">Sign up</a></span>
+  </div></footer>
+</main>
 
-    <button class="ghost" id="b-logout">Sign out</button>
-  </section>
+<!-- ============================ Maintenance ============================ -->
+<main id="v-maint" class="maint" hidden>
+  <div class="orb"><svg viewBox="0 0 24 24" fill="none" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/><path d="M12 2v3M12 19v3M4.9 4.9 7 7M17 17l2.1 2.1M2 12h3M19 12h3M4.9 19.1 7 17M17 7l2.1-2.1"/></svg></div>
+  <h2 style="font-size:26px">Back soon</h2>
+  <p class="muted" id="maint-msg"></p>
+</main>
+
+<!-- ============================ Sign in / up ============================ -->
+<main id="v-login" class="auth" hidden>
+  <div class="card">
+    <span class="badge">ALLI Run</span>
+    <h2 id="auth-title">Create your account</h2>
+    <p class="sub" id="auth-sub">Enter your email and we'll send you a code.</p>
+    <div class="invite" id="ref-card" hidden>Invited by <b id="ref-name"></b></div>
+    <form id="f-email">
+      <label for="email">Email</label>
+      <input id="email" type="email" autocomplete="email" placeholder="you@example.com" required>
+      <button class="btn primary block">Send code</button>
+    </form>
+    <form id="f-code" hidden>
+      <label for="code">6-digit code sent to <b id="code-to"></b></label>
+      <input id="code" inputmode="numeric" autocomplete="one-time-code" pattern="\d{6}" maxlength="6" placeholder="123456" required>
+      <button class="btn primary block">Continue</button>
+      <button type="button" class="btn ghost block" id="b-back">Use a different email</button>
+    </form>
+    <div class="msg" id="m-login"></div>
+    <p class="note" style="text-align:center;margin:6px 0 0" id="auth-switch"></p>
+  </div>
+</main>
+
+<!-- ============================ Choose username ============================ -->
+<main id="v-username" class="auth" hidden>
+  <div class="card">
+    <h2>Pick your username</h2>
+    <p class="sub">People you invite will see this name. It can't be changed later.</p>
+    <form id="f-username">
+      <input id="username" maxlength="20" placeholder="3–20 letters, numbers or _" required>
+      <button class="btn primary block">Save username</button>
+    </form>
+    <div class="msg" id="m-username"></div>
+  </div>
+</main>
+
+<!-- ============================ Dashboard ============================ -->
+<main id="v-home" class="app" hidden>
+  <div class="hello"><h1>Hi, <span class="grad" id="hello-name"></span></h1></div>
+
+  <div class="card">
+    <h2>Balance</h2>
+    <div class="balance"><span id="balance">0</span> <small>USDT</small></div>
+  </div>
+
+  <div class="card">
+    <h2>Membership</h2>
+    <div class="row"><span>Status</span><span id="m-status"></span></div>
+    <div class="row"><span>Expires</span><b id="m-expires">—</b></div>
+    <div class="row"><span>Run cycles</span><b id="m-cycles">0</b></div>
+    <button class="btn primary block" id="b-buy"></button>
+    <div class="msg" id="m-buy"></div>
+  </div>
+
+  <div class="card" id="xr-card" hidden>
+    <h2>Extra run cycles</h2>
+    <p class="note" id="xr-terms"></p>
+    <label for="xr-qty">How many</label>
+    <input id="xr-qty" type="number" min="1" step="1" value="10" inputmode="numeric">
+    <button class="btn primary block" id="b-xr"></button>
+    <div class="msg" id="m-xr"></div>
+  </div>
+
+  <div class="card">
+    <h2>Deposit USDT</h2>
+    <p class="note">Send <b>USDT on BNB Smart Chain (BEP-20)</b> only. Other tokens or networks will be lost.</p>
+    <div class="mono" id="deposit">—</div>
+    <button class="btn ghost block" data-copy="deposit" data-label="Copy address">Copy address</button>
+    <p class="note" style="margin-bottom:0">Deposits appear about 1 minute after the transfer confirms.</p>
+  </div>
+
+  <div class="card" id="withdraw-card">
+    <h2>Withdraw USDT</h2>
+    <p class="note" id="w-paused" hidden>Withdrawals are paused at the moment.</p>
+    <form id="f-withdraw">
+      <label for="w-to" style="margin-top:0">To your wallet address (BNB Smart Chain / BEP-20)</label>
+      <input id="w-to" autocomplete="off" spellcheck="false" placeholder="0x…" required>
+      <label for="w-amount">Amount (USDT)</label>
+      <input id="w-amount" inputmode="decimal" autocomplete="off" required>
+      <p class="note" id="w-terms"></p>
+      <button class="btn primary block" id="b-withdraw">Request withdrawal</button>
+    </form>
+    <div class="msg" id="m-withdraw"></div>
+    <table id="w-list"></table>
+  </div>
+
+  <div class="card">
+    <h2>Your invite link</h2>
+    <div class="mono" id="reflink">—</div>
+    <button class="btn ghost block" data-copy="reflink" data-label="Copy link">Copy link</button>
+  </div>
+
+  <div class="card">
+    <h2>Your team</h2>
+    <table id="team"></table>
+  </div>
+
+  <div class="card">
+    <h2>History</h2>
+    <table id="history"></table>
+  </div>
 </main>
 
 <script>
 const $ = (id) => document.getElementById(id);
-const show = (id) => { for (const v of ['v-login', 'v-username', 'v-home']) $(v).hidden = v !== id; };
+const VIEWS = ['v-landing', 'v-maint', 'v-login', 'v-username', 'v-home'];
+const show = (id) => {
+  for (const v of VIEWS) $(v).hidden = v !== id;
+  const signedIn = id === 'v-home' || id === 'v-username';
+  $('nav-in').hidden = !signedIn; $('nav-out').hidden = signedIn || id === 'v-maint';
+  $('nav-links').hidden = id !== 'v-landing';
+  window.scrollTo(0, 0);
+};
 const fmt = (n) => Number(n).toLocaleString(undefined, { maximumFractionDigits: 2 });
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 
@@ -165,6 +283,41 @@ const refMatch = location.pathname.match(/^\/r\/([A-Za-z0-9_]{3,20})$/);
 try { if (refMatch) localStorage.setItem('ref', refMatch[1]); } catch {}
 const getRef = () => { try { return localStorage.getItem('ref') || refMatch?.[1] || null; } catch { return refMatch?.[1] || null; } };
 
+// ---------------------------- public landing page ----------------------------
+let publicInfo = null;
+async function fillLanding() {
+  if (!publicInfo) { try { publicInfo = await api('/api/public/info'); } catch { return; } }
+  const p = publicInfo;
+  $('plan-price').textContent = fmt(p.membershipPrice);
+  $('plan-days').textContent = p.membershipDays;
+  $('plan-runs').textContent = `${p.runCyclesPerMembership} run cycles with every activation`;
+  $('how-3').textContent = `Pay ${fmt(p.membershipPrice)} USDT from your balance to unlock ${p.membershipDays} days of membership and ${p.runCyclesPerMembership} run cycles.`;
+  const lv = p.commissionLevels;
+  const total = lv.length;
+  if (total) {
+    $('plan-comm').textContent = `Earn commission from ${total} generation${total > 1 ? 's' : ''} of your team`;
+    $('how-4').textContent = `Build a team and earn commission across ${total} generation${total > 1 ? 's' : ''} every time a member in your team activates.`;
+    $('ref-title').textContent = `Build your team. Earn ${total} level${total > 1 ? 's' : ''} deep.`;
+  }
+  const amt = (l) => (l.type === 'percent' ? `+${fmt(l.value)}% commission` : `+${fmt(l.value)} USDT commission`);
+  const label = (i) => (i === 0 ? 'Direct' : `Level ${i + 1}`);
+  $('gens').innerHTML = lv.filter((l) => Number(l.value) > 0).map((l, i) => `<div class="gen"><b>G${i + 1}</b><div>Gen ${i + 1} · ${label(i)}<span>${esc(amt(l))}</span></div></div>`).join('')
+    || '<div class="note">Commission rates will appear here.</div>';
+  if (Number(p.extraRunPrice) > 0) { $('plan-extra').hidden = false; $('plan-extra').textContent = `Buy extra run cycles any time at ${fmt(p.extraRunPrice)} USDT each`; }
+}
+
+// ---------------------------- sign in / up ----------------------------
+let authMode = 'signup';
+function showAuth(mode) {
+  authMode = mode;
+  $('auth-title').textContent = mode === 'login' ? 'Welcome back' : 'Create your account';
+  $('auth-sub').textContent = mode === 'login' ? 'Enter your email and we\'ll send you a sign-in code.' : 'Enter your email and we\'ll send you a code. No password needed.';
+  $('auth-switch').innerHTML = mode === 'login' ? 'New here? <a href="#signup">Create an account</a>' : 'Already have an account? <a href="#login">Sign in</a>';
+  const ref = getRef();
+  $('ref-card').hidden = !ref; $('ref-name').textContent = ref || '';
+  show('v-login');
+}
+
 let email = '';
 $('f-email').onsubmit = async (e) => {
   e.preventDefault();
@@ -182,6 +335,7 @@ $('f-code').onsubmit = async (e) => {
     await api('/api/auth/verify', { method: 'POST', body: { email, code: $('code').value.trim(), ref: getRef() } });
     try { localStorage.removeItem('ref'); } catch {}
     if (refMatch) history.replaceState(null, '', '/');
+    location.hash = '';
     load();
   } catch (err) { say('m-login', err.message); }
 };
@@ -261,21 +415,25 @@ $('b-logout').onclick = async () => { await api('/api/auth/logout', { method: 'P
 
 const KIND = { deposit: 'Deposit', membership_purchase: 'Membership', extra_runs_purchase: 'Extra run cycles', commission: 'Commission', withdrawal: 'Withdrawal', withdrawal_reversal: 'Withdrawal returned', adjustment: 'Adjustment' };
 
+// ---------------------------- routing ----------------------------
+function showLoggedOut() {
+  const h = location.hash;
+  if (h === '#login') return showAuth('login');
+  if (h === '#signup' || refMatch) return showAuth('signup');
+  show('v-landing'); fillLanding();
+  if (h && h.length > 1 && !['#login', '#signup'].includes(h)) { try { document.querySelector(h)?.scrollIntoView(); } catch {} }
+}
+
 async function load() {
   let me;
   try { me = await api('/api/me'); } catch (err) {
-    if (err.status === 503) {
-      $('tagline').textContent = err.message;
-      for (const v of ['v-login', 'v-username', 'v-home']) $(v).hidden = true;
-      return;
-    }
+    if (err.status === 503) { $('maint-msg').textContent = err.message; show('v-maint'); return; }
     if (err.status !== 401) say('m-login', err.message);
-    const ref = getRef();
-    $('ref-card').hidden = !ref; $('ref-name').textContent = ref || '';
-    show('v-login'); return;
+    showLoggedOut(); return;
   }
-  $('tagline').textContent = me.username ? `Signed in as ${me.username}` : me.email;
+  $('nav-who').textContent = me.username || me.email;
   if (!me.username) { show('v-username'); return; }
+  $('hello-name').textContent = me.username;
 
   $('balance').textContent = fmt(me.balance);
   $('m-status').innerHTML = me.membership.active ? '<span class="pill on">Active</span>' : '<span class="pill off">Inactive</span>';
@@ -299,8 +457,8 @@ async function load() {
   const [team, tx, wl] = await Promise.all([api('/api/me/downline'), api('/api/me/transactions'), api('/api/me/withdrawals')]);
   $('w-list').innerHTML = wl.map((w) => {
     const [label, cls] = W_STATUS[w.status] || [w.status, 'off'];
-    const link = w.txHash ? ` · <a href="https://bscscan.com/tx/${esc(w.txHash)}" target="_blank" rel="noopener" style="color:var(--red-hot)">view</a>` : '';
-    const cancel = w.status === 'pending_review' ? ` · <a href="#" data-cancel="${w.id}" style="color:var(--red-hot)">cancel</a>` : '';
+    const link = w.txHash ? ` · <a href="https://bscscan.com/tx/${esc(w.txHash)}" target="_blank" rel="noopener">view</a>` : '';
+    const cancel = w.status === 'pending_review' ? ` · <a href="#" data-cancel="${w.id}">cancel</a>` : '';
     const reason = w.reason ? `<br><span class="note">${esc(w.reason)}</span>` : '';
     return `<tr><td>${fmt(w.netAmount)} USDT → ${esc(w.toAddress.slice(0, 6))}…${esc(w.toAddress.slice(-4))}<br><span class="note"><span class="pill ${cls}">${label}</span>${link}${cancel}</span>${reason}</td><td>${new Date(w.createdAt).toLocaleDateString()}</td></tr>`;
   }).join('');
@@ -317,6 +475,10 @@ async function load() {
     : '<tr><td class="note">No transactions yet.</td><td></td></tr>';
   show('v-home');
 }
+
+window.addEventListener('hashchange', () => { if (!$('v-home').hidden || !$('v-username').hidden || !$('v-maint').hidden) return; showLoggedOut(); });
+document.querySelectorAll('[data-home]').forEach((a) => a.addEventListener('click', (e) => { if ($('v-landing').hidden && $('v-home').hidden && $('v-username').hidden) { e.preventDefault(); location.hash = ''; showLoggedOut(); } }));
+document.querySelectorAll('[data-anchor]').forEach((a) => a.addEventListener('click', (e) => { e.preventDefault(); document.querySelector(a.getAttribute('href'))?.scrollIntoView({ behavior: 'smooth' }); }));
 load();
 </script>
 </body>

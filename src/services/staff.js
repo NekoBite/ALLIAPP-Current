@@ -2,6 +2,7 @@ import { withTx } from '../db.js';
 import { normaliseEmail, findUserByEmail, createUser } from './users.js';
 import { ValidationError } from './settings.js';
 import { audit } from './audit.js';
+import { decrypt, verifyTotp } from '../lib/crypto.js';
 
 /** Everything an 'admin' can be granted. A 'superadmin' has all of these plus staff and treasury control. */
 export const PERMISSIONS = Object.freeze({
@@ -16,6 +17,17 @@ export const PERMISSIONS = Object.freeze({
 });
 
 export const STAFF_ROLES = ['admin', 'superadmin'];
+
+/**
+ * Second factor for actions that move money or change who can: approving withdrawals, balance
+ * adjustments, treasury changes. Does nothing when ADMIN_2FA=off (testing mode).
+ */
+export function assertSecondFactor(cfg, user, code) {
+  if (!cfg.adminRequire2fa) return;
+  const deny = (m) => Object.assign(new Error(m), { statusCode: 403 });
+  if (!user.totp_secret_enc) throw deny('Set up two-factor authentication first');
+  if (!verifyTotp(decrypt(cfg.appSecret, user.totp_secret_enc), code)) throw deny('Incorrect two-factor code');
+}
 
 export function permissionsOf(user) {
   if (!user || !STAFF_ROLES.includes(user.role)) return [];

@@ -1,7 +1,7 @@
 import { verifyMessage } from 'ethers';
 import { randomBytes } from 'node:crypto';
 import { withTx } from '../db.js';
-import { decrypt, verifyTotp } from '../lib/crypto.js';
+import { assertSecondFactor } from './staff.js';
 import { normaliseAddress } from '../lib/wallet.js';
 import { ValidationError } from './settings.js';
 import { audit } from './audit.js';
@@ -51,14 +51,11 @@ export async function setInitialTreasury(db, address) {
 
 function assertSuperadminStepUp(cfg, admin, totpCode) {
   if (admin.role !== 'superadmin') throw new Forbidden('Only a superadmin can change the treasury');
-  if (!admin.totp_secret_enc) throw new Forbidden('Set up two-factor authentication first');
   const ageMin = (Date.now() - new Date(admin.session_created_at).getTime()) / 60_000;
   if (!(ageMin <= cfg.recentAuthMinutes)) {
     throw new Forbidden(`For security, sign in again (within the last ${cfg.recentAuthMinutes} minutes) before changing the treasury`);
   }
-  if (!verifyTotp(decrypt(cfg.appSecret, admin.totp_secret_enc), totpCode)) {
-    throw new Forbidden('Incorrect two-factor code');
-  }
+  assertSecondFactor(cfg, admin, totpCode);
 }
 
 /**

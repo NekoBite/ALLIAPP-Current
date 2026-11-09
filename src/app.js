@@ -64,8 +64,10 @@ export async function buildApp(ctx, { logger = true } = {}) {
     const u = req.user;
     if (!u) return reply.code(401).send({ error: 'Sign in required' });
     if (!isStaff(u)) return reply.code(403).send({ error: 'Not allowed' });
-    if (!u.totp_secret_enc) return reply.code(403).send({ error: 'Set up two-factor authentication first', needs2faSetup: true });
-    if (!u.session_mfa_at) return reply.code(403).send({ error: 'Enter your two-factor code', needs2fa: true });
+    if (ctx.cfg.adminRequire2fa) {
+      if (!u.totp_secret_enc) return reply.code(403).send({ error: 'Set up two-factor authentication first', needs2faSetup: true });
+      if (!u.session_mfa_at) return reply.code(403).send({ error: 'Enter your two-factor code', needs2fa: true });
+    }
     if (permission === 'superadmin' ? u.role !== 'superadmin' : permission && !can(u, permission)) {
       return reply.code(403).send({ error: 'You do not have permission for this' });
     }
@@ -81,6 +83,21 @@ export async function buildApp(ctx, { logger = true } = {}) {
   await app.register(meRoutes, { prefix: '/api/me' });
   await app.register(adminRoutes, { prefix: '/api/admin' });
   app.get('/api/health', async () => ({ ok: true }));
+  // Numbers the public sign-up page shows. Read from the live settings so the page can never
+  // advertise a price or commission rate that is not what the system actually pays.
+  app.get('/api/public/info', async () => {
+    const { config } = await currentSettings(ctx.db);
+    return {
+      membershipPrice: config.membershipPrice,
+      membershipDays: config.membershipDays,
+      runCyclesPerMembership: config.runCyclesPerMembership,
+      commissionLevels: config.commissionLevels,
+      extraRunPrice: config.extraRunPrice,
+      referralRequired: config.referralRequired,
+      maintenance: config.maintenanceMode,
+      maintenanceMessage: config.maintenanceMode ? config.maintenanceMessage : null,
+    };
+  });
   app.get('/api/status', async () => {
     const { config } = await currentSettings(ctx.db);
     return {

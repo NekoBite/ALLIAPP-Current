@@ -60,6 +60,10 @@ export function loadConfig(overrides = {}) {
     // A new treasury address only takes effect after this many hours. Deliberately an env var,
     // not an admin-panel setting, so a compromised admin account cannot shorten it.
     treasuryChangeDelayHours: Math.max(1, int('TREASURY_CHANGE_DELAY_HOURS', 24)),
+    // Back-office two-factor authentication. ON by default. ADMIN_2FA=off is for testing only:
+    // staff then sign in with the emailed code alone, and approvals/adjustments need no 2FA code.
+    // Switch it back on before real money moves.
+    adminRequire2fa: (process.env.ADMIN_2FA || 'on').toLowerCase() !== 'off',
     // Treasury changes also require the session to be this fresh.
     recentAuthMinutes: int('RECENT_AUTH_MINUTES', 30),
 
