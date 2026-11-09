@@ -9,10 +9,6 @@ if (cfg.isProd && !cfg.depositXpub) {
   process.exit(1);
 }
 
-if (!cfg.adminRequire2fa) {
-  console.warn('WARNING: ADMIN_2FA=off. Back-office two-factor authentication is DISABLED (testing mode). Turn it back on before real money moves.');
-}
-
 const db = createPool(cfg.db);
 const ctx = { cfg, db, mailer: null };
 const app = await buildApp(ctx);

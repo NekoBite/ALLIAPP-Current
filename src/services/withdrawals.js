@@ -1,7 +1,6 @@
 import { withTx } from '../db.js';
 import { toUnits, fromUnits } from '../lib/money.js';
 import { normaliseAddress } from '../lib/wallet.js';
-import { assertSecondFactor } from './staff.js';
 import { currentSettings, ValidationError } from './settings.js';
 import { post } from './ledger.js';
 import { audit } from './audit.js';
@@ -111,12 +110,11 @@ export async function cancelWithdrawal(ctx, { userId, id }) {
 }
 
 /**
- * Admin approves one or more withdrawals. Requires the admin's 2FA code: approving releases money.
+ * Admin approves one or more withdrawals.
  * Only rows still in pending_review are approved; the rest are reported back.
  */
-export async function approveWithdrawals(ctx, admin, { ids, totpCode, ip = null }) {
-  const { db, cfg } = ctx;
-  assertSecondFactor(cfg, admin, totpCode);
+export async function approveWithdrawals(ctx, admin, { ids, ip = null }) {
+  const { db } = ctx;
   const list = [...new Set((Array.isArray(ids) ? ids : []).map(Number).filter(Number.isInteger))];
   if (!list.length) throw new ValidationError('Select at least one withdrawal');
   if (list.length > 200) throw new ValidationError('Approve at most 200 at a time');

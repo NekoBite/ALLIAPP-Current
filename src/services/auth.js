@@ -86,7 +86,7 @@ export async function verifyLoginCode(ctx, { email: rawEmail, code, ref }) {
 export async function sessionUser(db, token) {
   if (!token) return null;
   const [rows] = await db.query(
-    `SELECT u.*, s.created_at AS session_created_at, s.mfa_verified_at AS session_mfa_at, s.token_hash AS session_hash
+    `SELECT u.*, s.created_at AS session_created_at
        FROM sessions s JOIN users u ON u.id = s.user_id
       WHERE s.token_hash = ? AND s.expires_at > UTC_TIMESTAMP() AND u.suspended_at IS NULL`,
     [sha256(token)],
@@ -96,9 +96,4 @@ export async function sessionUser(db, token) {
 
 export async function endSession(db, token) {
   if (token) await db.query('DELETE FROM sessions WHERE token_hash = ?', [sha256(token)]);
-}
-
-/** Marks the current session as having passed a 2FA check (required for the back office). */
-export async function markSessionMfa(db, sessionHash) {
-  await db.query('UPDATE sessions SET mfa_verified_at = UTC_TIMESTAMP() WHERE token_hash = ?', [sessionHash]);
 }

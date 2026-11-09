@@ -1,5 +1,7 @@
 import { requestLoginCode, verifyLoginCode, endSession } from '../services/auth.js';
 import { SESSION_COOKIE } from '../constants.js';
+import { audit } from '../services/audit.js';
+import { STAFF_ROLES } from '../services/staff.js';
 
 export default async function authRoutes(app) {
   const { ctx } = app;
@@ -18,6 +20,7 @@ export default async function authRoutes(app) {
       path: '/', httpOnly: true, sameSite: 'lax', secure: ctx.cfg.isProd,
       maxAge: ctx.cfg.sessionDays * 86_400,
     });
+    if (STAFF_ROLES.includes(user.role)) await audit(ctx.db, { actorId: user.id, ip: req.ip, action: 'staff.signin' });
     return { ok: true, created, needsUsername: !user.username };
   });
 

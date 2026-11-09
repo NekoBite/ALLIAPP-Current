@@ -24,9 +24,9 @@ Admin settings are versioned and audited. The treasury address is protected.
 | Dashboard revenue = memberships + extra runs + withdrawal fees, shown per source | Done |
 | Commission paid instantly to N generations, configurable; lapsed members skipped | Done |
 | Admin API: prices, commission rates, durations; every change versioned and audited | Done |
-| Treasury change: superadmin, 2FA, wallet signature, 24 h delay, email alerts, cancel | Done |
+| Treasury change: superadmin, wallet signature, 24 h delay, email alerts, cancel | Done |
 | Member web UI: sign-in, username, balance, deposit, buy, invite link, team, history | Done |
-| Withdrawals: request → admin approval (2FA) → payout worker sends, with refunds on reject/cancel/failure | Done |
+| Withdrawals: request → admin approval → payout worker sends, with refunds on reject/cancel/failure | Done |
 | **Sweeper** (moves deposits from user addresses to the treasury) | **Not built yet** |
 | Back office (dashboard, members, withdrawals, commissions, logs, commission config, settings, wallet & treasury, staff & roles) | Done |
 | Maintenance mode, invite-only sign-up, member suspension, superadmin balance adjustment | Done |
@@ -62,10 +62,10 @@ Admin settings are versioned and audited. The treasury address is protected.
 ## Withdrawals
 
 ```
-member requests ──► pending_review ──admin approves (2FA)──► approved ──worker signs──► sending ──confirmed──► sent
-                         │                                       │                         │
-                         ├─ member cancels ─► cancelled          └─ admin rejects ─►       └─ reverted / dropped ─► failed
-                         └─ admin rejects ──► rejected               rejected
+member requests ──► pending_review ──admin approves──► approved ──worker signs──► sending ──confirmed──► sent
+                         │                                 │                         │
+                         ├─ member cancels ─► cancelled    └─ admin rejects ─►       └─ reverted / dropped ─► failed
+                         └─ admin rejects ──► rejected         rejected
                                      (rejected, cancelled and failed are refunded in full)
 ```
 
@@ -77,7 +77,7 @@ member requests ──► pending_review ──admin approves (2FA)──► app
     24-hour limit.
   - The destination must be a valid address. The USDT contract and ALLI Run's own deposit
     addresses are refused.
-- **An admin approves with their 2FA code.** They can approve up to 200 at once. Requests at or
+- **An admin approves requests.** They can approve up to 200 at once. Requests at or
   below `autoApproveBelow` skip review; it defaults to 0, so every request is reviewed.
 - **The payout worker** (`npm run worker:payouts`) is the only process that holds
   `PAYOUT_PRIVATE_KEY`. It sends one withdrawal at a time from a payout wallet that holds only a
@@ -117,14 +117,9 @@ The back office runs at **`https://admin.allicoin.io/`**, served by the same app
 - **Separate domain:** when `ADMIN_HOST` is set, the back-office page and admin API answer **only** on
   that domain. The member site can't reach them, and the back office can't serve member pages.
   Session cookies are per domain, so a member session never carries into the back office.
-- **Sign-in:** staff sign in with an emailed code. On their first sign-in they **must set up an
-  authenticator app** (2FA). After that, **every session needs a 2FA code** before any admin data
-  loads. There are no passwords to leak or reset.
-- **Testing mode:** set `ADMIN_2FA=off` in `.env` and restart to skip the authenticator step. Staff
-  then sign in with the emailed code alone, and approving withdrawals, balance adjustments and
-  treasury changes stop asking for a 2FA code. (A treasury change still needs the new wallet's
-  signature and the 24-hour wait.) A red banner shows on every back-office page while it's off, and
-  the server logs a warning at startup. **Turn it back on (`ADMIN_2FA=on`) before real money moves.**
+- **Sign-in:** staff sign in with an emailed 6-digit code. There is no two-factor step and there are
+  no passwords, so **access to a staff member's mailbox is access to the back office**. Each sign-in
+  is recorded in the audit log (`staff.signin`).
 - **Roles:** **SUPERADMIN** has full access, including staff, treasury changes and balance
   adjustments. **ADMIN** sees only the areas granted:
 
@@ -132,7 +127,7 @@ The back office runs at **`https://admin.allicoin.io/`**, served by the same app
   |---|---|
   | `members.view` | Members list and member detail |
   | `members.manage` | Suspend and restore members |
-  | `withdrawals.process` | Approve (with 2FA) and reject withdrawals |
+  | `withdrawals.process` | Approve and reject withdrawals |
   | `finance.view` | Dashboard, commissions, settings history |
   | `commission.edit` | Membership price, duration, run cycles, commission levels |
   | `settings.edit` | Maintenance mode, invite-only sign-up, withdrawal rules |
@@ -162,20 +157,20 @@ Admin API (`/api/admin/*`, cookie session):
 
 | Endpoint | Role | Purpose |
 |---|---|---|
-| `GET /me`, `POST /2fa/setup`, `/2fa/confirm`, `/2fa/verify` | any staff | Session info and 2FA (needed before anything else) |
+| `GET /me` | any staff | Session info |
 | `GET /dashboard?from=&to=` | finance.view | Totals, period financials, daily revenue, payout wallet |
 | `GET /members?q=&status=&from=&to=&page=`, `GET /members/:id` | members.view | Member search and detail (ledger, upline, downline) |
 | `POST /members/:id/suspend` `{reason}`, `/restore` | members.manage | Suspend or restore an account |
-| `POST /members/:id/adjust` `{amount, reason, totpCode}` | superadmin | Manual balance correction through the ledger |
+| `POST /members/:id/adjust` `{amount, reason}` | superadmin | Manual balance correction through the ledger |
 | `GET /commissions?generation=&from=&to=&q=` | finance.view | Commission history |
 | `GET/PUT /settings`, `GET /settings/history` | commission.edit / settings.edit | Changing commission keys needs `commission.edit`, others need `settings.edit` |
 | `GET /wallet`, `GET /treasury` | wallet.view | Payout wallet, queue, unswept deposits, treasury |
-| `GET/POST /staff`, `PATCH /staff/:id`, `POST /staff/:id/reset-2fa`, `/suspend`, `/restore` | superadmin | Staff and permissions |
+| `GET/POST /staff`, `PATCH /staff/:id`, `POST /staff/:id/suspend`, `/restore` | superadmin | Staff and permissions |
 | `GET /audit`, `GET /audit.csv` | audit.view | Admin logs and export |
-| `POST /treasury/challenge` → `POST /treasury/change` | superadmin | Request a change (signature + 2FA) |
+| `POST /treasury/challenge` → `POST /treasury/change` | superadmin | Request a change (signature) |
 | `POST /treasury/:id/cancel` | superadmin | Cancel during the waiting period |
 | `GET /withdrawals?status=pending_review` | withdrawals.process or finance.view | Review queue, with each user's deposit and commission totals |
-| `POST /withdrawals/approve` `{ids, totpCode}` | withdrawals.process | Approve (2FA required) |
+| `POST /withdrawals/approve` `{ids}` | withdrawals.process | Approve |
 | `POST /withdrawals/:id/reject` `{reason}` | withdrawals.process | Reject and refund; the user sees the reason |
 
 Settings shape (`PUT /settings` with `{ "config": …, "note": "…" }`):

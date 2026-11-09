@@ -1,10 +1,9 @@
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
-import { setup, makeUser, login, balance, staffLogin, staffTotpNow } from './helpers.js';
+import { setup, makeUser, login, balance, staffLogin } from './helpers.js';
 import { buildApp } from '../src/app.js';
 import { saveSettings, currentSettings } from '../src/services/settings.js';
 import { buyMembership } from '../src/services/purchase.js';
-import { encrypt } from '../src/lib/crypto.js';
 
 let t;
 before(async () => { t = await setup(); });
@@ -16,30 +15,26 @@ async function patchSettings(patch) {
   await saveSettings(t.db, { actorId: null, config: { ...config, ...patch } });
 }
 
-test('back office needs staff + 2FA set up + 2FA passed in this session', async () => {
+test('back office needs a staff account; the emailed code alone signs staff in', async () => {
   await makeUser(t, { email: 'member@x.com', username: 'member1' });
   const { cookie: memberCookie } = await login(t, 'member@x.com');
   assert.equal((await req('GET', '/api/admin/me', memberCookie)).statusCode, 403);
+  assert.equal((await req('GET', '/api/admin/members', memberCookie)).statusCode, 403);
+  assert.equal((await req('GET', '/api/admin/members')).statusCode, 401);
 
   await makeUser(t, { email: 'new.staff@x.com', username: 'newstaff' });
   await t.db.query("UPDATE users SET role = 'admin', permissions = JSON_ARRAY('members.view') WHERE email = 'new.staff@x.com'");
   const { cookie } = await login(t, 'new.staff@x.com');
-  let r = await req('GET', '/api/admin/members', cookie);
-  assert.equal(r.statusCode, 403);
-  assert.equal(r.json().needs2faSetup, true);
-
-  // Set up 2FA: confirming it also passes the check for this session.
-  const s = (await req('POST', '/api/admin/2fa/setup', cookie)).json();
-  assert.equal((await req('POST', '/api/admin/2fa/confirm', cookie, { code: staffTotpNow(s.secret) })).statusCode, 200);
+  const me = (await req('GET', '/api/admin/me', cookie)).json();
+  assert.equal(me.email, 'new.staff@x.com');
+  assert.equal('has2fa' in me || 'twoFactorOff' in me, false);
   assert.equal((await req('GET', '/api/admin/members', cookie)).statusCode, 200);
 
-  // A fresh sign-in needs the 2FA code again.
-  const { cookie: second } = await login(t, 'new.staff@x.com');
-  r = await req('GET', '/api/admin/members', second);
-  assert.equal(r.json().needs2fa, true);
-  assert.equal((await req('POST', '/api/admin/2fa/verify', second, { code: '000000' === staffTotpNow(s.secret) ? '111111' : '000000' })).statusCode, 400);
-  assert.equal((await req('POST', '/api/admin/2fa/verify', second, { code: staffTotpNow(s.secret) })).statusCode, 200);
-  assert.equal((await req('GET', '/api/admin/members', second)).statusCode, 200);
+  // Staff sign-ins are audited; the 2FA endpoints are gone.
+  const [[a]] = await t.db.query("SELECT COUNT(*) AS n FROM audit_log WHERE action = 'staff.signin'");
+  assert.ok(a.n >= 1);
+  assert.equal((await req('POST', '/api/admin/2fa/setup', cookie)).statusCode, 404);
+  assert.equal((await req('POST', '/api/admin/2fa/verify', cookie, { code: '123456' })).statusCode, 404);
 });
 
 test('permissions are enforced per area', async () => {
@@ -107,17 +102,16 @@ test('suspending signs the member out everywhere and blocks sign-in; restoring l
   await login(t, 'bad@x.com');
 });
 
-test('balance adjustment: superadmin + 2FA + reason only, and it goes through the ledger', async () => {
+test('balance adjustment: superadmin + reason only, and it goes through the ledger', async () => {
   const id = await makeUser(t, { email: 'adj@x.com', username: 'adjme', balance: '10' });
   await makeUser(t, { email: 'boss@x.com', username: 'boss' });
   const { cookie } = await staffLogin(t, 'boss@x.com', { role: 'superadmin' });
   const { cookie: admin } = await staffLogin(t, 'mgr@x.com');
-  assert.equal((await req('POST', `/api/admin/members/${id}/adjust`, admin, { amount: '5', reason: 'x', totpCode: staffTotpNow() })).statusCode, 403);
-  assert.equal((await req('POST', `/api/admin/members/${id}/adjust`, cookie, { amount: '5', reason: '', totpCode: staffTotpNow() })).statusCode, 400);
-  assert.equal((await req('POST', `/api/admin/members/${id}/adjust`, cookie, { amount: '5', reason: 'legacy', totpCode: 'nope' })).statusCode, 403);
-  assert.equal((await req('POST', `/api/admin/members/${id}/adjust`, cookie, { amount: '-2.5', reason: 'Legacy balance correction', totpCode: staffTotpNow() })).statusCode, 200);
+  assert.equal((await req('POST', `/api/admin/members/${id}/adjust`, admin, { amount: '5', reason: 'x' })).statusCode, 403);
+  assert.equal((await req('POST', `/api/admin/members/${id}/adjust`, cookie, { amount: '5', reason: '' })).statusCode, 400);
+  assert.equal((await req('POST', `/api/admin/members/${id}/adjust`, cookie, { amount: '-2.5', reason: 'Legacy balance correction' })).statusCode, 200);
   assert.equal(await balance(t, id), '7.500000000000000000');
-  assert.equal((await req('POST', `/api/admin/members/${id}/adjust`, cookie, { amount: '-100', reason: 'too much', totpCode: staffTotpNow() })).statusCode, 402);
+  assert.equal((await req('POST', `/api/admin/members/${id}/adjust`, cookie, { amount: '-100', reason: 'too much' })).statusCode, 402);
   const detail = (await req('GET', `/api/admin/members/${id}`, cookie)).json();
   assert.equal(detail.ledger[0].kind, 'adjustment');
 });
@@ -193,44 +187,4 @@ test('with ADMIN_HOST set, the back office answers only on that host', async () 
   } finally {
     await app.close();
   }
-});
-
-test('ADMIN_2FA=off (testing mode): no 2FA step, money actions need no code, UI is told; default stays ON', async () => {
-  assert.equal(t.cfg.adminRequire2fa, true, 'on by default');
-
-  const app = await buildApp({ ...t.ctx, cfg: { ...t.cfg, adminRequire2fa: false } }, { logger: false });
-  try {
-    await makeUser(t, { email: 'notwofa@x.com', username: 'notwofa' });
-    await t.db.query("UPDATE users SET role = 'superadmin', totp_secret_enc = NULL WHERE email = 'notwofa@x.com'");
-    const { cookie } = await login(t, 'notwofa@x.com'); // emailed code only
-    const call = (m, url, payload) => app.inject({ method: m, url, headers: { cookie }, payload });
-
-    const me = (await call('GET', '/api/admin/me')).json();
-    assert.equal(me.twoFactorOff, true);
-    assert.equal(me.has2fa && me.mfaVerified, true, 'sign-in steps are skipped');
-    assert.equal((await call('GET', '/api/admin/members')).statusCode, 200, 'no 2FA needed to open the back office');
-
-    // Balance adjustment without any code
-    const id = await makeUser(t, { email: 'adj2@x.com', username: 'adj2', balance: '10' });
-    const r = await call('POST', `/api/admin/members/${id}/adjust`, { amount: '5', reason: 'testing' });
-    assert.equal(r.statusCode, 200, r.body);
-    assert.equal(await balance(t, id), '15.000000000000000000');
-
-    // Approving a withdrawal without a code
-    const { config } = await currentSettings(t.db);
-    await saveSettings(t.db, { actorId: null, config: { ...config, withdrawalsEnabled: true, minWithdrawal: '5', withdrawalFee: '0' } });
-    const { requestWithdrawal } = await import('../src/services/withdrawals.js');
-    const w = await requestWithdrawal(t.ctx, { userId: id, toAddress: '0x8ba1f109551bD432803012645Ac136ddd64DBA72', amount: '6' });
-    const a = await call('POST', '/api/admin/withdrawals/approve', { ids: [w.id] });
-    assert.equal(a.statusCode, 200, a.body);
-    assert.equal(a.json().approved, 1);
-  } finally {
-    await app.close();
-  }
-
-  // The normal app (default config) still demands the code for the same user.
-  const { cookie } = await login(t, 'notwofa@x.com');
-  const r = await t.app.inject({ method: 'GET', url: '/api/admin/members', headers: { cookie } });
-  assert.equal(r.statusCode, 403);
-  assert.equal(r.json().needs2faSetup, true);
 });

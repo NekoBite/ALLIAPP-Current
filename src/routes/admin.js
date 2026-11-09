@@ -5,16 +5,13 @@ import {
 import { audit } from '../services/audit.js';
 import { approveWithdrawals, rejectWithdrawal } from '../services/withdrawals.js';
 import { payoutStatus } from '../services/payouts.js';
-import { markSessionMfa } from '../services/auth.js';
 import { upline } from '../services/referral.js';
 import { post } from '../services/ledger.js';
 import { withTx } from '../db.js';
 import { toUnits, fromUnits } from '../lib/money.js';
 import {
-  PERMISSIONS, STAFF_ROLES, permissionsOf, listStaff, addStaff, updateStaff, resetStaff2fa, setSuspended, assertSecondFactor,
+  PERMISSIONS, STAFF_ROLES, permissionsOf, listStaff, addStaff, updateStaff, setSuspended,
 } from '../services/staff.js';
-import { encrypt, decrypt, newTotpSecret, verifyTotp } from '../lib/crypto.js';
-import QRCode from 'qrcode';
 
 const PAGE_SIZE = 50;
 const COMMISSION_KEYS = [
@@ -46,7 +43,7 @@ export default async function adminRoutes(app) {
   const { db, cfg } = ctx;
   const need = (permission) => ({ preHandler: app.requireStaff(permission) });
 
-  /** Signed-in staff, before the 2FA check (used to set up and pass 2FA). */
+  /** Signed-in staff, any permission (session info for the back-office UI). */
   const staffOnly = {
     preHandler: async (req, reply) => {
       if (!req.user) return reply.code(401).send({ error: 'Sign in required' });
@@ -60,42 +57,8 @@ export default async function adminRoutes(app) {
     name: req.user.display_name,
     role: req.user.role,
     permissions: permissionsOf(req.user),
-    // With ADMIN_2FA=off (testing) the sign-in steps are skipped and the UI shows a warning banner.
-    twoFactorOff: !cfg.adminRequire2fa,
-    has2fa: !cfg.adminRequire2fa || !!req.user.totp_secret_enc,
-    mfaVerified: !cfg.adminRequire2fa || !!req.user.session_mfa_at,
     permissionLabels: PERMISSIONS,
   }));
-
-  app.post('/2fa/setup', staffOnly, async (req) => {
-    if (req.user.totp_secret_enc) throw new ValidationError('Two-factor is already enabled');
-    const secret = newTotpSecret();
-    await db.query('UPDATE users SET totp_pending_enc = ? WHERE id = ?', [encrypt(cfg.appSecret, secret), req.user.id]);
-    const label = encodeURIComponent(`ALLI Run:${req.user.email}`);
-    const otpauthUrl = `otpauth://totp/${label}?secret=${secret}&issuer=ALLI%20Run`;
-    return { secret, otpauthUrl, qrSvg: await QRCode.toString(otpauthUrl, { type: 'svg', margin: 0, width: 180 }) };
-  });
-
-  app.post('/2fa/confirm', staffOnly, async (req) => {
-    if (!req.user.totp_pending_enc) throw new ValidationError('Start two-factor setup first');
-    const secret = decrypt(cfg.appSecret, req.user.totp_pending_enc);
-    if (!verifyTotp(secret, req.body?.code)) throw new ValidationError('Incorrect code');
-    await db.query('UPDATE users SET totp_secret_enc = totp_pending_enc, totp_pending_enc = NULL WHERE id = ?', [req.user.id]);
-    await markSessionMfa(db, req.user.session_hash);
-    await audit(db, { actorId: req.user.id, ip: req.ip, action: '2fa.enabled' });
-    return { ok: true };
-  });
-
-  app.post('/2fa/verify', { ...staffOnly, config: { rateLimit: { max: cfg.authRateLimit, timeWindow: '10 minutes' } } }, async (req) => {
-    if (!req.user.totp_secret_enc) throw new ValidationError('Set up two-factor first');
-    if (!verifyTotp(decrypt(cfg.appSecret, req.user.totp_secret_enc), req.body?.code)) {
-      await audit(db, { actorId: req.user.id, ip: req.ip, action: '2fa.failed' });
-      throw new ValidationError('Incorrect code');
-    }
-    await markSessionMfa(db, req.user.session_hash);
-    await audit(db, { actorId: req.user.id, ip: req.ip, action: 'staff.signin' });
-    return { ok: true };
-  });
 
   // ======================= Dashboard =======================
   app.get('/dashboard', need('finance.view'), async (req) => {
@@ -201,12 +164,11 @@ export default async function adminRoutes(app) {
     id: Number(req.params.id), suspended: false, ip: req.ip,
   }));
 
-  // Manual balance correction: superadmin only, 2FA code and reason required, fully audited.
+  // Manual balance correction: superadmin only, reason required, fully audited.
   app.post('/members/:id/adjust', need('superadmin'), async (req) => {
     const id = Number(req.params.id);
     const reason = String(req.body?.reason ?? '').trim();
     if (!reason) throw new ValidationError('Give a reason for the adjustment');
-    assertSecondFactor(cfg, req.user, req.body?.totpCode);
     let amount;
     try { amount = toUnits(req.body?.amount); } catch { throw new ValidationError('Enter an amount, e.g. 10 or -10'); }
     if (amount === 0n) throw new ValidationError('Amount cannot be zero');
@@ -269,7 +231,7 @@ export default async function adminRoutes(app) {
   });
 
   app.post('/withdrawals/approve', need('withdrawals.process'), async (req) => approveWithdrawals(ctx, req.user, {
-    ids: req.body?.ids, totpCode: req.body?.totpCode, ip: req.ip,
+    ids: req.body?.ids, ip: req.ip,
   }));
   app.post('/withdrawals/:id/reject', need('withdrawals.process'), async (req) => rejectWithdrawal(ctx, req.user, {
     id: Number(req.params.id), reason: req.body?.reason, ip: req.ip,
@@ -335,7 +297,7 @@ export default async function adminRoutes(app) {
   }));
   app.post('/treasury/challenge', need('superadmin'), async (req) => createTreasuryChallenge(ctx, req.user, req.body?.address));
   app.post('/treasury/change', need('superadmin'), async (req) => requestTreasuryChange(ctx, req.user, {
-    nonce: req.body?.nonce, signature: req.body?.signature, totpCode: req.body?.totpCode, ip: req.ip,
+    nonce: req.body?.nonce, signature: req.body?.signature, ip: req.ip,
   }));
   app.post('/treasury/:id/cancel', need('superadmin'), async (req) => {
     await cancelTreasuryChange(ctx, req.user, Number(req.params.id), req.ip);
@@ -350,7 +312,6 @@ export default async function adminRoutes(app) {
   app.patch('/staff/:id', need('superadmin'), async (req) => updateStaff(ctx, req.user, {
     id: Number(req.params.id), role: req.body?.role, permissions: req.body?.permissions, ip: req.ip,
   }));
-  app.post('/staff/:id/reset-2fa', need('superadmin'), async (req) => resetStaff2fa(ctx, req.user, { id: Number(req.params.id), ip: req.ip }));
   app.post('/staff/:id/suspend', need('superadmin'), async (req) => setSuspended(ctx, req.user, {
     id: Number(req.params.id), suspended: true, reason: req.body?.reason, ip: req.ip,
   }));

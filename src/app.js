@@ -57,17 +57,13 @@ export async function buildApp(ctx, { logger = true } = {}) {
   });
 
   /**
-   * Back-office guard. Staff must have 2FA set up AND have passed a 2FA check in this session,
-   * then hold the given permission (superadmins hold all). `permission` may be 'superadmin'.
+   * Back-office guard. The user must be staff and hold the given permission (superadmins hold
+   * all). `permission` may be 'superadmin'.
    */
   app.decorate('requireStaff', (permission = null) => async (req, reply) => {
     const u = req.user;
     if (!u) return reply.code(401).send({ error: 'Sign in required' });
     if (!isStaff(u)) return reply.code(403).send({ error: 'Not allowed' });
-    if (ctx.cfg.adminRequire2fa) {
-      if (!u.totp_secret_enc) return reply.code(403).send({ error: 'Set up two-factor authentication first', needs2faSetup: true });
-      if (!u.session_mfa_at) return reply.code(403).send({ error: 'Enter your two-factor code', needs2fa: true });
-    }
     if (permission === 'superadmin' ? u.role !== 'superadmin' : permission && !can(u, permission)) {
       return reply.code(403).send({ error: 'You do not have permission for this' });
     }
