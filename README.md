@@ -117,8 +117,8 @@ The back office runs at **`https://admin.allicoin.io/`**, served by the same app
 - **Separate domain:** when `ADMIN_HOST` is set, the back-office page and admin API answer **only** on
   that domain. The member site can't reach them, and the back office can't serve member pages.
   Session cookies are per domain, so a member session never carries into the back office.
-- **Sign-in:** staff sign in with an emailed 6-digit code. There is no two-factor step and there are
-  staff have no passwords (members do), so **access to a staff member's mailbox is access to the back office**. Each sign-in
+- **Sign-in:** staff sign in with an emailed 6-digit code. There is no two-factor step, and staff
+  have no passwords (members do), so **access to a staff member's mailbox is access to the back office**. Each sign-in
   is recorded in the audit log (`staff.signin`).
 - **Roles:** **SUPERADMIN** has full access, including staff, treasury changes and balance
   adjustments. **ADMIN** sees only the areas granted:
