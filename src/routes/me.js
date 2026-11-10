@@ -2,6 +2,8 @@ import { setUsername, isActiveMember, getUser } from '../services/users.js';
 import { balanceOf } from '../services/ledger.js';
 import { buyMembership, buyExtraRuns, extraRunsThisMonth } from '../services/purchase.js';
 import { downline } from '../services/referral.js';
+import { setPassword, usesPassword } from '../services/auth.js';
+import { SESSION_COOKIE } from '../constants.js';
 import { currentSettings } from '../services/settings.js';
 import { requestWithdrawal, cancelWithdrawal, listUserWithdrawals } from '../services/withdrawals.js';
 
@@ -18,6 +20,8 @@ export default async function meRoutes(app) {
       email: u.email,
       username: u.username,
       role: u.role,
+      hasPassword: !!u.password_hash,
+      needsPassword: usesPassword(u) && !u.password_hash,
       sponsor,
       balance: await balanceOf(ctx.db, u.id),
       depositAddress: u.deposit_address,
@@ -75,6 +79,11 @@ export default async function meRoutes(app) {
   });
 
   app.post('/withdrawals/:id/cancel', async (req) => cancelWithdrawal(ctx, { userId: req.user.id, id: Number(req.params.id) }));
+
+  app.put('/password', { config: { rateLimit: { max: ctx.cfg.authRateLimit, timeWindow: '10 minutes' } } }, async (req) => {
+    await setPassword(ctx, req.user, req.cookies[SESSION_COOKIE], req.body?.password);
+    return { ok: true };
+  });
 
   app.get('/downline', async (req) => {
     const { config } = await currentSettings(ctx.db);
