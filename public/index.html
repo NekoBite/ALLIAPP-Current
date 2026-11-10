@@ -42,7 +42,11 @@
 <main id="v-landing" hidden>
   <div class="wrap">
     <section class="hero">
-      <div class="orb"><svg viewBox="0 0 64 64" aria-hidden="true"><path fill="#fff" d="M32 9 54 52.5H42.5L32 25 21.5 52.5H10L32 9Z"/><path fill="#fff" d="M32 33.5 38.4 52.5H25.6Z"/></svg></div>
+      <div class="hero-art">
+        <img class="figure" src="/img/figure-a.png" alt="" width="481" height="720">
+        <div class="orb"><svg viewBox="0 0 64 64" aria-hidden="true"><path fill="#fff" d="M32 9 54 52.5H42.5L32 25 21.5 52.5H10L32 9Z"/><path fill="#fff" d="M32 33.5 38.4 52.5H25.6Z"/></svg></div>
+        <img class="figure" src="/img/figure-b.png" alt="" width="480" height="720">
+      </div>
       <div style="margin-top:20px"><span class="badge">⚡ Move-to-Earn · BNB Smart Chain</span></div>
       <h1>Run The Future. <span class="grad">Earn The Glow.</span></h1>
       <p class="lead">Turn your daily run into real on-chain rewards, and grow with a transparent referral program paid in <span class="gold">ALLICOIN</span> and USDT.</p>
@@ -95,6 +99,8 @@
           <h2 style="margin-top:12px" id="ref-title">Build your team. Earn deeper.</h2>
           <p class="muted" style="margin:12px 0 18px">Share your invite link and earn a commission every time someone in your team activates a membership. Paid instantly in USDT to your balance.</p>
           <a class="btn primary" href="#signup">Get my link</a>
+          <div class="ranks" id="ranks" aria-label="Ten team ranks, from level 1 to level 10"></div>
+          <p class="note" style="margin:8px 0 0">Ten ranks to climb as your team grows.</p>
         </div>
         <div class="gens" id="gens"></div>
       </div>
@@ -243,6 +249,14 @@
 
   <div class="card">
     <h2>Your team</h2>
+    <div class="rank" id="rank" hidden>
+      <img id="rank-badge" alt="" width="72" height="72">
+      <div>
+        <div class="row" style="padding:0"><span>Your rank</span><b id="rank-level"></b></div>
+        <div class="bar"><i id="rank-bar"></i></div>
+        <p class="note" id="rank-next" style="margin:8px 0 0"></p>
+      </div>
+    </div>
     <table id="team"></table>
   </div>
 
@@ -252,6 +266,7 @@
   </div>
 </main>
 
+<script src="/rank.js"></script>
 <script>
 const $ = (id) => document.getElementById(id);
 const VIEWS = ['v-landing', 'v-maint', 'v-login', 'v-username', 'v-home'];
@@ -287,6 +302,7 @@ const getRef = () => { try { return localStorage.getItem('ref') || refMatch?.[1]
 // ---------------------------- public landing page ----------------------------
 let publicInfo = null;
 async function fillLanding() {
+  $('ranks').innerHTML = ALLI_RANK.THRESHOLDS.map((_, i) => `<img src="${ALLI_RANK.badge(i + 1)}" alt="" width="40" height="40" loading="lazy">`).join('');
   if (!publicInfo) { try { publicInfo = await api('/api/public/info'); } catch { return; } }
   const p = publicInfo;
   $('plan-price').textContent = fmt(p.membershipPrice);
@@ -347,11 +363,20 @@ $('f-username').onsubmit = async (e) => {
   catch (err) { say('m-username', err.message); }
 };
 
+// Confetti over a card, once. It never takes clicks and removes itself.
+const celebrate = (card) => {
+  if (!card || matchMedia('(prefers-reduced-motion: reduce)').matches) return;
+  const c = document.createElement('div'); c.className = 'confetti'; c.setAttribute('aria-hidden', 'true');
+  card.classList.add('celebrating'); card.append(c);
+  setTimeout(() => { c.remove(); card.classList.remove('celebrating'); }, 3200);
+};
+
 $('b-buy').onclick = async () => {
   const btn = $('b-buy'); btn.disabled = true;
   try {
     const r = await api('/api/me/membership', { method: 'POST', headers: { 'idempotency-key': crypto.randomUUID() } });
     say('m-buy', `Done. Membership active until ${new Date(r.membershipExpiresAt).toLocaleDateString()}.`, 'ok');
+    celebrate(btn.closest('.card'));
     await load();
   } catch (err) {
     say('m-buy', err.status === 402 ? 'Not enough USDT. Deposit to the address below first.' : err.message);
@@ -463,6 +488,14 @@ async function load() {
     const reason = w.reason ? `<br><span class="note">${esc(w.reason)}</span>` : '';
     return `<tr><td>${fmt(w.netAmount)} USDT → ${esc(w.toAddress.slice(0, 6))}…${esc(w.toAddress.slice(-4))}<br><span class="note"><span class="pill ${cls}">${label}</span>${link}${cancel}</span>${reason}</td><td>${new Date(w.createdAt).toLocaleDateString()}</td></tr>`;
   }).join('');
+  const rank = ALLI_RANK.rankForTeamSize(team.members.length);
+  $('rank-badge').src = ALLI_RANK.badge(rank.level);
+  $('rank-level').textContent = `Level ${rank.level} / ${ALLI_RANK.MAX}`;
+  $('rank-bar').style.width = `${Math.round(rank.progress * 100)}%`;
+  $('rank-next').textContent = rank.nextAt === null
+    ? 'Top rank.'
+    : `${rank.toNext} more in your team for Level ${rank.level + 1} (team of ${rank.nextAt}).`;
+  $('rank').hidden = false;
   $('team').innerHTML = team.members.length
     ? team.members.map((m) => `<tr><td>Gen ${m.generation} · ${esc(m.username || '(no username yet)')}</td><td>${m.active ? '<span class="pill on">Active</span>' : '<span class="pill off">Inactive</span>'}</td></tr>`).join('')
     : '<tr><td class="note">No one yet. Share your invite link.</td><td></td></tr>';
