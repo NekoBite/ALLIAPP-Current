@@ -1,5 +1,5 @@
 // Usage (on the server, once, before launch): npm run set-initial-treasury -- 0xYourTreasuryAddress
-// Later changes go through the admin panel (superadmin + 2FA + wallet signature + waiting period).
+// Later changes go through the admin panel (superadmin + wallet signature + waiting period).
 import { loadConfig } from '../src/config.js';
 import { createPool } from '../src/db.js';
 import { setInitialTreasury } from '../src/services/treasury.js';

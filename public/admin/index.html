@@ -101,9 +101,6 @@
   /* Sign-in */
   .auth { min-height: 100vh; display: grid; place-items: center; padding: 16px; }
   .auth .card { width: min(400px, 100%); padding: 28px; } .auth h2 { margin: 0 0 4px; } .auth form { display: flex; flex-direction: column; gap: 12px; margin-top: 18px; }
-  .banner-warn { background: var(--red-soft); border: 1px solid rgba(255,92,92,.45); color: var(--text); padding: 10px 14px; border-radius: 10px; margin-bottom: 18px; }
-  .banner-warn code { background: var(--panel-2); padding: 1px 6px; border-radius: 4px; }
-  .qr { background: #fff; padding: 10px; border-radius: 8px; width: fit-content; margin: 8px auto; }
 
   @media (max-width: 1100px) { .g4 { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
   @media (max-width: 820px) {
@@ -142,7 +139,7 @@ async function api(path, opts = {}) {
   const data = await res.json().catch(() => ({}));
   if (!res.ok) {
     // Session expired mid-use: go back to sign-in. Never for the sign-in check itself (that would loop).
-    if (!opts.quiet && (res.status === 401 || data.needs2fa || data.needs2faSetup)) { state.me = null; route(); }
+    if (!opts.quiet && res.status === 401) { state.me = null; route(); }
     throw Object.assign(new Error(data.error || `Request failed (${res.status})`), { status: res.status, data });
   }
   return data;
@@ -164,7 +161,7 @@ function modal({ title, text = '', fields = [], confirm = 'Confirm', danger = fa
       ${fields.map((f) => `<label class="field" style="margin-top:10px">${esc(f.label)}
         ${f.type === 'textarea' ? `<textarea name="${f.name}" rows="3" placeholder="${esc(f.placeholder || '')}">${esc(f.value || '')}</textarea>`
           : f.type === 'select' ? `<select name="${f.name}">${f.options.map((o) => `<option value="${esc(o[0])}">${esc(o[1])}</option>`).join('')}</select>`
-          : `<input name="${f.name}" type="${f.type || 'text'}" placeholder="${esc(f.placeholder || '')}" value="${esc(f.value || '')}" ${f.type === 'otp' ? 'inputmode="numeric" maxlength="6" autocomplete="one-time-code"' : ''}>`}
+          : `<input name="${f.name}" type="${f.type || 'text'}" placeholder="${esc(f.placeholder || '')}" value="${esc(f.value || '')}">`}
       </label>`).join('')}
       <div class="actions"><button type="button" data-x>Cancel</button><button class="${danger ? 'primary' : 'primary'}">${esc(confirm)}</button></div>
     </form>`;
@@ -175,9 +172,6 @@ function modal({ title, text = '', fields = [], confirm = 'Confirm', danger = fa
     const first = $('input, textarea, select', ov); if (first) first.focus();
   });
 }
-const otpField = { name: 'code', label: 'Two-factor code from your authenticator app', type: 'otp', placeholder: '123456' };
-// Hidden while the server runs with ADMIN_2FA=off (testing mode).
-const otpFields = () => (state.me?.twoFactorOff ? [] : [otpField]);
 
 function pager(p, onGo) {
   const pages = Math.max(1, Math.ceil(p.total / p.pageSize));
@@ -224,7 +218,7 @@ async function route() {
   if (!state.me) {
     try { state.me = await api('/admin/me', { quiet: true }); } catch { state.me = null; }
   }
-  if (!state.me || !state.me.has2fa || !state.me.mfaVerified) return renderAuth(app);
+  if (!state.me) return renderAuth(app);
 
   const allowed = PAGES.filter((p) => p.id && p.allow());
   const want = location.hash.replace(/^#\/?/, '').split('?')[0];
@@ -240,7 +234,7 @@ async function route() {
       <div class="me"><div class="who"><b>${esc(state.me.email)}</b><small>${esc(state.me.role)}</small></div>
         <button class="link" id="logout" title="Sign out">Sign out</button></div>
     </aside>
-    <main id="main">${state.me.twoFactorOff ? '<div class="banner-warn"><b>Two-factor authentication is OFF</b> (testing mode). Anyone who can read the sign-in email can use this back office. Set <code>ADMIN_2FA=on</code> on the server before real money moves.</div>' : ''}<div id="page"></div></main>
+    <main id="main"><div id="page"></div></main>
   </div>`;
   $('#logout').onclick = async () => { await api('/auth/logout', { method: 'POST' }).catch(() => {}); state.me = null; location.hash = ''; route(); };
   if (can('withdrawals.process') || can('finance.view')) {
@@ -256,24 +250,15 @@ function header(title, sub, actions = '') {
 
 // ============================== sign-in ==============================
 function renderAuth(app) {
-  const me = state.me;
   let email = '';
-  const step = !me ? 'email' : !me.has2fa ? 'setup' : 'verify';
   app.innerHTML = `<div class="auth"><div class="card">
     <h2>ALLI <span style="color:var(--accent)">RUN</span> Back Office</h2>
-    <p class="note" id="auth-sub"></p>
-    <form id="f-email" ${step !== 'email' ? 'hidden' : ''}><label class="field">Staff email<input id="a-email" type="email" autocomplete="email" required></label><button class="primary">Send sign-in code</button></form>
+    <p class="note">Staff sign-in</p>
+    <form id="f-email"><label class="field">Staff email<input id="a-email" type="email" autocomplete="email" required></label><button class="primary">Send sign-in code</button></form>
     <form id="f-code" hidden><label class="field">6-digit code sent to <b id="a-to"></b><input id="a-code" inputmode="numeric" maxlength="6" autocomplete="one-time-code" required></label><button class="primary">Continue</button></form>
-    <form id="f-setup" ${step !== 'setup' ? 'hidden' : ''}><p>Back-office access needs two-factor authentication. Scan this with Google Authenticator, Authy or 1Password, then enter the 6-digit code.</p>
-      <div class="qr" id="qr"></div><p class="mono note" id="secret" style="text-align:center;word-break:break-all"></p>
-      <label class="field">Code from the app<input id="s-code" inputmode="numeric" maxlength="6" autocomplete="one-time-code" required></label><button class="primary">Turn on two-factor</button></form>
-    <form id="f-verify" ${step !== 'verify' ? 'hidden' : ''}><label class="field">Two-factor code from your authenticator app<input id="v-code" inputmode="numeric" maxlength="6" autocomplete="one-time-code" required></label><button class="primary">Verify</button></form>
     <p class="error" id="a-err"></p>
-    ${me ? '<button class="link" id="a-out">Use a different account</button>' : ''}
   </div></div>`;
   const err = (m) => { $('#a-err').textContent = m || ''; };
-  $('#auth-sub').textContent = step === 'email' ? 'Staff sign-in' : step === 'setup' ? `Signed in as ${me.email}` : `Signed in as ${me.email}`;
-  if ($('#a-out')) $('#a-out').onclick = async () => { await api('/auth/logout', { method: 'POST' }).catch(() => {}); state.me = null; route(); };
 
   $('#f-email').onsubmit = async (e) => {
     e.preventDefault(); err();
@@ -288,23 +273,6 @@ function renderAuth(app) {
       state.me = await api('/admin/me', { quiet: true }).catch((x) => { throw new Error(x.status === 403 ? 'This account does not have back-office access.' : x.message); });
       route();
     } catch (x) { err(x.message); }
-  };
-  if (step === 'setup') {
-    api('/admin/2fa/setup', { method: 'POST' }).then((s) => {
-      $('#secret').textContent = s.secret;
-      // The QR is rendered on the server: no third-party script runs in the back office.
-      if (s.qrSvg) $('#qr').innerHTML = s.qrSvg; else $('#qr').hidden = true;
-    }).catch((x) => err(x.message));
-  }
-  $('#f-setup').onsubmit = async (e) => {
-    e.preventDefault(); err();
-    try { await api('/admin/2fa/confirm', { method: 'POST', body: { code: $('#s-code').value.trim() } }); state.me = null; route(); }
-    catch (x) { err(x.message); }
-  };
-  $('#f-verify').onsubmit = async (e) => {
-    e.preventDefault(); err();
-    try { await api('/admin/2fa/verify', { method: 'POST', body: { code: $('#v-code').value.trim() } }); state.me = null; route(); }
-    catch (x) { err(x.message); }
   };
 }
 
@@ -430,8 +398,8 @@ async function memberDrawer(id, refresh) {
   };
   if (res) res.onclick = () => api(`/admin/members/${id}/restore`, { method: 'POST' }).then(() => { toast('Account restored'); reopen(); }).catch(fail);
   if (adj) adj.onclick = async () => {
-    const v = await modal({ title: 'Adjust balance', text: 'Use a negative number to deduct. This is recorded in the member\'s ledger and the audit log.', fields: [{ name: 'amount', label: 'Amount (USDT)', placeholder: 'e.g. 10 or -10' }, { name: 'reason', label: 'Reason', type: 'textarea' }, ...otpFields()], confirm: 'Apply adjustment' });
-    if (v) api(`/admin/members/${id}/adjust`, { method: 'POST', body: { amount: v.amount, reason: v.reason, totpCode: v.code } }).then(() => { toast('Balance adjusted'); reopen(); }).catch(fail);
+    const v = await modal({ title: 'Adjust balance', text: 'Use a negative number to deduct. This is recorded in the member\'s ledger and the audit log.', fields: [{ name: 'amount', label: 'Amount (USDT)', placeholder: 'e.g. 10 or -10' }, { name: 'reason', label: 'Reason', type: 'textarea' }], confirm: 'Apply adjustment' });
+    if (v) api(`/admin/members/${id}/adjust`, { method: 'POST', body: { amount: v.amount, reason: v.reason } }).then(() => { toast('Balance adjusted'); reopen(); }).catch(fail);
   };
 }
 
@@ -473,8 +441,8 @@ async function pageWithdrawals(el) {
       const ids = [...wrap.querySelectorAll('.w-sel:checked')].map((c) => Number(c.value));
       if (!ids.length) return toast('Select withdrawals to approve first', true);
       const total = r.rows.filter((w) => ids.includes(w.id)).reduce((s, w) => s + Number(w.net_amount), 0);
-      const v = await modal({ title: `Approve ${ids.length} withdrawal${ids.length > 1 ? 's' : ''}`, text: `<b>${usdt(total)} USDT</b> will be sent from the payout wallet. On-chain transfers cannot be reversed.`, fields: otpFields(), confirm: 'Approve' });
-      if (v) api('/admin/withdrawals/approve', { method: 'POST', body: { ids, totpCode: v.code } }).then((x) => { toast(`${x.approved} approved`); draw(); }).catch(fail);
+      const v = await modal({ title: `Approve ${ids.length} withdrawal${ids.length > 1 ? 's' : ''}`, text: `<b>${usdt(total)} USDT</b> will be sent from the payout wallet. On-chain transfers cannot be reversed.`, confirm: 'Approve' });
+      if (v) api('/admin/withdrawals/approve', { method: 'POST', body: { ids } }).then((x) => { toast(`${x.approved} approved`); draw(); }).catch(fail);
     };
   };
   $('#wt', el).onclick = (e) => { if (e.target.dataset.s) { f.status = e.target.dataset.s; f.page = 1; draw().catch(fail); } };
@@ -649,7 +617,7 @@ async function pageWallet(el) {
     </div>
     <div class="card" style="margin-top:14px"><div class="row" style="justify-content:space-between"><h3 style="margin:0">Treasury <span class="pill p-grey">watch-only</span></h3>
       ${isSuper() ? '<button id="t-change">Change address</button>' : ''}</div>
-      <p class="note">Receives swept deposits and holds reserves. Only the address is stored, never a private key. Changes need a superadmin, a signature from the new wallet, a 2FA code, and wait ${w.treasuryDelayHours} hours before taking effect.</p>
+      <p class="note">Receives swept deposits and holds reserves. Only the address is stored, never a private key. Changes need a superadmin, a signature from the new wallet, and wait ${w.treasuryDelayHours} hours before taking effect.</p>
       <p>${w.treasury ? addrLink(w.treasury.address) : '<span class="warn">No treasury set. On the server run: npm run set-initial-treasury -- 0x…</span>'}</p>
       ${w.pendingTreasury.length ? `<div class="section-title">Pending changes</div><div class="table-wrap"><table><thead><tr><th>New address</th><th>Requested by</th><th>Takes effect</th><th></th></tr></thead><tbody>
         ${w.pendingTreasury.map((t) => `<tr><td>${addrLink(t.address)}</td><td class="mono">${esc(t.requested_by_email)}</td><td>${dt(t.effective_at)}</td><td>${isSuper() ? `<button class="danger" data-cancel="${t.id}">Cancel</button>` : ''}</td></tr>`).join('')}
@@ -677,10 +645,10 @@ async function treasuryChange(el) {
   const v = await modal({
     title: 'Change treasury address', confirm: 'Schedule change',
     text: `Step 2 of 2. ${signature ? 'Signed with your wallet.' : 'Sign this exact message with the new wallet (e.g. MetaMask, or BscScan\'s "Verify Signature" tool) and paste the signature.'}<pre class="mono" style="white-space:pre-wrap;background:var(--panel-2);padding:8px;border-radius:8px">${esc(ch.message)}</pre>`,
-    fields: [{ name: 'signature', label: 'Signature', type: 'textarea', value: signature }, ...otpFields()],
+    fields: [{ name: 'signature', label: 'Signature', type: 'textarea', value: signature }],
   });
   if (!v) return;
-  api('/admin/treasury/change', { method: 'POST', body: { nonce: ch.nonce, signature: v.signature.trim(), totpCode: v.code } })
+  api('/admin/treasury/change', { method: 'POST', body: { nonce: ch.nonce, signature: v.signature.trim() } })
     .then((r) => { toast(`Scheduled: takes effect ${dt(r.effective_at)}. All superadmins have been emailed.`); pageWallet(el); }).catch(fail);
 }
 
@@ -694,17 +662,15 @@ async function pageStaff(el) {
         <label class="field">Name (optional)<input id="n-name"></label>
         <label class="field">Role<select id="n-role"><option value="admin">ADMIN</option><option value="superadmin">SUPERADMIN</option></select></label></div>
       <p class="note" style="margin-top:12px">PERMISSIONS (admin only)</p><div id="n-perms">${permBoxes()}</div>
-      <p class="note">They sign in at this address with an emailed code and must set up two-factor authentication on first sign-in. There are no passwords.</p>
+      <p class="note">They sign in at this address with an emailed code. There are no passwords.</p>
       <button class="primary" id="n-add">Add staff member</button></div>
-    <div class="table-wrap" style="margin-top:14px"><table><thead><tr><th>Email</th><th>Name</th><th>Role</th><th>Access</th><th>2FA</th><th>Status</th><th>Actions</th></tr></thead><tbody>
+    <div class="table-wrap" style="margin-top:14px"><table><thead><tr><th>Email</th><th>Name</th><th>Role</th><th>Access</th><th>Status</th><th>Actions</th></tr></thead><tbody>
       ${staff.map((s) => `<tr><td class="mono">${esc(s.email)}</td><td>${esc(s.display_name || '—')}</td><td>${pill(s.role)}</td>
         <td>${s.role === 'superadmin' ? '<span style="color:var(--amber)">Full access</span>' : `${s.permissions.length} permission(s)`}</td>
-        <td>${s.has_2fa ? pill('active').replace('active', 'on') : '<span class="pill p-amber">not set</span>'}</td>
         <td>${s.suspended_at ? pill('suspended') : pill('active')}</td>
         <td class="row" style="gap:12px">${s.email === state.me.email ? '<span class="note">you</span>' : `
           ${s.role === 'admin' ? `<button class="link" data-perm="${s.id}">Permissions</button>` : ''}
           <button class="link" data-role="${s.id}" data-current="${s.role}">${s.role === 'admin' ? 'Make superadmin' : 'Make admin'}</button>
-          ${s.has_2fa ? `<button class="link" data-r2fa="${s.id}">Reset 2FA</button>` : ''}
           ${s.suspended_at ? `<button class="link" data-restore="${s.id}">Restore</button>` : `<button class="link danger" data-suspend="${s.id}">Suspend</button>`}
           <button class="link danger" data-remove="${s.id}">Remove access</button>`}</td></tr>`).join('')}
     </tbody></table></div>`;
@@ -727,10 +693,6 @@ async function pageStaff(el) {
   el.querySelectorAll('[data-role]').forEach((b) => b.onclick = () => {
     const role = b.dataset.current === 'admin' ? 'superadmin' : 'admin';
     api(`/admin/staff/${b.dataset.role}`, { method: 'PATCH', body: { role, permissions: [] } }).then(() => { toast('Role changed'); reload(); }).catch(fail);
-  });
-  el.querySelectorAll('[data-r2fa]').forEach((b) => b.onclick = async () => {
-    const v = await modal({ title: 'Reset two-factor', text: 'Use this when someone lost their phone. They must set up 2FA again on next sign-in.', confirm: 'Reset 2FA' });
-    if (v) api(`/admin/staff/${b.dataset.r2fa}/reset-2fa`, { method: 'POST' }).then(() => { toast('2FA reset'); reload(); }).catch(fail);
   });
   el.querySelectorAll('[data-suspend]').forEach((b) => b.onclick = async () => {
     const v = await modal({ title: 'Suspend staff member', fields: [{ name: 'reason', label: 'Reason', type: 'textarea' }], confirm: 'Suspend' });

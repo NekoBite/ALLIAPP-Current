@@ -5,13 +5,10 @@ import { setup, makeUser, login, balance, staffLogin } from './helpers.js';
 import { currentSettings, saveSettings } from '../src/services/settings.js';
 import { requestWithdrawal, approveWithdrawals } from '../src/services/withdrawals.js';
 import { processNextPayout } from '../src/services/payouts.js';
-import { totpAt, encrypt } from '../src/lib/crypto.js';
 import { toUnits } from '../src/lib/money.js';
 
 let t;
 const EXTERNAL = Wallet.createRandom().address;
-const ADMIN_TOTP = 'JBSWY3DPEHPK3PXPJBSWY3DPEHPK3PXP';
-const totpNow = () => totpAt(ADMIN_TOTP, Math.floor(Date.now() / 30_000));
 
 async function settings(patch) {
   const { config } = await currentSettings(t.db);
@@ -63,7 +60,7 @@ let adminUser;
 before(async () => {
   t = await setup();
   const id = await makeUser(t, { email: 'ops@x.com', username: 'ops' });
-  await t.db.query("UPDATE users SET role = 'admin', totp_secret_enc = ? WHERE id = ?", [encrypt(t.cfg.appSecret, ADMIN_TOTP), id]);
+  await t.db.query("UPDATE users SET role = 'admin' WHERE id = ?", [id]);
   [[adminUser]] = await t.db.query('SELECT * FROM users WHERE id = ?', [id]);
 });
 after(async () => { await t.close(); });
@@ -136,17 +133,14 @@ test('member can cancel while pending; admin rejection refunds and emails the re
   assert.equal(await balance(t, u), '100.000000000000000000');
 });
 
-test('approval needs the admin 2FA code; members cannot approve', async () => {
+test('admins approve; members cannot approve', async () => {
   const u = await newUser('100');
   const w = await requestWithdrawal(t.ctx, { userId: u, toAddress: EXTERNAL, amount: '20' });
-  await assert.rejects(approveWithdrawals(t.ctx, adminUser, { ids: [w.id], totpCode: totpNow() === '000000' ? '111111' : '000000' }), /two-factor/);
-  assert.equal(await statusOf(w.id), 'pending_review');
-
   const { cookie } = await login(t, `w${n}@x.com`);
-  const r = await t.app.inject({ method: 'POST', url: '/api/admin/withdrawals/approve', headers: { cookie }, payload: { ids: [w.id], totpCode: totpNow() } });
+  const r = await t.app.inject({ method: 'POST', url: '/api/admin/withdrawals/approve', headers: { cookie }, payload: { ids: [w.id] } });
   assert.equal(r.statusCode, 403);
 
-  const ok = await approveWithdrawals(t.ctx, adminUser, { ids: [w.id], totpCode: totpNow() });
+  const ok = await approveWithdrawals(t.ctx, adminUser, { ids: [w.id] });
   assert.equal(ok.approved, 1);
   assert.equal(await statusOf(w.id), 'approved');
 });
@@ -164,7 +158,7 @@ test('payout: signs, saves before broadcasting, confirms, and emails the user', 
   const w = await requestWithdrawal(t.ctx, { userId: u, toAddress: EXTERNAL, amount: '25' });
   assert.equal((await processNextPayout(t.ctx, chain)).action, 'idle', 'pending_review is never paid');
 
-  await approveWithdrawals(t.ctx, adminUser, { ids: [w.id], totpCode: totpNow() });
+  await approveWithdrawals(t.ctx, adminUser, { ids: [w.id] });
   const r = await processNextPayout(t.ctx, chain);
   assert.equal(r.action, 'broadcast');
   assert.equal(chain.signed.length, 1);
@@ -187,7 +181,7 @@ test('crash after saving but before broadcasting: the same signed tx is re-sent,
   const chain = fakeChain();
   const u = await newUser('100');
   const w = await requestWithdrawal(t.ctx, { userId: u, toAddress: EXTERNAL, amount: '30' });
-  await approveWithdrawals(t.ctx, adminUser, { ids: [w.id], totpCode: totpNow() });
+  await approveWithdrawals(t.ctx, adminUser, { ids: [w.id] });
 
   chain.failBroadcast = 'connection reset';
   assert.equal((await processNextPayout(t.ctx, chain)).action, 'broadcast_error');
@@ -206,7 +200,7 @@ test('one at a time: the next withdrawal waits until the in-flight one is settle
   const u = await newUser('100');
   const a = await requestWithdrawal(t.ctx, { userId: u, toAddress: EXTERNAL, amount: '20' });
   const b = await requestWithdrawal(t.ctx, { userId: u, toAddress: EXTERNAL, amount: '20' });
-  await approveWithdrawals(t.ctx, adminUser, { ids: [a.id, b.id], totpCode: totpNow() });
+  await approveWithdrawals(t.ctx, adminUser, { ids: [a.id, b.id] });
   await processNextPayout(t.ctx, chain);
   await processNextPayout(t.ctx, chain);
   assert.equal(chain.signed.length, 1);
@@ -221,7 +215,7 @@ test('reverted on chain: refunded in full', async () => {
   const chain = fakeChain();
   const u = await newUser('100');
   const w = await requestWithdrawal(t.ctx, { userId: u, toAddress: EXTERNAL, amount: '30' });
-  await approveWithdrawals(t.ctx, adminUser, { ids: [w.id], totpCode: totpNow() });
+  await approveWithdrawals(t.ctx, adminUser, { ids: [w.id] });
   await processNextPayout(t.ctx, chain);
   chain.mine(chain.signed[0].hash, 0);
   assert.equal((await processNextPayout(t.ctx, chain)).action, 'failed');
@@ -233,7 +227,7 @@ test('dropped tx (nonce used by something else): refunded, but never if ours was
   const chain = fakeChain();
   const u = await newUser('100');
   const w = await requestWithdrawal(t.ctx, { userId: u, toAddress: EXTERNAL, amount: '30' });
-  await approveWithdrawals(t.ctx, adminUser, { ids: [w.id], totpCode: totpNow() });
+  await approveWithdrawals(t.ctx, adminUser, { ids: [w.id] });
   await processNextPayout(t.ctx, chain);
 
   // Race: our tx lands between the first receipt check and the nonce check.
@@ -247,7 +241,7 @@ test('dropped tx (nonce used by something else): refunded, but never if ours was
 
   // Genuinely dropped:
   const w2 = await requestWithdrawal(t.ctx, { userId: u, toAddress: EXTERNAL, amount: '30' });
-  await approveWithdrawals(t.ctx, adminUser, { ids: [w2.id], totpCode: totpNow() });
+  await approveWithdrawals(t.ctx, adminUser, { ids: [w2.id] });
   await processNextPayout(t.ctx, chain);
   chain.latestNonce = 5;
   assert.equal((await processNextPayout(t.ctx, chain)).action, 'dropped');
@@ -259,7 +253,7 @@ test('payout wallet short of USDT or gas: waits and reports, sends nothing', asy
   const chain = fakeChain({ usdt: '10' });
   const u = await newUser('100');
   const w = await requestWithdrawal(t.ctx, { userId: u, toAddress: EXTERNAL, amount: '30' });
-  await approveWithdrawals(t.ctx, adminUser, { ids: [w.id], totpCode: totpNow() });
+  await approveWithdrawals(t.ctx, adminUser, { ids: [w.id] });
   const r = await processNextPayout(t.ctx, chain);
   assert.equal(r.action, 'insufficient');
   assert.match(r.message, /more USDT/);
@@ -277,7 +271,7 @@ test('an approved withdrawal rejected before signing is never sent', async () =>
   const chain = fakeChain();
   const u = await newUser('100');
   const w = await requestWithdrawal(t.ctx, { userId: u, toAddress: EXTERNAL, amount: '30' });
-  await approveWithdrawals(t.ctx, adminUser, { ids: [w.id], totpCode: totpNow() });
+  await approveWithdrawals(t.ctx, adminUser, { ids: [w.id] });
   const { cookie } = await staffLogin(t, 'ops@x.com');
   await t.app.inject({ method: 'POST', url: `/api/admin/withdrawals/${w.id}/reject`, headers: { cookie }, payload: { reason: 'fraud check' } });
   assert.equal((await processNextPayout(t.ctx, chain)).action, 'idle');

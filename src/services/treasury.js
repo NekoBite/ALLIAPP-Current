@@ -1,7 +1,6 @@
 import { verifyMessage } from 'ethers';
 import { randomBytes } from 'node:crypto';
 import { withTx } from '../db.js';
-import { assertSecondFactor } from './staff.js';
 import { normaliseAddress } from '../lib/wallet.js';
 import { ValidationError } from './settings.js';
 import { audit } from './audit.js';
@@ -49,13 +48,12 @@ export async function setInitialTreasury(db, address) {
   return addr;
 }
 
-function assertSuperadminStepUp(cfg, admin, totpCode) {
+function assertSuperadminStepUp(cfg, admin) {
   if (admin.role !== 'superadmin') throw new Forbidden('Only a superadmin can change the treasury');
   const ageMin = (Date.now() - new Date(admin.session_created_at).getTime()) / 60_000;
   if (!(ageMin <= cfg.recentAuthMinutes)) {
     throw new Forbidden(`For security, sign in again (within the last ${cfg.recentAuthMinutes} minutes) before changing the treasury`);
   }
-  assertSecondFactor(cfg, admin, totpCode);
 }
 
 /**
@@ -81,10 +79,10 @@ export async function createTreasuryChallenge(ctx, admin, address) {
   return { nonce, message, address: addr };
 }
 
-/** Step 2: submit the signature + 2FA code. The change is scheduled, not applied. */
-export async function requestTreasuryChange(ctx, admin, { nonce, signature, totpCode, ip = null }) {
+/** Step 2: submit the signature. The change is scheduled, not applied. */
+export async function requestTreasuryChange(ctx, admin, { nonce, signature, ip = null }) {
   const { db, cfg, mailer } = ctx;
-  assertSuperadminStepUp(cfg, admin, totpCode);
+  assertSuperadminStepUp(cfg, admin);
 
   const change = await withTx(db, async (conn) => {
     const [[ch]] = await conn.query(
