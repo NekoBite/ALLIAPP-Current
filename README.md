@@ -2,7 +2,7 @@
 
 Backend and web UI for ALLI Run memberships. It covers:
 
-- email sign-in with a 6-digit code
+- sign-up by emailed 6-digit code, then sign-in with email and password
 - usernames
 - the referral tree
 - custodial USDT balances on BNB Chain
@@ -14,7 +14,7 @@ Admin settings are versioned and audited. The treasury address is protected.
 
 | Area | Status |
 |---|---|
-| Sign up / sign in by emailed code; account created on first sign-in | Done |
+| Sign up by emailed code; the member then chooses a password and signs in with email and password. "Forgot password" uses a new code. Existing members are asked for a password on their next code sign-in | Done |
 | Referral links `/r/<username>`; sponsor fixed at sign-up | Done |
 | Usernames: self-chosen, unique ignoring case, set once | Done |
 | Per-user deposit address (HD-derived from an xpub; no keys on the server) | Done |
@@ -117,8 +117,8 @@ The back office runs at **`https://admin.allicoin.io/`**, served by the same app
 - **Separate domain:** when `ADMIN_HOST` is set, the back-office page and admin API answer **only** on
   that domain. The member site can't reach them, and the back office can't serve member pages.
   Session cookies are per domain, so a member session never carries into the back office.
-- **Sign-in:** staff sign in with an emailed 6-digit code. There is no two-factor step and there are
-  no passwords, so **access to a staff member's mailbox is access to the back office**. Each sign-in
+- **Sign-in:** staff sign in with an emailed 6-digit code. There is no two-factor step, and staff
+  have no passwords (members do), so **access to a staff member's mailbox is access to the back office**. Each sign-in
   is recorded in the audit log (`staff.signin`).
 - **Roles:** **SUPERADMIN** has full access, including staff, treasury changes and balance
   adjustments. **ADMIN** sees only the areas granted:

@@ -2,12 +2,23 @@ import { hmac, sha256, randomToken, sixDigitCode, safeEqualHex } from '../lib/cr
 import { withTx } from '../db.js';
 import { createUser, findUserByEmail, findUserByUsername, normaliseEmail } from './users.js';
 import { ValidationError, currentSettings } from './settings.js';
+import { hashPassword, passwordProblem, verifyAgainstNothing, verifyPassword } from '../lib/password.js';
+import { STAFF_ROLES } from './staff.js';
 
 class TooManyRequests extends Error {
   constructor(m) { super(m); this.statusCode = 429; }
 }
 
 const MAX_ATTEMPTS = 5;
+// Consecutive wrong passwords before the account pauses, and for how long. The emailed code still works.
+const PASSWORD_MAX_FAILURES = 10;
+const PASSWORD_LOCK_MINUTES = 15;
+// How recent an emailed code must be to change a password that already exists.
+const RESET_WINDOW_MINUTES = 15;
+
+class AuthFailed extends Error {
+  constructor(m = 'Incorrect email or password') { super(m); this.statusCode = 401; }
+}
 
 export async function requestLoginCode(ctx, rawEmail) {
   const { db, cfg, mailer } = ctx;
@@ -71,7 +82,7 @@ export async function verifyLoginCode(ctx, { email: rawEmail, code, ref }) {
 
     const token = randomToken();
     await conn.query(
-      'INSERT INTO sessions (token_hash, user_id, expires_at) VALUES (?, ?, UTC_TIMESTAMP() + INTERVAL ? DAY)',
+      'INSERT INTO sessions (token_hash, user_id, expires_at, otp_at) VALUES (?, ?, UTC_TIMESTAMP() + INTERVAL ? DAY, UTC_TIMESTAMP())',
       [sha256(token), user.id, cfg.sessionDays],
     );
     return { token, user, created };
@@ -83,10 +94,71 @@ export async function verifyLoginCode(ctx, { email: rawEmail, code, ref }) {
   });
 }
 
+/** Staff sign in with the emailed code only: no password is asked for, stored or accepted. */
+export const usesPassword = (user) => !STAFF_ROLES.includes(user.role);
+
+/** Signs a member in with email and password. Returns { token, user }. */
+export async function passwordLogin(ctx, { email: rawEmail, password }) {
+  const { db, cfg } = ctx;
+  const email = normaliseEmail(rawEmail);
+  // The same refusal for an unknown email, no password yet, staff and a wrong password.
+  if (!email || typeof password !== 'string' || !password || password.length > 128) throw new AuthFailed();
+  const user = await findUserByEmail(db, email);
+  if (!user || !user.password_hash || !usesPassword(user)) {
+    await verifyAgainstNothing(password);
+    throw new AuthFailed();
+  }
+  if (user.pw_locked_until && new Date(user.pw_locked_until) > new Date()) {
+    throw Object.assign(new Error('Too many incorrect passwords. Wait a few minutes, or use "Forgot password".'), { statusCode: 429 });
+  }
+  if (!(await verifyPassword(password, user.password_hash))) {
+    await db.query(
+      `UPDATE users SET
+         pw_locked_until = IF(pw_failed_count + 1 >= ?, UTC_TIMESTAMP() + INTERVAL ? MINUTE, pw_locked_until),
+         pw_failed_count = IF(pw_failed_count + 1 >= ?, 0, pw_failed_count + 1)
+       WHERE id = ?`,
+      [PASSWORD_MAX_FAILURES, PASSWORD_LOCK_MINUTES, PASSWORD_MAX_FAILURES, user.id],
+    );
+    throw new AuthFailed();
+  }
+  if (user.suspended_at) throw Object.assign(new Error('This account is suspended. Contact support.'), { statusCode: 403 });
+
+  await db.query('UPDATE users SET pw_failed_count = 0, pw_locked_until = NULL WHERE id = ?', [user.id]);
+  const token = randomToken();
+  await db.query(
+    'INSERT INTO sessions (token_hash, user_id, expires_at) VALUES (?, ?, UTC_TIMESTAMP() + INTERVAL ? DAY)',
+    [sha256(token), user.id, cfg.sessionDays],
+  );
+  return { token, user };
+}
+
+/**
+ * Sets or replaces a member's password.
+ *  - First password: any session will do. A member with no password can only have signed in by emailed code.
+ *  - Changing one: the session must come from an emailed code in the last few minutes ("forgot password"),
+ *    so a stolen cookie cannot lock the owner out. Every other session is signed out.
+ */
+export async function setPassword(ctx, user, sessionToken, password) {
+  const { db } = ctx;
+  if (!usesPassword(user)) throw Object.assign(new Error('Staff sign in with an emailed code.'), { statusCode: 403 });
+  const problem = passwordProblem(password, user.email);
+  if (problem) throw new ValidationError(problem);
+
+  if (user.password_hash) {
+    const otpAt = user.session_otp_at ? new Date(user.session_otp_at) : null;
+    if (!otpAt || Date.now() - otpAt.getTime() > RESET_WINDOW_MINUTES * 60_000) {
+      throw Object.assign(new Error('To change your password, sign out and request a new code first.'), { statusCode: 403 });
+    }
+  }
+  const hash = await hashPassword(password);
+  await db.query('UPDATE users SET password_hash = ?, pw_failed_count = 0, pw_locked_until = NULL WHERE id = ?', [hash, user.id]);
+  await db.query('DELETE FROM sessions WHERE user_id = ? AND token_hash <> ?', [user.id, sha256(sessionToken ?? '')]);
+}
+
 export async function sessionUser(db, token) {
   if (!token) return null;
   const [rows] = await db.query(
-    `SELECT u.*, s.created_at AS session_created_at
+    `SELECT u.*, s.created_at AS session_created_at, s.otp_at AS session_otp_at
        FROM sessions s JOIN users u ON u.id = s.user_id
       WHERE s.token_hash = ? AND s.expires_at > UTC_TIMESTAMP() AND u.suspended_at IS NULL`,
     [sha256(token)],

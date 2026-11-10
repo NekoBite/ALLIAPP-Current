@@ -162,6 +162,14 @@
     <h2 id="auth-title">Create your account</h2>
     <p class="sub" id="auth-sub">Enter your email and we'll send you a code.</p>
     <div class="invite" id="ref-card" hidden>Invited by <b id="ref-name"></b></div>
+    <form id="f-signin" hidden>
+      <label for="si-email">Email</label>
+      <input id="si-email" type="email" autocomplete="username" placeholder="you@example.com" required>
+      <label for="si-password">Password</label>
+      <input id="si-password" type="password" autocomplete="current-password" maxlength="128" required>
+      <button class="btn primary block">Sign in</button>
+      <button type="button" class="btn ghost block" id="b-forgot">Forgot password?</button>
+    </form>
     <form id="f-email">
       <label for="email">Email</label>
       <input id="email" type="email" autocomplete="email" placeholder="you@example.com" required>
@@ -175,6 +183,23 @@
     </form>
     <div class="msg" id="m-login"></div>
     <p class="note" style="text-align:center;margin:6px 0 0" id="auth-switch"></p>
+  </div>
+</main>
+
+<!-- ============================ Choose password ============================ -->
+<main id="v-password" class="auth" hidden>
+  <div class="card">
+    <h2 id="pw-title">Choose a password</h2>
+    <p class="sub" id="pw-sub">You'll sign in with your email and this password from now on.</p>
+    <form id="f-password">
+      <label for="pw1">Password</label>
+      <input id="pw1" type="password" autocomplete="new-password" minlength="8" maxlength="128" required>
+      <label for="pw2">Confirm password</label>
+      <input id="pw2" type="password" autocomplete="new-password" minlength="8" maxlength="128" required>
+      <p class="note">At least 8 characters. A few random words is stronger than a short mix of symbols.</p>
+      <button class="btn primary block">Save password</button>
+    </form>
+    <div class="msg" id="m-password"></div>
   </div>
 </main>
 
@@ -269,10 +294,10 @@
 <script src="/rank.js"></script>
 <script>
 const $ = (id) => document.getElementById(id);
-const VIEWS = ['v-landing', 'v-maint', 'v-login', 'v-username', 'v-home'];
+const VIEWS = ['v-landing', 'v-maint', 'v-login', 'v-password', 'v-username', 'v-home'];
 const show = (id) => {
   for (const v of VIEWS) $(v).hidden = v !== id;
-  const signedIn = id === 'v-home' || id === 'v-username';
+  const signedIn = id === 'v-home' || id === 'v-username' || id === 'v-password';
   $('nav-in').hidden = !signedIn; $('nav-out').hidden = signedIn || id === 'v-maint';
   $('nav-links').hidden = id !== 'v-landing';
   window.scrollTo(0, 0);
@@ -324,16 +349,35 @@ async function fillLanding() {
 }
 
 // ---------------------------- sign in / up ----------------------------
+// 'login' = email and password; 'signup' and 'reset' = email, then an emailed code, then choose a password.
 let authMode = 'signup';
+const AUTH_TEXT = {
+  login: ['Welcome back', 'Sign in with your email and password.'],
+  signup: ['Create your account', "Enter your email and we'll send you a code to confirm it. You'll choose a password next."],
+  reset: ['Reset your password', "Enter your email and we'll send you a code. You'll choose a new password next."],
+};
 function showAuth(mode) {
   authMode = mode;
-  $('auth-title').textContent = mode === 'login' ? 'Welcome back' : 'Create your account';
-  $('auth-sub').textContent = mode === 'login' ? 'Enter your email and we\'ll send you a sign-in code.' : 'Enter your email and we\'ll send you a code. No password needed.';
-  $('auth-switch').innerHTML = mode === 'login' ? 'New here? <a href="#signup">Create an account</a>' : 'Already have an account? <a href="#login">Sign in</a>';
+  [$('auth-title').textContent, $('auth-sub').textContent] = AUTH_TEXT[mode];
+  $('auth-switch').innerHTML = mode === 'signup' ? 'Already have an account? <a href="#login">Sign in</a>' : 'New here? <a href="#signup">Create an account</a>';
+  $('f-signin').hidden = mode !== 'login';
+  $('f-email').hidden = mode === 'login'; $('f-code').hidden = true;
+  say('m-login', '');
   const ref = getRef();
-  $('ref-card').hidden = !ref; $('ref-name').textContent = ref || '';
+  $('ref-card').hidden = !ref || mode !== 'signup'; $('ref-name').textContent = ref || '';
   show('v-login');
 }
+
+$('f-signin').onsubmit = async (e) => {
+  e.preventDefault();
+  try {
+    await api('/api/auth/login', { method: 'POST', body: { email: $('si-email').value.trim(), password: $('si-password').value } });
+    $('si-password').value = '';
+    location.hash = '';
+    load();
+  } catch (err) { say('m-login', err.message); }
+};
+$('b-forgot').onclick = () => { $('email').value = $('si-email').value; showAuth('reset'); };
 
 let email = '';
 $('f-email').onsubmit = async (e) => {
@@ -353,8 +397,29 @@ $('f-code').onsubmit = async (e) => {
     try { localStorage.removeItem('ref'); } catch {}
     if (refMatch) history.replaceState(null, '', '/');
     location.hash = '';
+    if (authMode === 'reset') return askPassword(true, email);
     load();
   } catch (err) { say('m-login', err.message); }
+};
+
+// ---------------------------- choose a password ----------------------------
+// Asked right after the emailed code on sign-up, and again after "Forgot password". After a reset, a reload
+// mid-way leaves the member signed in with their old password intact.
+function askPassword(reset, who) {
+  $('pw-title').textContent = reset ? 'Choose a new password' : 'Choose a password';
+  $('pw-sub').textContent = reset ? 'This replaces your old one, and signs you out everywhere else.' : "You'll sign in with your email and this password from now on.";
+  $('pw1').value = $('pw2').value = ''; say('m-password', '');
+  show('v-password');
+  $('nav-who').textContent = who;
+}
+$('f-password').onsubmit = async (e) => {
+  e.preventDefault();
+  if ($('pw1').value !== $('pw2').value) return say('m-password', 'The two passwords do not match');
+  try {
+    await api('/api/me/password', { method: 'PUT', body: { password: $('pw1').value } });
+    $('pw1').value = $('pw2').value = '';
+    load();
+  } catch (err) { say('m-password', err.message); }
 };
 
 $('f-username').onsubmit = async (e) => {
@@ -458,6 +523,7 @@ async function load() {
     showLoggedOut(); return;
   }
   $('nav-who').textContent = me.username || me.email;
+  if (me.needsPassword) { askPassword(false, me.email); return; }
   if (!me.username) { show('v-username'); return; }
   $('hello-name').textContent = me.username;
 
@@ -510,7 +576,7 @@ async function load() {
   show('v-home');
 }
 
-window.addEventListener('hashchange', () => { if (!$('v-home').hidden || !$('v-username').hidden || !$('v-maint').hidden) return; showLoggedOut(); });
+window.addEventListener('hashchange', () => { if (!$('v-home').hidden || !$('v-username').hidden || !$('v-password').hidden || !$('v-maint').hidden) return; showLoggedOut(); });
 document.querySelectorAll('[data-home]').forEach((a) => a.addEventListener('click', (e) => { if ($('v-landing').hidden && $('v-home').hidden && $('v-username').hidden) { e.preventDefault(); location.hash = ''; showLoggedOut(); } }));
 document.querySelectorAll('[data-anchor]').forEach((a) => a.addEventListener('click', (e) => { e.preventDefault(); document.querySelector(a.getAttribute('href'))?.scrollIntoView({ behavior: 'smooth' }); }));
 load();
