@@ -114,11 +114,18 @@
 <div id="overlay"></div>
 <div id="toasts"></div>
 
+<script src="/rank.js"></script>
 <script>
 'use strict';
 // ============================== helpers ==============================
 const $ = (sel, root = document) => root.querySelector(sel);
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+// Referral rank badge from team size. Counts the four generations shown under Downline; the member's own page
+// counts as many generations as commission is paid on, so the two differ only if that is not four.
+const rankCell = (teamSize) => {
+  const r = ALLI_RANK.rankForTeamSize(teamSize);
+  return `<span style="display:inline-flex;align-items:center;gap:8px"><img src="${ALLI_RANK.badge(r.level)}" alt="" width="28" height="28">Level ${r.level} / ${ALLI_RANK.MAX} · team of ${teamSize}</span>`;
+};
 const num = (n, d = 2) => Number(n ?? 0).toLocaleString(undefined, { maximumFractionDigits: d });
 const usdt = (n) => `${num(n, 2)}`;
 const dt = (s) => (s ? new Date(s).toLocaleString(undefined, { year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit' }) : '—');
@@ -374,6 +381,7 @@ async function memberDrawer(id, refresh) {
       <dt>Deposit address</dt><dd>${addrLink(m.deposit_address)}</dd><dt>Registered</dt><dd>${dt(m.created_at)}</dd>
       <dt>Upline</dt><dd>${d.upline.length ? d.upline.map((u) => `Gen ${u.generation}: ${esc(u.username || '(no username)')}`).join(' · ') : '— (no sponsor)'}</dd>
       <dt>Downline</dt><dd>${d.generations.length ? d.generations.map((g) => `Gen ${g.generation}: ${g.members}`).join(' · ') : 'none'}</dd>
+      <dt>Rank</dt><dd>${rankCell(d.generations.reduce((n, g) => n + Number(g.members), 0))}</dd>
     </dl></div>
     <div class="row" style="margin:14px 0">
       ${can('members.manage') ? (m.suspended_at ? '<button data-restore>Restore account</button>' : '<button class="danger" data-suspend>Suspend account</button>') : ''}
