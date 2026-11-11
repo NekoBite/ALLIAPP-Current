@@ -19,6 +19,7 @@ export default async function meRoutes(app) {
     return {
       email: u.email,
       username: u.username,
+      joinedAt: u.created_at,
       role: u.role,
       hasPassword: !!u.password_hash,
       needsPassword: usesPassword(u) && !u.password_hash,

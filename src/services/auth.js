@@ -101,11 +101,18 @@ export const usesPassword = (user) => !STAFF_ROLES.includes(user.role);
 export async function passwordLogin(ctx, { email: rawEmail, password }) {
   const { db, cfg } = ctx;
   const email = normaliseEmail(rawEmail);
-  // The same refusal for an unknown email, no password yet, staff and a wrong password.
-  if (!email || typeof password !== 'string' || !password || password.length > 128) throw new AuthFailed();
+  if (!email) throw new AuthFailed();
   const user = await findUserByEmail(db, email);
-  if (!user || !user.password_hash || !usesPassword(user)) {
-    await verifyAgainstNothing(password);
+  // Accounts made before passwords existed have none. Sending them a code proves the mailbox before they
+  // choose one, so a password can never be set by someone who only knows the email address. Nothing is
+  // signed in here; the client asks for the code, then for a password.
+  if (user && usesPassword(user) && !user.password_hash) {
+    await requestLoginCode(ctx, email);
+    return { needsPassword: true };
+  }
+  // The same refusal for an unknown email, staff and a wrong password.
+  if (!user || !usesPassword(user) || typeof password !== 'string' || !password || password.length > 128) {
+    await verifyAgainstNothing(String(password ?? ''));
     throw new AuthFailed();
   }
   if (user.pw_locked_until && new Date(user.pw_locked_until) > new Date()) {

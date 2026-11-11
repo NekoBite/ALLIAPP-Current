@@ -14,7 +14,7 @@ Admin settings are versioned and audited. The treasury address is protected.
 
 | Area | Status |
 |---|---|
-| Sign up by emailed code; the member then chooses a password and signs in with email and password. "Forgot password" uses a new code. Existing members are asked for a password on their next code sign-in | Done |
+| Sign up by emailed code; the member then chooses a password and signs in with email and password. "Forgot password" uses a new code. Accounts made before passwords have none: signing in with a password emails a code, then asks them to set one. Member profile page (account details, change password) | Done |
 | Referral links `/r/<username>`; sponsor fixed at sign-up | Done |
 | Usernames: self-chosen, unique ignoring case, set once | Done |
 | Per-user deposit address (HD-derived from an xpub; no keys on the server) | Done |

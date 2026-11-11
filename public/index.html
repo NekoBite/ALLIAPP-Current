@@ -33,6 +33,7 @@
     </span>
     <span id="nav-in" class="row" style="gap:12px;padding:0" hidden>
       <span class="who" id="nav-who"></span>
+      <a class="btn ghost small" href="#profile" id="nav-profile">Profile</a>
       <button class="btn ghost small" id="b-logout">Sign out</button>
     </span>
   </div>
@@ -216,6 +217,47 @@
   </div>
 </main>
 
+<!-- ============================ Profile ============================ -->
+<main id="v-profile" class="app" hidden>
+  <div class="hello"><h1>Your <span class="grad">profile</span></h1></div>
+
+  <div class="card">
+    <h2>Account</h2>
+    <div class="row"><span>Username</span><b id="p-username">—</b></div>
+    <div class="row"><span>Email</span><b class="mono" id="p-email">—</b></div>
+    <div class="row"><span>Joined</span><b id="p-joined">—</b></div>
+    <div class="row"><span>Invited by</span><b id="p-sponsor">—</b></div>
+    <div class="row"><span>Membership</span><span id="p-membership"></span></div>
+  </div>
+
+  <div class="card">
+    <h2>Password</h2>
+    <p class="note" id="p-pw-status"></p>
+    <button class="btn ghost block" id="p-pw-start">Change password</button>
+    <form id="p-code-form" hidden>
+      <p class="note">We emailed a 6-digit code to <b id="p-code-to"></b>. Enter it to continue.</p>
+      <label for="p-code">Code</label>
+      <input id="p-code" inputmode="numeric" autocomplete="one-time-code" pattern="\d{6}" maxlength="6" required>
+      <button class="btn primary block">Continue</button>
+    </form>
+    <form id="p-pw-form" hidden>
+      <label for="p-pw1">New password</label>
+      <input id="p-pw1" type="password" autocomplete="new-password" minlength="8" maxlength="128" required>
+      <label for="p-pw2">Confirm new password</label>
+      <input id="p-pw2" type="password" autocomplete="new-password" minlength="8" maxlength="128" required>
+      <p class="note">At least 8 characters. Saving signs out your other sessions.</p>
+      <button class="btn primary block">Save password</button>
+    </form>
+    <div class="msg" id="p-msg"></div>
+  </div>
+
+  <div class="card">
+    <h2>Session</h2>
+    <button class="btn ghost block" id="p-back">Back to dashboard</button>
+    <button class="btn ghost block" id="p-logout">Sign out</button>
+  </div>
+</main>
+
 <!-- ============================ Dashboard ============================ -->
 <main id="v-home" class="app" hidden>
   <div class="hello"><h1>Hi, <span class="grad" id="hello-name"></span></h1></div>
@@ -294,10 +336,10 @@
 <script src="/rank.js"></script>
 <script>
 const $ = (id) => document.getElementById(id);
-const VIEWS = ['v-landing', 'v-maint', 'v-login', 'v-password', 'v-username', 'v-home'];
+const VIEWS = ['v-landing', 'v-maint', 'v-login', 'v-password', 'v-username', 'v-home', 'v-profile'];
 const show = (id) => {
   for (const v of VIEWS) $(v).hidden = v !== id;
-  const signedIn = id === 'v-home' || id === 'v-username' || id === 'v-password';
+  const signedIn = id === 'v-home' || id === 'v-username' || id === 'v-password' || id === 'v-profile';
   $('nav-in').hidden = !signedIn; $('nav-out').hidden = signedIn || id === 'v-maint';
   $('nav-links').hidden = id !== 'v-landing';
   window.scrollTo(0, 0);
@@ -371,12 +413,26 @@ function showAuth(mode) {
 $('f-signin').onsubmit = async (e) => {
   e.preventDefault();
   try {
-    await api('/api/auth/login', { method: 'POST', body: { email: $('si-email').value.trim(), password: $('si-password').value } });
+    email = $('si-email').value.trim();
+    const r = await api('/api/auth/login', { method: 'POST', body: { email, password: $('si-password').value } });
     $('si-password').value = '';
+    if (r.needsPassword) return showSetupCode(email);
     location.hash = '';
     load();
   } catch (err) { say('m-login', err.message); }
 };
+
+// Accounts made before passwords have none. We emailed a code; enter it, then choose a password.
+function showSetupCode(address) {
+  authMode = 'setup'; email = address;
+  $('auth-title').textContent = 'Set your password';
+  $('auth-sub').textContent = 'Your account was created before passwords were introduced. Enter the code we emailed you, then choose a password.';
+  $('auth-switch').innerHTML = '';
+  $('ref-card').hidden = true;
+  $('f-signin').hidden = true; $('f-email').hidden = true; $('f-code').hidden = false;
+  $('code-to').textContent = address; $('code').value = '';
+  say('m-login', ''); $('code').focus();
+}
 $('b-forgot').onclick = () => { $('email').value = $('si-email').value; showAuth('reset'); };
 
 let email = '';
@@ -389,7 +445,7 @@ $('f-email').onsubmit = async (e) => {
     say('m-login', ''); $('code').focus();
   } catch (err) { say('m-login', err.message); }
 };
-$('b-back').onclick = () => { $('f-code').hidden = true; $('f-email').hidden = false; say('m-login', ''); };
+$('b-back').onclick = () => showAuth(authMode === 'setup' || authMode === 'login' ? 'login' : authMode);
 $('f-code').onsubmit = async (e) => {
   e.preventDefault();
   try {
@@ -517,7 +573,7 @@ function showLoggedOut() {
 
 async function load() {
   let me;
-  try { me = await api('/api/me'); } catch (err) {
+  try { me = await api('/api/me'); meCache = me; } catch (err) {
     if (err.status === 503) { $('maint-msg').textContent = err.message; show('v-maint'); return; }
     if (err.status !== 401) say('m-login', err.message);
     showLoggedOut(); return;
@@ -576,7 +632,65 @@ async function load() {
   show('v-home');
 }
 
-window.addEventListener('hashchange', () => { if (!$('v-home').hidden || !$('v-username').hidden || !$('v-password').hidden || !$('v-maint').hidden) return; showLoggedOut(); });
+window.addEventListener('hashchange', () => {
+  if (!$('v-home').hidden || !$('v-profile').hidden) {
+    if (location.hash === '#profile') return showProfile();
+    if (!$('v-profile').hidden && location.hash === '') return load();
+    return;
+  }
+  if (!$('v-username').hidden || !$('v-password').hidden || !$('v-maint').hidden) return;
+  showLoggedOut();
+});
+
+// ---------------------------- profile ----------------------------
+let meCache = null;
+function showProfile() {
+  const m = meCache;
+  if (!m) return load();
+  $('p-username').textContent = m.username || '—';
+  $('p-email').textContent = m.email;
+  $('p-joined').textContent = m.joinedAt ? new Date(m.joinedAt).toLocaleDateString() : '—';
+  $('p-sponsor').textContent = m.sponsor || 'Direct sign-up';
+  $('p-membership').innerHTML = m.membership.active ? '<span class="pill on">Active</span>' : '<span class="pill off">Inactive</span>';
+  $('p-pw-status').textContent = m.hasPassword
+    ? 'Your password is set. Changing it sends a code to your email.'
+    : 'No password is set on this account.';
+  $('p-code-form').hidden = true; $('p-pw-form').hidden = true; $('p-pw-start').hidden = false;
+  say('p-msg', '');
+  show('v-profile');
+}
+$('nav-profile').onclick = () => { location.hash = '#profile'; if (location.hash === '#profile') showProfile(); };
+$('p-back').onclick = () => { location.hash = ''; load(); };
+$('p-logout').onclick = async () => { await api('/api/auth/logout', { method: 'POST' }); location.href = '/'; };
+
+$('p-pw-start').onclick = async () => {
+  try {
+    await api('/api/auth/request-code', { method: 'POST', body: { email: meCache.email } });
+    $('p-code-to').textContent = meCache.email; $('p-code-form').hidden = false; $('p-pw-start').hidden = true;
+    say('p-msg', 'A code is on its way', 'ok'); $('p-code').focus();
+  } catch (err) { say('p-msg', err.message); }
+};
+$('p-code-form').onsubmit = async (e) => {
+  e.preventDefault();
+  try {
+    // Signing in again with the code proves the mailbox; the password step then needs that recent proof.
+    await api('/api/auth/verify', { method: 'POST', body: { email: meCache.email, code: $('p-code').value.trim() } });
+    $('p-code').value = ''; $('p-code-form').hidden = true; $('p-pw-form').hidden = false; say('p-msg', '');
+    $('p-pw1').focus();
+  } catch (err) { say('p-msg', err.message); }
+};
+$('p-pw-form').onsubmit = async (e) => {
+  e.preventDefault();
+  if ($('p-pw1').value !== $('p-pw2').value) return say('p-msg', 'The two passwords do not match');
+  try {
+    await api('/api/me/password', { method: 'PUT', body: { password: $('p-pw1').value } });
+    $('p-pw1').value = $('p-pw2').value = '';
+    $('p-pw-form').hidden = true; $('p-pw-start').hidden = false;
+    meCache = await api('/api/me');
+    showProfile();
+    say('p-msg', 'Password changed. Your other sessions have been signed out.', 'ok');
+  } catch (err) { say('p-msg', err.message); }
+};
 document.querySelectorAll('[data-home]').forEach((a) => a.addEventListener('click', (e) => { if ($('v-landing').hidden && $('v-home').hidden && $('v-username').hidden) { e.preventDefault(); location.hash = ''; showLoggedOut(); } }));
 document.querySelectorAll('[data-anchor]').forEach((a) => a.addEventListener('click', (e) => { e.preventDefault(); document.querySelector(a.getAttribute('href'))?.scrollIntoView({ behavior: 'smooth' }); }));
 load();
