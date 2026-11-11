@@ -52,12 +52,10 @@ test('sign-up: the code sign-in says a password is needed, it is set once, and t
   assert.ok(!JSON.stringify(await me(cookie2)).includes('scrypt'), 'the hash must never be sent to the client');
 });
 
-test('a wrong password, an unknown email and an account with no password all get the same refusal', async () => {
-  await makeUser(t, { email: 'nopass@example.com' });
+test('a wrong password and an unknown email get the same refusal', async () => {
   const refusals = await Promise.all([
     signIn('fresh@example.com', 'wrong password'),
     signIn('nobody@example.com', 'a good password'),
-    signIn('nopass@example.com', 'a good password'),
     signIn('', ''),
     signIn('fresh@example.com', 'x'.repeat(500)),
   ]);
@@ -129,4 +127,50 @@ test('an existing member with no password is asked for one on their next code si
   assert.equal(body.created, false);
   assert.equal(body.needsPassword, true);
   assert.equal((await put(cookie, 'a good password')).statusCode, 200);
+});
+
+test('an account with no password: sign-in emails a code, signs nothing in, and the code sets the password', async () => {
+  await makeUser(t, { email: 'nopass@example.com', username: 'nopass_user' });
+  const before = t.sent.length;
+  const res = await signIn('nopass@example.com', 'anything at all');
+  assert.equal(res.statusCode, 200);
+  assert.equal(res.json().needsPassword, true);
+  assert.equal(res.cookies.find((c) => c.name === 'sid'), undefined, 'nothing is signed in before the code');
+  assert.equal(t.sent.length, before + 1, 'exactly one code is emailed');
+  const mail = t.sent.at(-1);
+  assert.equal(mail.to, 'nopass@example.com');
+
+  const code = mail.subject.match(/(\d{6})/)[1];
+  const verified = await t.app.inject({ method: 'POST', url: '/api/auth/verify', payload: { email: 'nopass@example.com', code } });
+  assert.equal(verified.statusCode, 200);
+  assert.equal(verified.json().needsPassword, true);
+  const cookie = `sid=${verified.cookies.find((c) => c.name === 'sid').value}`;
+
+  assert.equal((await put(cookie, 'a good password')).statusCode, 200);
+  assert.equal((await signIn('nopass@example.com', 'a good password')).statusCode, 200);
+});
+
+test('a code that has been used cannot be replayed to set a password later', async () => {
+  await makeUser(t, { email: 'replay@example.com' });
+  await signIn('replay@example.com', 'x');
+  const code = t.sent.at(-1).subject.match(/(\d{6})/)[1];
+  await t.app.inject({ method: 'POST', url: '/api/auth/verify', payload: { email: 'replay@example.com', code } });
+  // Once a code is used it cannot be used again. A new sign-in attempt only sends a fresh code; it never
+  // sets a password by itself, so nobody can take over the account with the old one.
+  const again = await signIn('replay@example.com', 'hijack attempt');
+  assert.equal(again.statusCode, 200);
+  assert.equal(again.json().needsPassword, true);
+  const r = await t.app.inject({ method: 'POST', url: '/api/auth/verify', payload: { email: 'replay@example.com', code } });
+  assert.equal(r.statusCode, 400, 'the spent code is refused');
+});
+
+test('GET /api/me returns what the profile page shows, and never the password hash', async () => {
+  const { cookie } = await login(t, 'profile@example.com');
+  await put(cookie, 'a good password');
+  const me = (await t.app.inject({ method: 'GET', url: '/api/me', headers: { cookie } })).json();
+  assert.equal(me.email, 'profile@example.com');
+  assert.ok(me.joinedAt, 'joinedAt is returned');
+  assert.equal(me.hasPassword, true);
+  assert.ok('membership' in me && 'sponsor' in me && 'username' in me);
+  assert.ok(!JSON.stringify(me).includes('scrypt'));
 });

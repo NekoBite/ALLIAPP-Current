@@ -29,9 +29,11 @@ export default async function authRoutes(app) {
 
   // Email and password: how members sign in after the first time.
   app.post('/login', strict, async (req, reply) => {
-    const { token, user } = await passwordLogin(ctx, { email: req.body?.email, password: req.body?.password });
-    startSession(reply, token);
-    return { ok: true, needsUsername: !user.username };
+    const result = await passwordLogin(ctx, { email: req.body?.email, password: req.body?.password });
+    // No password yet: a code has been emailed. Nothing is signed in until the member has the code and sets one.
+    if (result.needsPassword) return { ok: true, needsPassword: true };
+    startSession(reply, result.token);
+    return { ok: true, needsUsername: !result.user.username };
   });
 
   app.post('/logout', async (req, reply) => {
