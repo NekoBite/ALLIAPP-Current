@@ -283,6 +283,32 @@ npm test                    # needs a MariaDB user that can create the allirun_t
 7. **Create the first superadmin and set the treasury** (see Admin above). Then set the
    commission rates. Switch withdrawals on in settings when the payout wallet is funded.
 
+### Serving alliapp.io as well
+
+The same app answers on a second domain. The DNS **A record for `alliapp.io` must point at this server**.
+Then:
+
+1. **In CyberPanel**, create a website for `alliapp.io` (and `www.alliapp.io` if wanted) and issue its SSL.
+2. **Proxy it to the app.** In the new site's vHost Conf, add the same `extprocessor` and `context /` block
+   as step 6 (pointing at `127.0.0.1:3000`), keep the `/.well-known/acme-challenge` context, then restart LiteSpeed.
+3. **Set the public address.** In `.env`, set `PUBLIC_URL=https://alliapp.io`, then restart the web process:
+   ```bash
+   pm2 restart allirun-web
+   ```
+   `PUBLIC_URL` builds the invite links, so links created from now on use `alliapp.io`. Existing
+   `allirun.allicoin.io/r/<username>` links keep working on any host, so nothing is lost.
+4. **Leave `ADMIN_HOST=admin.allicoin.io` as it is.** The back office stays on its own host, and
+   `alliapp.io` serves only the member site, so `/admin/` returns 404 there.
+5. **Check it:**
+   ```bash
+   curl -s -o /dev/null -w "%{http_code}\n" https://alliapp.io/            # expect 200
+   curl -s -o /dev/null -w "%{http_code}\n" https://alliapp.io/admin/      # expect 404
+   curl -s -o /dev/null -w "%{http_code}\n" https://admin.allicoin.io/admin/  # expect 200
+   ```
+
+Members signed in on one domain are signed in again on the other, because session cookies are per domain.
+Sign-in emails still come from `MAIL_FROM`; change it to an `alliapp.io` address only once that address is set up.
+
 ### Before taking real money
 
 - **Do a dry run on BNB Chain testnet** first, with `CHAIN_ID=97`, a testnet RPC, and a test
