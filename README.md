@@ -21,6 +21,7 @@ Admin settings are versioned and audited. The treasury address is protected.
 | Deposit watcher: credits USDT transfers once, after confirmations | Done |
 | Buy membership from balance; time and run cycles stack (30 run cycles per membership) | Done |
 | Extra run cycles add-on: per-run price, monthly cap, commission on percent levels | Done |
+| Free run cycles: 1 for every new sign-up (setting, 0 = off), and manual add/remove by staff with the `members.run_cycles` permission (reason required, audited, member sees a note) | Done |
 | Dashboard revenue = memberships + extra runs + withdrawal fees, shown per source | Done |
 | Commission paid instantly to N generations, configurable; lapsed members skipped | Done |
 | Admin API: prices, commission rates, durations; every change versioned and audited | Done |
@@ -58,6 +59,26 @@ Admin settings are versioned and audited. The treasury address is protected.
   price.
 - **Every balance update casts amounts to an exact decimal in SQL.** MariaDB would otherwise do
   the arithmetic in floating point. A test checks this with amounts like 0.1, 0.2 and 50.01.
+
+## Free and manual run cycles
+
+Run cycles that are **not bought** live in `run_cycle_entries` (one signed row per change, with the member's total
+after it). Bought ones stay in `purchases`. Nothing in this table is revenue, pays commission, or counts toward the
+extra-runs monthly cap.
+
+- **Free sign-up run cycle.** `signupRunCycles` (Commission Config, default `1`, `0` = off) is given once, in the same
+  transaction that creates the account, for both email-code and Google sign-up. `UNIQUE (user_id, grant_key)` makes a
+  second grant impossible. Existing members, staff added in the back office and imported legacy users do not get it.
+  The landing page reads the number live from `GET /api/public/info`.
+- **Manual changes by staff.** Member detail, **Adjust run cycles** (permission `members.run_cycles`; superadmins have
+  it). `POST /api/admin/members/:id/run-cycles` takes `{ change, reason, note?, expected? }`:
+  - It adds or removes a **number**, not a "set to" value, so cycles the member bought a moment ago are never wiped
+    out. The form's "Set the total to…" is turned into a change plus `expected` (the count the admin saw); if the
+    member's count has moved since, the server answers 409 and nothing changes.
+  - `reason` is required and staff-only. `note` is optional and shown to the member in their history.
+  - One change is limited to `maxRunCycleAdjustment` (Settings, default `300`), and a member can't go below 0.
+  - Every change is audited as `member.adjust_run_cycles`, and shows in the member's run-cycle history in the back office.
+- `GET /api/me/run-cycles` is the member's own history (no internal reason, no staff identity).
 
 ## Withdrawals
 

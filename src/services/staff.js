@@ -7,6 +7,7 @@ import { audit } from './audit.js';
 export const PERMISSIONS = Object.freeze({
   'members.view': 'View members',
   'members.manage': 'Manage members (suspend / restore)',
+  'members.run_cycles': 'Add or remove member run cycles',
   'withdrawals.process': 'Approve and reject withdrawals',
   'finance.view': 'View finance, commissions and reports',
   'commission.edit': 'Edit membership price and commission rates',

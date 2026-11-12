@@ -9,6 +9,7 @@ import { SESSION_COOKIE } from '../constants.js';
 import { currentSettings } from '../services/settings.js';
 import { STAFF_ROLES } from '../services/staff.js';
 import { requestWithdrawal, cancelWithdrawal, listUserWithdrawals } from '../services/withdrawals.js';
+import { memberRunCycleHistory } from '../services/runcycles.js';
 
 export default async function meRoutes(app) {
   const { ctx } = app;
@@ -112,6 +113,12 @@ export default async function meRoutes(app) {
       generations: depth,
       members: members.map(({ id, ...m }) => m), // no internal ids or emails to members
     };
+  });
+
+  // Run cycles that were not bought (free sign-up run, changes by staff). The internal reason is never included.
+  app.get('/run-cycles', async (req) => {
+    const rows = await memberRunCycleHistory(ctx.db, req.user.id, 100);
+    return rows.map((r) => ({ id: r.id, kind: r.kind, amount: r.amount, balanceAfter: r.balance_after, note: r.note, createdAt: r.created_at }));
   });
 
   app.get('/transactions', async (req) => {

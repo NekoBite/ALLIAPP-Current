@@ -425,7 +425,14 @@ async function memberDrawer(id, refresh) {
     <div class="row" style="margin:14px 0">
       ${can('members.manage') ? (m.suspended_at ? '<button data-restore>Restore account</button>' : '<button class="danger" data-suspend>Suspend account</button>') : ''}
       ${isSuper() ? '<button data-adjust>Adjust balance</button>' : ''}
+      ${can('members.run_cycles') ? '<button data-cycles>Adjust run cycles</button>' : ''}
     </div>
+    <div class="section-title">Run cycles not bought <small>free sign-up run, changes by staff</small></div>
+    <div class="table-wrap"><table><thead><tr><th>Date</th><th>Type</th><th class="num">Change</th><th class="num">After</th><th>By / reason</th></tr></thead><tbody>
+      ${d.runCycleEntries.map((e) => `<tr><td>${dt(e.created_at)}</td><td>${e.kind === 'signup' ? 'Free sign-up run' : 'Staff change'}</td>
+        <td class="num" style="color:${e.amount < 0 ? 'var(--red)' : 'var(--green)'}">${e.amount > 0 ? '+' : ''}${e.amount}</td><td class="num">${e.balance_after}</td>
+        <td>${e.kind === 'signup' ? '<span class="note">automatic</span>' : `${esc(e.actor || '')}<br><span class="note">${esc(e.reason || '')}${e.note ? ` · shown to member: “${esc(e.note)}”` : ''}</span>`}</td></tr>`).join('') || '<tr><td colspan="5" class="empty">None</td></tr>'}
+    </tbody></table></div>
     <div class="section-title">Ledger <small>last 100 entries</small></div>
     <div class="table-wrap"><table><thead><tr><th>Date</th><th>Type</th><th class="num">Amount</th></tr></thead><tbody>
       ${d.ledger.map((l) => `<tr><td>${dt(l.created_at)}</td><td>${esc(KIND[l.kind] || l.kind)}</td><td class="num" style="color:${Number(l.amount) < 0 ? 'var(--red)' : 'var(--green)'}">${Number(l.amount) > 0 ? '+' : ''}${usdt(l.amount)}</td></tr>`).join('') || '<tr><td colspan="3" class="empty">No transactions</td></tr>'}
@@ -438,7 +445,7 @@ async function memberDrawer(id, refresh) {
   const close = () => { ov.innerHTML = ''; };
   $('.drawer-bg', ov).onclick = close; $('[data-close]', ov).onclick = close;
   const reopen = async () => { await refresh?.(); memberDrawer(id, refresh); };
-  const sus = $('[data-suspend]', ov), res = $('[data-restore]', ov), adj = $('[data-adjust]', ov);
+  const sus = $('[data-suspend]', ov), res = $('[data-restore]', ov), adj = $('[data-adjust]', ov), cyc = $('[data-cycles]', ov);
   if (sus) sus.onclick = async () => {
     const v = await modal({ title: 'Suspend account', text: 'They are signed out everywhere and cannot sign in, buy or withdraw until restored.', fields: [{ name: 'reason', label: 'Reason (kept in the audit log)', type: 'textarea' }], confirm: 'Suspend' });
     if (v) api(`/admin/members/${id}/suspend`, { method: 'POST', body: v }).then(() => { toast('Account suspended'); reopen(); }).catch(fail);
@@ -447,6 +454,29 @@ async function memberDrawer(id, refresh) {
   if (adj) adj.onclick = async () => {
     const v = await modal({ title: 'Adjust balance', text: 'Use a negative number to deduct. This is recorded in the member\'s ledger and the audit log.', fields: [{ name: 'amount', label: 'Amount (USDT)', placeholder: 'e.g. 10 or -10' }, { name: 'reason', label: 'Reason', type: 'textarea' }], confirm: 'Apply adjustment' });
     if (v) api(`/admin/members/${id}/adjust`, { method: 'POST', body: { amount: v.amount, reason: v.reason } }).then(() => { toast('Balance adjusted'); reopen(); }).catch(fail);
+  };
+  if (cyc) cyc.onclick = async () => {
+    const now = Number(m.run_cycles);
+    const v = await modal({
+      title: 'Adjust run cycles',
+      text: `${esc(m.username || m.email)} has <b>${now}</b> run cycles now. These are free: no money moves and no commission is paid. Each change is recorded in the member's history and the audit log.`,
+      fields: [
+        { name: 'mode', label: 'What to do', type: 'select', options: [['add', 'Add run cycles'], ['remove', 'Remove run cycles'], ['set', `Set the total to… (currently ${now})`]] },
+        { name: 'amount', label: 'Number of run cycles', type: 'number', placeholder: 'whole number, e.g. 5' },
+        { name: 'reason', label: 'Reason (staff only)', type: 'textarea', placeholder: 'e.g. Compensation for the 12 Nov outage' },
+        { name: 'note', label: 'Note shown to the member (optional)', placeholder: 'e.g. Bonus from the ALLI Run team' },
+      ],
+      confirm: 'Apply',
+    });
+    if (!v) return;
+    const n = Number(v.amount);
+    if (!Number.isInteger(n) || n < 0 || v.amount === '') { fail(new Error('Enter a whole number of run cycles, zero or more')); return; }
+    // "Set to" becomes a change from the count the admin saw, so cycles the member bought a moment ago are never wiped out.
+    // The server also gets that count and refuses the change if it no longer matches.
+    const change = v.mode === 'add' ? n : v.mode === 'remove' ? -n : n - now;
+    if (change === 0) { fail(new Error(v.mode === 'set' ? `The member already has ${now} run cycles` : 'Enter a number above zero')); return; }
+    api(`/admin/members/${id}/run-cycles`, { method: 'POST', body: { change, reason: v.reason, note: v.note, ...(v.mode === 'set' ? { expected: now } : {}) } })
+      .then((r) => { toast(`Run cycles: ${r.before} → ${r.after}`); reopen(); }).catch(fail);
   };
 }
 
@@ -562,6 +592,8 @@ async function pageCommissionConfig(el) {
           <label class="field">Duration (days)<input id="c-days" type="number" min="1" value="${config.membershipDays}"></label>
           <label class="field">Run cycles granted<input id="c-cycles" type="number" min="0" value="${config.runCyclesPerMembership}"></label>
         </div>
+        <label class="field" style="margin-top:16px">Free run cycles for every new sign-up (0 = off)<input id="c-signup" type="number" min="0" value="${config.signupRunCycles}"></label>
+        <p class="note">Given once, when a new account is created. Not revenue, and no commission is paid on it. Existing members are not affected.</p>
         <div class="toggle" style="margin-top:16px"><div><b>Uplines must be active members to earn</b><div class="note">When on, a sponsor whose membership has lapsed is skipped. Their share is not passed up the chain.</div></div>
           <label class="switch"><input type="checkbox" id="c-active" ${config.requireActiveMembership ? 'checked' : ''}><span></span></label></div>
       </div>
@@ -606,7 +638,7 @@ async function pageCommissionConfig(el) {
   $('#x-price', el).oninput = $('#x-comm', el).onchange = drawLevels;
   drawLevels();
   $('#c-save', el).onclick = () => api('/admin/settings', { method: 'PUT', body: { note: $('#c-note', el).value || null, config: {
-    membershipPrice: $('#c-price', el).value.trim(), membershipDays: Number($('#c-days', el).value), runCyclesPerMembership: Number($('#c-cycles', el).value),
+    membershipPrice: $('#c-price', el).value.trim(), membershipDays: Number($('#c-days', el).value), runCyclesPerMembership: Number($('#c-cycles', el).value), signupRunCycles: Number($('#c-signup', el).value),
     requireActiveMembership: $('#c-active', el).checked, commissionLevels: levels.map((l) => ({ type: l.type, value: String(l.value).trim() })),
     extraRunPrice: $('#x-price', el).value.trim(), extraRunMaxPerMonth: Number($('#x-max', el).value), extraRunCommission: $('#x-comm', el).checked,
   } } }).then(() => toast('Saved. New purchases use these rates.')).catch(fail);
@@ -632,6 +664,8 @@ async function pageSettings(el) {
           <label class="field">Limit per member per 24 h (USDT, 0 = none)<input id="s-limit" value="${esc(c.dailyWithdrawalLimit)}" ${editable ? '' : 'disabled'}></label>
           <label class="field">Auto-approve up to (USDT, 0 = review all)<input id="s-auto" value="${esc(c.autoApproveBelow)}" ${editable ? '' : 'disabled'}></label>
         </div></div>
+      <div class="card"><h3 style="margin:0">Manual run-cycle changes</h3><p class="note">The most run cycles one change by staff can add or remove. It limits the damage from a typing mistake.</p>
+        <label class="field">Limit per change<input id="s-maxrc" type="number" min="1" value="${c.maxRunCycleAdjustment}" ${editable ? '' : 'disabled'}></label></div>
       <div class="row"><input id="s-note" placeholder="Note for the audit log (optional)" style="flex:1"><button class="primary" id="s-save" ${editable ? '' : 'disabled title="Needs the settings permission"'}>Save settings</button></div>
       <div class="section-title">Change history <small>last 50 versions</small></div><div id="s-hist"></div>
     </div>`;
@@ -639,6 +673,7 @@ async function pageSettings(el) {
     maintenanceMode: $('#s-maint', el).checked, maintenanceMessage: $('#s-msg', el).value, referralRequired: $('#s-ref', el).checked,
     withdrawalsEnabled: $('#s-wd', el).checked, minWithdrawal: $('#s-min', el).value.trim(), withdrawalFee: $('#s-fee', el).value.trim(),
     dailyWithdrawalLimit: $('#s-limit', el).value.trim(), autoApproveBelow: $('#s-auto', el).value.trim(),
+    maxRunCycleAdjustment: Number($('#s-maxrc', el).value),
   } } }).then(() => { toast('Settings saved'); pageSettings(el); }).catch(fail);
   if (can('finance.view')) {
     const h = await api('/admin/settings/history').catch(() => []);
