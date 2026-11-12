@@ -1,10 +1,13 @@
+import { isAddress } from 'ethers';
 import { setUsername, isActiveMember, getUser } from '../services/users.js';
+import { ValidationError } from '../services/settings.js';
 import { balanceOf } from '../services/ledger.js';
 import { buyMembership, buyExtraRuns, extraRunsThisMonth } from '../services/purchase.js';
 import { downline } from '../services/referral.js';
 import { setPassword, usesPassword } from '../services/auth.js';
 import { SESSION_COOKIE } from '../constants.js';
 import { currentSettings } from '../services/settings.js';
+import { STAFF_ROLES } from '../services/staff.js';
 import { requestWithdrawal, cancelWithdrawal, listUserWithdrawals } from '../services/withdrawals.js';
 
 export default async function meRoutes(app) {
@@ -23,6 +26,9 @@ export default async function meRoutes(app) {
       role: u.role,
       hasPassword: !!u.password_hash,
       needsPassword: usesPassword(u) && !u.password_hash,
+      walletAddress: u.wallet_address,
+      // The "wallet is ready" screen is for members, once, after the first sign-in. Staff never see it.
+      onboarded: !!u.onboarded_at || STAFF_ROLES.includes(u.role),
       sponsor,
       balance: await balanceOf(ctx.db, u.id),
       depositAddress: u.deposit_address,
@@ -80,6 +86,18 @@ export default async function meRoutes(app) {
   });
 
   app.post('/withdrawals/:id/cancel', async (req) => cancelWithdrawal(ctx, { userId: req.user.id, id: Number(req.params.id) }));
+
+  // The member's own wallet. The keys are made in their browser and shown to them once; only the public
+  // address comes here. Saving it also ends onboarding, so the "wallet is ready" screen is shown once.
+  app.post('/wallet-ready', async (req) => {
+    const address = req.body?.address;
+    if (typeof address !== 'string' || !isAddress(address)) throw new ValidationError('That is not a valid wallet address');
+    await ctx.db.query(
+      'UPDATE users SET wallet_address = COALESCE(wallet_address, ?), onboarded_at = COALESCE(onboarded_at, UTC_TIMESTAMP()) WHERE id = ?',
+      [address, req.user.id],
+    );
+    return { ok: true };
+  });
 
   app.put('/password', { config: { rateLimit: { max: ctx.cfg.authRateLimit, timeWindow: '10 minutes' } } }, async (req) => {
     await setPassword(ctx, req.user, req.cookies[SESSION_COOKIE], req.body?.password);

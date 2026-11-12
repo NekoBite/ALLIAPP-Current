@@ -66,8 +66,20 @@ export function loadConfig(overrides = {}) {
     sessionDays: int('SESSION_DAYS', 30),
     loginCodeMinutes: int('LOGIN_CODE_MINUTES', 10),
     loginCodesPerHour: int('LOGIN_CODES_PER_HOUR', 5),
+    // Minimum wait before another code can be sent to the same email (the "Resend in 0:42" countdown).
+    resendSeconds: int('RESEND_SECONDS', 60),
+
+    // "Continue with Google". Both must be set for the button to work; otherwise it shows greyed out.
+    // The redirect URI must be registered in Google Cloud exactly as written here.
+    google: {
+      clientId: process.env.GOOGLE_CLIENT_ID || '',
+      clientSecret: process.env.GOOGLE_CLIENT_SECRET || '',
+    },
     // Per-IP limits: sign-in endpoints per 10 minutes, and all requests per minute.
     authRateLimit: int('AUTH_RATE_LIMIT', 10),
+    // Password sign-in has no attempt limit per member in this phase; this per-IP ceiling only stops a flood
+    // (every check costs about a second of CPU), and is high enough for a shared mobile or office address.
+    passwordRateLimit: int('PASSWORD_RATE_LIMIT', 120),
     rateLimitPerMinute: int('RATE_LIMIT_PER_MINUTE', 120),
   };
   return { ...cfg, ...overrides };

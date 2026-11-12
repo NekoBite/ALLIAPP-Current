@@ -16,7 +16,7 @@ const TEST_DB = process.env.TEST_DB_NAME || 'allirun_test';
 
 export async function setup() {
   // Every test request comes from one IP, so the production rate limits are raised here.
-  const cfg = loadConfig({ depositXpub: TEST_XPUB, authRateLimit: 100_000, rateLimitPerMinute: 100_000, loginCodesPerHour: 100_000 });
+  const cfg = loadConfig({ depositXpub: TEST_XPUB, authRateLimit: 100_000, passwordRateLimit: 100_000, rateLimitPerMinute: 100_000, loginCodesPerHour: 100_000, resendSeconds: 0 });
   cfg.db = { ...cfg.db, database: TEST_DB, password: process.env.DB_PASSWORD ?? 'test' };
   const admin = await mysql.createConnection({ ...cfg.db, database: undefined });
   await admin.query(`DROP DATABASE IF EXISTS \`${TEST_DB}\``);

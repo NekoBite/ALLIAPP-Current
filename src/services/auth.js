@@ -6,24 +6,32 @@ import { hashPassword, passwordProblem, verifyAgainstNothing, verifyPassword } f
 import { STAFF_ROLES } from './staff.js';
 
 class TooManyRequests extends Error {
-  constructor(m) { super(m); this.statusCode = 429; }
+  constructor(m, retryAfter) { super(m); this.statusCode = 429; this.retryAfter = retryAfter; }
 }
 
 const MAX_ATTEMPTS = 5;
-// Consecutive wrong passwords before the account pauses, and for how long. The emailed code still works.
-const PASSWORD_MAX_FAILURES = 10;
-const PASSWORD_LOCK_MINUTES = 15;
 // How recent an emailed code must be to change a password that already exists.
 const RESET_WINDOW_MINUTES = 15;
 
 class AuthFailed extends Error {
-  constructor(m = 'Incorrect email or password') { super(m); this.statusCode = 401; }
+  constructor(m = 'Incorrect password. Try again.') { super(m); this.statusCode = 401; }
 }
 
 export async function requestLoginCode(ctx, rawEmail) {
   const { db, cfg, mailer } = ctx;
   const email = normaliseEmail(rawEmail);
   if (!email) throw new ValidationError('Enter a valid email address');
+
+  // "Resend in 0:42": while the last code is still waiting to be used, a new one has to wait, so the button cannot be
+  // used to flood a mailbox. A code that was already used does not hold anything up.
+  const [[{ age }]] = await db.query(
+    'SELECT TIMESTAMPDIFF(SECOND, MAX(created_at), UTC_TIMESTAMP()) AS age FROM login_codes WHERE email = ? AND consumed_at IS NULL',
+    [email],
+  );
+  if (age !== null && age < cfg.resendSeconds) {
+    const wait = cfg.resendSeconds - age;
+    throw new TooManyRequests(`Please wait ${wait} seconds before asking for another code.`, wait);
+  }
 
   const [[{ n }]] = await db.query(
     'SELECT COUNT(*) AS n FROM login_codes WHERE email = ? AND created_at > UTC_TIMESTAMP() - INTERVAL 1 HOUR',
@@ -41,6 +49,20 @@ export async function requestLoginCode(ctx, rawEmail) {
     subject: `Your ALLI Run code: ${code}`,
     text: `Your ALLI Run sign-in code is ${code}\n\nIt expires in ${cfg.loginCodeMinutes} minutes. If you did not request it, ignore this email.`,
   });
+  return { resendIn: cfg.resendSeconds, expiresMinutes: cfg.loginCodeMinutes };
+}
+
+/**
+ * First step of sign-in: one email field. A member who has a password goes to the password screen; everyone
+ * else (new, no password yet, staff) is emailed a code. Returns { method: 'password' } or { method: 'code', resendIn }.
+ */
+export async function startSignIn(ctx, rawEmail) {
+  const email = normaliseEmail(rawEmail);
+  if (!email) throw new ValidationError('Enter a valid email address');
+  const user = await findUserByEmail(ctx.db, email);
+  if (user && usesPassword(user) && user.password_hash) return { method: 'password' };
+  const { resendIn, expiresMinutes } = await requestLoginCode(ctx, email);
+  return { method: 'code', resendIn, expiresMinutes };
 }
 
 /**
@@ -94,43 +116,68 @@ export async function verifyLoginCode(ctx, { email: rawEmail, code, ref }) {
   });
 }
 
+/**
+ * Signs a member in with a Google account whose email Google has verified. Creates the account on first sign-in
+ * (with the referrer as sponsor, same as the emailed code) and links the Google id to it. Staff are refused:
+ * they sign in with the emailed code only. Throws an error with .reason = 'staff' | 'suspended' | 'invite' | 'linked'.
+ */
+export async function googleSignIn(ctx, { sub, email }, ref) {
+  const { db, cfg } = ctx;
+  const refuse = (reason) => Object.assign(new Error(reason), { reason });
+  return withTx(db, async (conn) => {
+    let [[user]] = await conn.query('SELECT * FROM users WHERE google_sub = ? FOR UPDATE', [sub]);
+    if (!user) {
+      user = await findUserByEmail(conn, normaliseEmail(email));
+      if (user?.google_sub && user.google_sub !== sub) throw refuse('linked');
+    }
+    let created = false;
+    if (user) {
+      if (!usesPassword(user)) throw refuse('staff');
+      if (user.suspended_at) throw refuse('suspended');
+      if (!user.google_sub) await conn.query('UPDATE users SET google_sub = ? WHERE id = ?', [sub, user.id]);
+    } else {
+      const sponsor = ref ? await findUserByUsername(conn, String(ref)) : null;
+      if (!sponsor && (await currentSettings(conn)).config.referralRequired) throw refuse('invite');
+      const id = await createUser(conn, { email: normaliseEmail(email), sponsorId: sponsor?.id ?? null, xpub: cfg.depositXpub });
+      await conn.query('UPDATE users SET google_sub = ? WHERE id = ?', [sub, id]);
+      [[user]] = await conn.query('SELECT * FROM users WHERE id = ?', [id]);
+      created = true;
+    }
+    const token = randomToken();
+    await conn.query(
+      'INSERT INTO sessions (token_hash, user_id, expires_at) VALUES (?, ?, UTC_TIMESTAMP() + INTERVAL ? DAY)',
+      [sha256(token), user.id, cfg.sessionDays],
+    );
+    return { token, user, created };
+  });
+}
+
 /** Staff sign in with the emailed code only: no password is asked for, stored or accepted. */
 export const usesPassword = (user) => !STAFF_ROLES.includes(user.role);
 
-/** Signs a member in with email and password. Returns { token, user }. */
+/**
+ * Signs a member in with email and password. Returns { token, user }.
+ * There is no attempt limit in this phase (only the per-IP request limit on the route). The reason for every refusal
+ * is logged, without the email or password, so a support question can be answered from the log.
+ */
 export async function passwordLogin(ctx, { email: rawEmail, password }) {
   const { db, cfg } = ctx;
-  const email = normaliseEmail(rawEmail);
-  if (!email) throw new AuthFailed();
-  const user = await findUserByEmail(db, email);
-  // Accounts made before passwords existed have none. Sending them a code proves the mailbox before they
-  // choose one, so a password can never be set by someone who only knows the email address. Nothing is
-  // signed in here; the client asks for the code, then for a password.
-  if (user && usesPassword(user) && !user.password_hash) {
-    await requestLoginCode(ctx, email);
-    return { needsPassword: true };
-  }
-  // The same refusal for an unknown email, staff and a wrong password.
-  if (!user || !usesPassword(user) || typeof password !== 'string' || !password || password.length > 128) {
+  const refuse = async (reason, userId = null) => {
+    ctx.log?.info({ reason, userId }, 'password sign-in refused');
     await verifyAgainstNothing(String(password ?? ''));
     throw new AuthFailed();
-  }
-  if (user.pw_locked_until && new Date(user.pw_locked_until) > new Date()) {
-    throw Object.assign(new Error('Too many incorrect passwords. Wait a few minutes, or use "Forgot password".'), { statusCode: 429 });
-  }
-  if (!(await verifyPassword(password, user.password_hash))) {
-    await db.query(
-      `UPDATE users SET
-         pw_locked_until = IF(pw_failed_count + 1 >= ?, UTC_TIMESTAMP() + INTERVAL ? MINUTE, pw_locked_until),
-         pw_failed_count = IF(pw_failed_count + 1 >= ?, 0, pw_failed_count + 1)
-       WHERE id = ?`,
-      [PASSWORD_MAX_FAILURES, PASSWORD_LOCK_MINUTES, PASSWORD_MAX_FAILURES, user.id],
-    );
-    throw new AuthFailed();
-  }
+  };
+  const email = normaliseEmail(rawEmail);
+  if (!email) return refuse('invalid_email');
+  const user = await findUserByEmail(db, email);
+  // The same refusal for an unknown email, staff, no password set and a wrong password.
+  if (!user) return refuse('unknown_email');
+  if (!usesPassword(user)) return refuse('staff_account', user.id);
+  if (!user.password_hash) return refuse('no_password_set', user.id);
+  if (typeof password !== 'string' || !password || password.length > 128) return refuse('bad_input', user.id);
+  if (!(await verifyPassword(password, user.password_hash))) return refuse('wrong_password', user.id);
   if (user.suspended_at) throw Object.assign(new Error('This account is suspended. Contact support.'), { statusCode: 403 });
 
-  await db.query('UPDATE users SET pw_failed_count = 0, pw_locked_until = NULL WHERE id = ?', [user.id]);
   const token = randomToken();
   await db.query(
     'INSERT INTO sessions (token_hash, user_id, expires_at) VALUES (?, ?, UTC_TIMESTAMP() + INTERVAL ? DAY)',
@@ -148,7 +195,7 @@ export async function passwordLogin(ctx, { email: rawEmail, password }) {
 export async function setPassword(ctx, user, sessionToken, password) {
   const { db } = ctx;
   if (!usesPassword(user)) throw Object.assign(new Error('Staff sign in with an emailed code.'), { statusCode: 403 });
-  const problem = passwordProblem(password, user.email);
+  const problem = passwordProblem(password);
   if (problem) throw new ValidationError(problem);
 
   if (user.password_hash) {

@@ -2,7 +2,7 @@
 
 Backend and web UI for ALLI Run memberships. It covers:
 
-- sign-up by emailed 6-digit code, then sign-in with email and password
+- onboarding and sign-in: one email field, then a password or an emailed 6-digit code; Google sign-in; a wallet the member holds the keys to
 - usernames
 - the referral tree
 - custodial USDT balances on BNB Chain
@@ -14,7 +14,7 @@ Admin settings are versioned and audited. The treasury address is protected.
 
 | Area | Status |
 |---|---|
-| Sign up by emailed code; the member then chooses a password and signs in with email and password. "Forgot password" uses a new code. Accounts made before passwords have none: signing in with a password emails a code, then asks them to set one. Member profile page (account details, change password) | Done |
+| Onboarding and sign-in (design: Figma "01 Onboarding & Sign In"). One email field decides the road: a member with a password goes to the password screen, everyone else is emailed a 6-digit code (six boxes, paste fills all six, "Resend in 0:42" countdown). After a code: choose a password (**Skip** allowed; it is offered again at the next code sign-in, and can be set in Profile), then a username, then the **"Your wallet is ready"** screen, shown once. "Forget Password?" emails a code and then asks for a new password. No password rules and no limit on wrong passwords in this phase. **Continue with Google** (see below). Member profile page (account details, wallet, change password) | Done |
 | Referral links `/r/<username>`; sponsor fixed at sign-up | Done |
 | Usernames: self-chosen, unique ignoring case, set once | Done |
 | Per-user deposit address (HD-derived from an xpub; no keys on the server) | Done |
@@ -102,13 +102,24 @@ colours and fonts in the variables at the top of `theme.css` to re-skin everythi
 - **Public landing page** (signed out): hero, how it works, membership, referral levels, token,
   FAQ. The price, days, run cycles, commission levels and extra-run price are **read live from the
   settings** (`GET /api/public/info`), so the page can't advertise numbers the system doesn't pay.
-- **Sign-in / sign-up** is one email-code card (no passwords), with an "Invited by" banner on invite links.
+- **Onboarding / sign-in** follows the Figma frames: email, code, choose password, enter password, username, wallet ready, with an "Invited by" banner on invite links. Facebook and X buttons from the frames are not built.
+- **The wallet** is made in the member's browser (ethers, served from `/vendor/ethers/`). The recovery phrase and private key are shown to the member once and **never sent to the server**; only the public address is saved (`POST /api/me/wallet-ready`), and it pre-fills the withdrawal form. We cannot recover it for them.
 - **The signed-in dashboard** keeps all existing features in the new style.
 - **Colours and logo:** the palette is the ALLI green (emerald to lime, on a dark green-black
   background), set in the variables at the top of `theme.css`; the back office uses the same green.
-  The logo is the ALLI Coin "A" mark in green, in `public/logo.svg` (also used as the favicon).
+  The logo is the ALLI Coin tile in green with an orange "A" mark, in `public/logo.svg` (also used as the favicon).
   To use a different green, change the `142 71% 45%` style values in `theme.css` and the fill in
   `logo.svg`.
+
+### Google sign-in
+
+Off until configured; until then the button is greyed out. To turn it on:
+
+1. In Google Cloud Console, create an **OAuth client ID** of type *Web application* (consent screen scopes: `openid`, `email`).
+2. Add this **authorised redirect URI**, exactly: `<PUBLIC_URL>/api/auth/google/callback`, for example `https://alliapp.io/api/auth/google/callback`.
+3. Put `GOOGLE_CLIENT_ID` and `GOOGLE_CLIENT_SECRET` in `.env` and restart the web process.
+
+It uses the authorisation code flow with PKCE and only accepts an email Google has verified. A new email creates an account (invite rules apply); an existing email signs in to the same account. **Staff cannot use Google**: they sign in with the emailed code. The flow always runs on the `PUBLIC_URL` host, so a visitor on another domain is sent there first.
 
 ## Back office
 
