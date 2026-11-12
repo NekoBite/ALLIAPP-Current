@@ -139,18 +139,33 @@ fi
 
 # ---------------------------------------------------------------- 2. backup
 BACKUP_FILE=""
+DUMP_CNF=""
+cleanup() { [ -z "$DUMP_CNF" ] || rm -f "$DUMP_CNF"; }
+trap cleanup EXIT
 if [ "$BACKUP" = 1 ]; then
   command -v mysqldump >/dev/null 2>&1 || die "'mysqldump' not found. Install the MariaDB client, or pass --no-backup to skip the backup."
   say "Backing up the database"
   umask 077
   mkdir -p "$BACKUP_DIR"
   BACKUP_FILE="$BACKUP_DIR/${DB_NAME}-$(date -u +%Y%m%dT%H%M%SZ)-before-${NEW:0:7}.sql.gz"
-  # The password goes in the environment, not on the command line, so it does not show in `ps`.
-  if ! MYSQL_PWD="$DB_PASSWORD" mysqldump -h "$DB_HOST" -P "$DB_PORT" -u "$DB_USER" \
-        --single-transaction --routines --triggers "$DB_NAME" | gzip > "$BACKUP_FILE"; then
+  # The login goes in a private temporary file that mysqldump reads with --defaults-file. That makes it ignore every
+  # other option file on the machine (such as /root/.my.cnf or /etc/my.cnf, whose `password=` would otherwise win over
+  # an environment variable), and it keeps the password off the command line and out of `ps`.
+  # Values are written inside double quotes, where a backslash and a double quote must be escaped.
+  oq() { local v="${1//\\/\\\\}"; printf '"%s"' "${v//\"/\\\"}"; }
+  DUMP_CNF="$(mktemp)"
+  {
+    printf '[client]\n'
+    printf 'user=%s\n' "$(oq "$DB_USER")"
+    printf 'password=%s\n' "$(oq "$DB_PASSWORD")"
+    printf 'host=%s\n' "$(oq "$DB_HOST")"
+    printf 'port=%s\n' "$DB_PORT"
+  } > "$DUMP_CNF"
+  if ! mysqldump --defaults-file="$DUMP_CNF" --single-transaction --routines --triggers "$DB_NAME" | gzip > "$BACKUP_FILE"; then
     rm -f "$BACKUP_FILE"
-    die "the database backup failed, so nothing was changed"
+    die "the database backup failed, so nothing was changed. It logs in with DB_USER, DB_PASSWORD, DB_HOST and DB_PORT from .env (the same login the app uses): check the error above."
   fi
+  rm -f "$DUMP_CNF"; DUMP_CNF=""
   [ -s "$BACKUP_FILE" ] || { rm -f "$BACKUP_FILE"; die "the database backup came out empty, so nothing was changed"; }
   note "saved $BACKUP_FILE ($(du -h "$BACKUP_FILE" | cut -f1))"
 else
