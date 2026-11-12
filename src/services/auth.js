@@ -1,6 +1,7 @@
 import { hmac, sha256, randomToken, sixDigitCode, safeEqualHex } from '../lib/crypto.js';
 import { withTx } from '../db.js';
 import { createUser, findUserByEmail, findUserByUsername, normaliseEmail } from './users.js';
+import { grantSignupRunCycles } from './runcycles.js';
 import { ValidationError, currentSettings } from './settings.js';
 import { hashPassword, passwordProblem, verifyAgainstNothing, verifyPassword } from '../lib/password.js';
 import { STAFF_ROLES } from './staff.js';
@@ -98,6 +99,7 @@ export async function verifyLoginCode(ctx, { email: rawEmail, code, ref }) {
 
     if (!user) {
       const id = await createUser(conn, { email, sponsorId: sponsor?.id ?? null, xpub: cfg.depositXpub });
+      await grantSignupRunCycles(conn, id); // free sign-up run cycle, in the same transaction as the account
       [[user]] = await conn.query('SELECT * FROM users WHERE id = ?', [id]);
       created = true;
     }
@@ -140,6 +142,7 @@ export async function googleSignIn(ctx, { sub, email }, ref) {
       if (!sponsor && (await currentSettings(conn)).config.referralRequired) throw refuse('invite');
       const id = await createUser(conn, { email: normaliseEmail(email), sponsorId: sponsor?.id ?? null, xpub: cfg.depositXpub });
       await conn.query('UPDATE users SET google_sub = ? WHERE id = ?', [sub, id]);
+      await grantSignupRunCycles(conn, id); // free sign-up run cycle, in the same transaction as the account
       [[user]] = await conn.query('SELECT * FROM users WHERE id = ?', [id]);
       created = true;
     }

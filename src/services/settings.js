@@ -29,6 +29,10 @@ export const SETTING_DEFAULTS = Object.freeze({
   // When on, extra-run purchases pay the PERCENT commission levels. Fixed-USDT levels apply to
   // memberships only (a fixed 5 USDT on a 0.83 USDT purchase would pay out more than it earned).
   extraRunCommission: true,
+  // Free run cycles given once to every new member at sign-up. 0 = off. Not revenue, pays no commission.
+  signupRunCycles: 1,
+  // The most run cycles one manual change by staff may add or remove.
+  maxRunCycleAdjustment: 300,
 });
 export const WITHDRAWAL_DEFAULTS = SETTING_DEFAULTS;
 
@@ -122,6 +126,14 @@ export function validateSettings(cfg) {
   }
   out.extraRunMaxPerMonth = w.extraRunMaxPerMonth;
   out.extraRunCommission = w.extraRunCommission !== false;
+  if (!Number.isInteger(w.signupRunCycles) || w.signupRunCycles < 0 || w.signupRunCycles > 3650) {
+    throw new ValidationError('signupRunCycles must be a whole number from 0 to 3650');
+  }
+  out.signupRunCycles = w.signupRunCycles;
+  if (!Number.isInteger(w.maxRunCycleAdjustment) || w.maxRunCycleAdjustment < 1 || w.maxRunCycleAdjustment > 100000) {
+    throw new ValidationError('maxRunCycleAdjustment must be a whole number from 1 to 100000');
+  }
+  out.maxRunCycleAdjustment = w.maxRunCycleAdjustment;
   // Same guard as memberships: percent levels on extra runs must never total more than 100%.
   const percentTotal = out.commissionLevels.filter((l) => l.type === 'percent').reduce((a, l) => a + toUnits(l.value), 0n);
   if (out.extraRunCommission && percentTotal > toUnits('100')) {

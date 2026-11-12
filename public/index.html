@@ -55,7 +55,7 @@
         <a class="btn primary" href="#signup">Start for free</a>
         <a class="btn ghost" href="#how" data-anchor>How it works</a>
       </div>
-      <div class="fine">Sign up with just your email. No password to remember.</div>
+      <div class="fine"><span id="free-run" hidden></span> Sign up with just your email. No password to remember.</div>
     </section>
 
     <div class="cards c4" style="margin-top:8px">
@@ -69,7 +69,7 @@
       <h2>How it works</h2>
       <p class="sub">Four simple steps from sign-up to your first reward.</p>
       <div class="cards c4">
-        <div class="card"><span class="step-n">01</span><span class="ico"><svg viewBox="0 0 24 24"><path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><line x1="19" x2="19" y1="8" y2="14"/><line x1="22" x2="16" y1="11" y2="11"/></svg></span><h3>Sign up free</h3><p>Create an account with your email. We generate your wallet address automatically.</p></div>
+        <div class="card"><span class="step-n">01</span><span class="ico"><svg viewBox="0 0 24 24"><path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><line x1="19" x2="19" y1="8" y2="14"/><line x1="22" x2="16" y1="11" y2="11"/></svg></span><h3>Sign up free</h3><p id="how-1">Create an account with your email. We generate your wallet address automatically.</p></div>
         <div class="card"><span class="step-n">02</span><span class="ico"><svg viewBox="0 0 24 24"><path d="M12 17V3"/><path d="m6 11 6 6 6-6"/><path d="M19 21H5"/></svg></span><h3>Deposit USDT</h3><p>Send USDT (BEP-20) to your address. It appears in your balance after confirmation.</p></div>
         <div class="card"><span class="step-n">03</span><span class="ico"><svg viewBox="0 0 24 24"><path d="M4 14a1 1 0 0 1-.78-1.63l9.9-10.2a.5.5 0 0 1 .86.46l-1.92 6.02A1 1 0 0 0 13 10h7a1 1 0 0 1 .78 1.63l-9.9 10.2a.5.5 0 0 1-.86-.46l1.92-6.02A1 1 0 0 0 11 14z"/></svg></span><h3>Activate membership</h3><p id="how-3">Activate your membership from your balance to unlock run cycles and team commission.</p></div>
         <div class="card"><span class="step-n">04</span><span class="ico"><svg viewBox="0 0 24 24"><path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M22 21v-2a4 4 0 0 0-3-3.87"/><path d="M16 3.13a4 4 0 0 1 0 7.75"/></svg></span><h3>Invite &amp; earn more</h3><p id="how-4">Build a team and earn commission every time a member in your team activates.</p></div>
@@ -390,6 +390,11 @@
   <div class="card">
     <h2>History</h2>
     <table id="history"></table>
+    <div id="run-history-wrap" hidden>
+      <h2 style="margin-top:20px">Run cycles</h2>
+      <p class="note">Free run cycles and changes made by the ALLI Run team. Run cycles that come with a membership or an extra-runs purchase are not listed here.</p>
+      <table id="run-history"></table>
+    </div>
   </div>
 </main>
 
@@ -435,6 +440,12 @@ async function fillLanding() {
   $('plan-price').textContent = fmt(p.membershipPrice);
   $('plan-days').textContent = p.membershipDays;
   $('plan-runs').textContent = `${p.runCyclesPerMembership} run cycles with every activation`;
+  // The free sign-up run cycle is read from the live settings, so the page never promises what the system won't give.
+  const free = Number(p.signupRunCycles) || 0;
+  const freeText = `${free} free run cycle${free === 1 ? '' : 's'}`;
+  $('free-run').hidden = !free;
+  $('free-run').textContent = free ? `Get ${freeText} when you sign up.` : '';
+  if (free) $('how-1').textContent = `Create an account with your email and get ${freeText}. We generate your wallet address automatically.`;
   $('how-3').textContent = `Pay ${fmt(p.membershipPrice)} USDT from your balance to unlock ${p.membershipDays} days of membership and ${p.runCyclesPerMembership} run cycles.`;
   const lv = p.commissionLevels;
   const total = lv.length;
@@ -815,7 +826,7 @@ async function load() {
   $('f-withdraw').hidden = !me.withdrawals.enabled;
   $('w-amount').oninput();
 
-  const [team, tx, wl] = await Promise.all([api('/api/me/downline'), api('/api/me/transactions'), api('/api/me/withdrawals')]);
+  const [team, tx, wl, rc] = await Promise.all([api('/api/me/downline'), api('/api/me/transactions'), api('/api/me/withdrawals'), api('/api/me/run-cycles')]);
   $('w-list').innerHTML = wl.map((w) => {
     const [label, cls] = W_STATUS[w.status] || [w.status, 'off'];
     const link = w.txHash ? ` · <a href="https://bscscan.com/tx/${esc(w.txHash)}" target="_blank" rel="noopener">view</a>` : '';
@@ -842,6 +853,12 @@ async function load() {
         return `<tr><td>${label}<br><span class="note">${new Date(r.created_at).toLocaleString()}</span></td><td>${Number(r.amount) > 0 ? '+' : ''}${fmt(r.amount)}</td></tr>`;
       }).join('')
     : '<tr><td class="note">No transactions yet.</td><td></td></tr>';
+  $('run-history-wrap').hidden = !rc.length;
+  $('run-history').innerHTML = rc.map((r) => {
+    const label = r.kind === 'signup' ? 'Free sign-up run cycle' : r.amount > 0 ? 'Added by the ALLI Run team' : 'Removed by the ALLI Run team';
+    const note = r.note ? `<br><span class="note">${esc(r.note)}</span>` : '';
+    return `<tr><td>${label}${note}<br><span class="note">${new Date(r.createdAt).toLocaleString()} · you now have ${r.balanceAfter}</span></td><td>${r.amount > 0 ? '+' : ''}${r.amount}</td></tr>`;
+  }).join('');
   show('v-home');
 }
 

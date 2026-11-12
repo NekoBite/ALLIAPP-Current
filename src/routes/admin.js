@@ -7,6 +7,7 @@ import { approveWithdrawals, rejectWithdrawal } from '../services/withdrawals.js
 import { payoutStatus } from '../services/payouts.js';
 import { upline } from '../services/referral.js';
 import { post } from '../services/ledger.js';
+import { adjustRunCycles, staffRunCycleHistory } from '../services/runcycles.js';
 import { withTx } from '../db.js';
 import { toUnits, fromUnits } from '../lib/money.js';
 import {
@@ -16,7 +17,7 @@ import {
 const PAGE_SIZE = 50;
 const COMMISSION_KEYS = [
   'membershipPrice', 'membershipDays', 'runCyclesPerMembership', 'requireActiveMembership', 'commissionLevels',
-  'extraRunPrice', 'extraRunMaxPerMonth', 'extraRunCommission',
+  'extraRunPrice', 'extraRunMaxPerMonth', 'extraRunCommission', 'signupRunCycles',
 ];
 
 /** ?from=YYYY-MM-DD&to=YYYY-MM-DD (inclusive). Defaults to the last 30 days. */
@@ -154,7 +155,8 @@ export default async function adminRoutes(app) {
               (SELECT COUNT(*) FROM purchases WHERE user_id = ? AND kind = 'membership') AS memberships,
               (SELECT COALESCE(SUM(quantity),0) FROM purchases WHERE user_id = ? AND kind = 'extra_runs') AS extraRunsBought`, [id, id, id, id, id],
     );
-    return { member: u, upline: await upline(db, id, 4), generations, totals: sums, ledger, withdrawals };
+    const runCycleEntries = await staffRunCycleHistory(db, id, 100);
+    return { member: u, upline: await upline(db, id, 4), generations, totals: sums, ledger, withdrawals, runCycleEntries };
   });
 
   app.post('/members/:id/suspend', need('members.manage'), async (req) => setSuspended(ctx, req.user, {
@@ -175,6 +177,17 @@ export default async function adminRoutes(app) {
     await withTx(db, (conn) => post(conn, { userId: id, amount, kind: 'adjustment', refType: 'admin', refId: req.user.id }));
     await audit(db, { actorId: req.user.id, ip: req.ip, action: 'member.adjust_balance', details: { userId: id, amount: fromUnits(amount), reason } });
     return { ok: true };
+  });
+
+  // Manual run-cycle change: needs the members.run_cycles permission, reason required, fully audited.
+  // Sent as an amount to add or remove (not "set to N") so it can never wipe out cycles the member bought a moment
+  // ago. `expected` is the count the admin saw; if it no longer matches, the change is refused.
+  app.post('/members/:id/run-cycles', need('members.run_cycles'), async (req) => {
+    const b = req.body ?? {};
+    const r = await adjustRunCycles(ctx, req.user, {
+      userId: Number(req.params.id), change: b.change, reason: b.reason, note: b.note, expected: b.expected, ip: req.ip,
+    });
+    return { ok: true, ...r };
   });
 
   // ======================= Commissions =======================
