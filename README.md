@@ -321,6 +321,31 @@ npm test                    # needs a MariaDB user that can create the allirun_t
 7. **Create the first superadmin and set the treasury** (see Admin above). Then set the
    commission rates. Switch withdrawals on in settings when the payout wallet is funded.
 
+### Updating the app
+
+After the first install, update with `scripts/deploy.sh` on the server, from the app directory (as the user that runs PM2):
+
+```bash
+scripts/deploy.sh --dry-run    # show the incoming commits and new migrations; changes nothing
+scripts/deploy.sh              # deploy
+```
+
+It stops at the first problem, in this order:
+
+1. Refuses if the code on the server has local changes or the update is not a plain fast-forward of `main`.
+2. Dumps the database to `~/allirun-backups/` (gzip, owner-only).
+3. Pulls, runs `npm ci --omit=dev`, then `npm run migrate`.
+4. Restarts `allirun-web` and waits until PM2 reports the **new** process online **and** it answers with its live settings from the database.
+5. If `ADMIN_HOST` is set, checks that `/admin/` answers on that host and returns 404 on any other.
+
+If step 3 or 4 fails, the previous code is put back (and the web process restarted on it, with a check that it answers).
+**The database is not rolled back**: MariaDB cannot undo a migration, and a failed one may be half applied. The script prints the backup it made. Migrations are written to be additive, so the previous code keeps working after them.
+
+- `--workers` also restarts the deposit watcher and the payout worker. They are left alone by default; the script prints a note when code they load changed. The payout worker saves each signed transaction before broadcasting, so restarting it between sends is safe.
+- `--force` runs the steps even when the server is already on the latest commit. **The first time**, the server does not have the script yet, so run `git pull origin main && scripts/deploy.sh --force`.
+- `--no-backup` skips the dump. Settings: `DEPLOY_BRANCH`, `PM2_WEB`, `PM2_DEPOSITS`, `PM2_PAYOUTS`, `BACKUP_DIR` (see `scripts/deploy.sh --help`). It needs `mysqldump` (the MariaDB client) on the server.
+- Old backups are never deleted by the script; prune `~/allirun-backups/` yourself.
+
 ### Serving alliapp.io as well
 
 The same app answers on a second domain. The DNS **A record for `alliapp.io` must point at this server**.
