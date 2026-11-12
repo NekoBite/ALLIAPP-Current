@@ -156,66 +156,125 @@
   <p class="muted" id="maint-msg"></p>
 </main>
 
-<!-- ============================ Sign in / up ============================ -->
+<!-- ============================ 1.1 Sign in / sign up (one email field) ============================ -->
 <main id="v-login" class="auth" hidden>
-  <div class="card">
-    <span class="badge">ALLI Run</span>
-    <h2 id="auth-title">Create your account</h2>
-    <p class="sub" id="auth-sub">Enter your email and we'll send you a code.</p>
+  <div class="card ob">
+    <img class="mark" src="/logo.svg" alt="ALLI" width="52" height="52">
+    <div class="eyebrow">Welcome to ALLI</div>
+    <h2 class="display">Walk. <span class="grad">Grow. Earn.</span></h2>
+    <p class="sub">Walk 6,000 GPS-verified steps a day, grow a tree, and earn ALLI on BNB Smart Chain.</p>
+    <div class="free">Free wallet on sign-up</div>
     <div class="invite" id="ref-card" hidden>Invited by <b id="ref-name"></b></div>
-    <form id="f-signin" hidden>
-      <label for="si-email">Email</label>
-      <input id="si-email" type="email" autocomplete="username" placeholder="you@example.com" required>
-      <label for="si-password">Password</label>
-      <input id="si-password" type="password" autocomplete="current-password" maxlength="128" required>
-      <button class="btn primary block">Sign in</button>
-      <button type="button" class="btn ghost block" id="b-forgot">Forgot password?</button>
+    <form id="f-email" novalidate>
+      <label class="mlabel" for="email">Sign in with email</label>
+      <input id="email" type="email" autocomplete="username email" inputmode="email" autocapitalize="none" autocorrect="off" spellcheck="false" placeholder="you@example.com" required>
+      <button class="btn primary block" id="b-continue">Continue</button>
     </form>
-    <form id="f-email">
-      <label for="email">Email</label>
-      <input id="email" type="email" autocomplete="email" placeholder="you@example.com" required>
-      <button class="btn primary block">Send code</button>
-    </form>
-    <form id="f-code" hidden>
-      <label for="code">6-digit code sent to <b id="code-to"></b></label>
-      <input id="code" inputmode="numeric" autocomplete="one-time-code" pattern="\d{6}" maxlength="6" placeholder="123456" required>
-      <button class="btn primary block">Continue</button>
-      <button type="button" class="btn ghost block" id="b-back">Use a different email</button>
-    </form>
-    <div class="msg" id="m-login"></div>
-    <p class="note" style="text-align:center;margin:6px 0 0" id="auth-switch"></p>
+    <div class="divider"><span>or continue with</span></div>
+    <a class="btn ghost block" id="b-google" href="/api/auth/google" aria-disabled="true"><span class="g">G</span> Continue with Google</a>
+    <div class="msg" id="m-login" role="alert"></div>
+    <p class="fine" id="google-note" hidden>Google sign-in is not set up yet.</p>
   </div>
 </main>
 
-<!-- ============================ Choose password ============================ -->
+<!-- ============================ 1.2.1 Verify code ============================ -->
+<main id="v-code" class="auth" hidden>
+  <div class="card ob">
+    <button type="button" class="back" id="b-back" aria-label="Back">←</button>
+    <div class="eyebrow" id="code-step">Step 2 of 4</div>
+    <h2 id="code-title">Check your email</h2>
+    <p class="sub" id="code-sub"></p>
+    <form id="f-code">
+      <div class="otp" id="otp" role="group" aria-label="6-digit code"></div>
+      <div class="msg" id="m-code" role="alert"></div>
+      <button class="btn primary block" id="b-verify">Sign in</button>
+    </form>
+    <p class="resend" id="resend">Didn't get it? <span id="resend-txt"></span></p>
+    <button type="button" class="btn ghost block" id="b-other" style="margin-top:0">Use a different email</button>
+  </div>
+</main>
+
+<!-- ============================ 1.3 Choose password ============================ -->
 <main id="v-password" class="auth" hidden>
-  <div class="card">
-    <h2 id="pw-title">Choose a password</h2>
-    <p class="sub" id="pw-sub">You'll sign in with your email and this password from now on.</p>
+  <div class="card ob">
+    <div class="eyebrow" id="pw-step">Step 3 of 4</div>
+    <h2 id="pw-title">Choose your password</h2>
+    <p class="sub" id="pw-sub">Choose a password to sign in with next time.</p>
     <form id="f-password">
-      <label for="pw1">Password</label>
-      <input id="pw1" type="password" autocomplete="new-password" minlength="8" maxlength="128" required>
-      <label for="pw2">Confirm password</label>
-      <input id="pw2" type="password" autocomplete="new-password" minlength="8" maxlength="128" required>
-      <p class="note">At least 8 characters. A few random words is stronger than a short mix of symbols.</p>
-      <button class="btn primary block">Save password</button>
+      <label class="mlabel" for="pw1">Enter your password</label>
+      <input id="pw1" type="password" autocomplete="new-password" maxlength="128" required>
+      <label class="mlabel" for="pw2">Confirm your password</label>
+      <input id="pw2" type="password" autocomplete="new-password" maxlength="128" required>
+      <div class="msg" id="m-password" role="alert"></div>
+      <button class="btn primary block">Next</button>
     </form>
-    <div class="msg" id="m-password"></div>
+    <button type="button" class="btn ghost block" id="b-skip">Skip</button>
   </div>
 </main>
 
-<!-- ============================ Choose username ============================ -->
+<!-- ============================ 1.2.2 Enter password ============================ -->
+<main id="v-enterpw" class="auth" hidden>
+  <div class="card ob">
+    <button type="button" class="back" id="b-back2" aria-label="Back">←</button>
+    <div class="eyebrow">Step 2 of 2</div>
+    <h2>Enter your password</h2>
+    <p class="sub">Welcome back. Sign in as <b id="ep-who"></b>.</p>
+    <form id="f-enterpw">
+      <label class="mlabel" for="si-password">Enter your password</label>
+      <input id="si-password" type="password" autocomplete="current-password" maxlength="128" required>
+      <div class="msg" id="m-enterpw" role="alert"></div>
+      <button class="btn primary block">Next</button>
+    </form>
+    <button type="button" class="link" id="b-forgot">Forget Password?</button>
+  </div>
+</main>
+
+<!-- ============================ Choose username (step 4 of 4) ============================ -->
 <main id="v-username" class="auth" hidden>
-  <div class="card">
+  <div class="card ob">
+    <div class="eyebrow">Step 4 of 4</div>
     <h2>Pick your username</h2>
     <p class="sub">People you invite will see this name. It can't be changed later.</p>
     <form id="f-username">
-      <input id="username" maxlength="20" placeholder="3–20 letters, numbers or _" required>
+      <label class="mlabel" for="username">Username</label>
+      <input id="username" maxlength="20" autocomplete="off" autocapitalize="none" spellcheck="false" placeholder="3–20 letters, numbers or _" required>
+      <div class="msg" id="m-username" role="alert"></div>
       <button class="btn primary block">Save username</button>
     </form>
-    <div class="msg" id="m-username"></div>
   </div>
 </main>
+
+<!-- ============================ 1.3 Wallet ready (first sign-in only) ============================ -->
+<main id="v-wallet" class="auth" hidden>
+  <div class="card ob">
+    <div class="center">
+      <div class="tile">✓</div>
+      <h2>Your wallet is ready</h2>
+      <p class="sub">We created a BNB Smart Chain wallet for you. The keys were made on this device and were never sent to us.</p>
+    </div>
+    <div class="keybox">
+      <div class="top"><span class="mlabel" style="margin:0">Wallet address</span><button type="button" class="chip" data-wcopy="address">Copy</button></div>
+      <div class="val" id="wl-address">Creating your wallet…</div>
+    </div>
+    <div class="keybox">
+      <div class="top"><span class="mlabel" style="margin:0">Recovery phrase (12 words)</span>
+        <span class="tools"><button type="button" class="chip" data-reveal="phrase">Show</button><button type="button" class="chip" data-wcopy="phrase">Copy</button></span></div>
+      <div class="val hidden" id="wl-phrase">••••••••••••</div>
+    </div>
+    <div class="keybox">
+      <div class="top"><span class="mlabel" style="margin:0">Private key</span>
+        <span class="tools"><button type="button" class="chip" data-reveal="key">Show</button><button type="button" class="chip" data-wcopy="key">Copy</button></span></div>
+      <div class="val hidden" id="wl-key">••••••••••••</div>
+    </div>
+    <div class="warn">Write down your recovery phrase and private key and keep them somewhere safe. <b>We do not keep a copy and cannot recover them.</b> Anyone who has them controls the wallet.</div>
+    <div class="msg" id="m-wallet" role="alert"></div>
+    <div class="two">
+      <button type="button" class="btn ghost" id="b-backup" style="margin-top:0">Back up now</button>
+      <button type="button" class="btn primary" id="b-go" style="margin-top:0" disabled>Let’s go</button>
+    </div>
+  </div>
+</main>
+<div class="toast" id="toast" role="status" aria-live="polite"></div>
 
 <!-- ============================ Profile ============================ -->
 <main id="v-profile" class="app" hidden>
@@ -225,6 +284,7 @@
     <h2>Account</h2>
     <div class="row"><span>Username</span><b id="p-username">—</b></div>
     <div class="row"><span>Email</span><b class="mono" id="p-email">—</b></div>
+    <div class="row"><span>Wallet</span><b class="mono" id="p-wallet">—</b></div>
     <div class="row"><span>Joined</span><b id="p-joined">—</b></div>
     <div class="row"><span>Invited by</span><b id="p-sponsor">—</b></div>
     <div class="row"><span>Membership</span><span id="p-membership"></span></div>
@@ -242,10 +302,10 @@
     </form>
     <form id="p-pw-form" hidden>
       <label for="p-pw1">New password</label>
-      <input id="p-pw1" type="password" autocomplete="new-password" minlength="8" maxlength="128" required>
+      <input id="p-pw1" type="password" autocomplete="new-password" maxlength="128" required>
       <label for="p-pw2">Confirm new password</label>
-      <input id="p-pw2" type="password" autocomplete="new-password" minlength="8" maxlength="128" required>
-      <p class="note">At least 8 characters. Saving signs out your other sessions.</p>
+      <input id="p-pw2" type="password" autocomplete="new-password" maxlength="128" required>
+      <p class="note">Saving signs out your other sessions.</p>
       <button class="btn primary block">Save password</button>
     </form>
     <div class="msg" id="p-msg"></div>
@@ -336,10 +396,10 @@
 <script src="/rank.js"></script>
 <script>
 const $ = (id) => document.getElementById(id);
-const VIEWS = ['v-landing', 'v-maint', 'v-login', 'v-password', 'v-username', 'v-home', 'v-profile'];
+const VIEWS = ['v-landing', 'v-maint', 'v-login', 'v-code', 'v-enterpw', 'v-password', 'v-username', 'v-wallet', 'v-home', 'v-profile'];
 const show = (id) => {
   for (const v of VIEWS) $(v).hidden = v !== id;
-  const signedIn = id === 'v-home' || id === 'v-username' || id === 'v-password' || id === 'v-profile';
+  const signedIn = ['v-home', 'v-username', 'v-password', 'v-wallet', 'v-profile'].includes(id);
   $('nav-in').hidden = !signedIn; $('nav-out').hidden = signedIn || id === 'v-maint';
   $('nav-links').hidden = id !== 'v-landing';
   window.scrollTo(0, 0);
@@ -356,7 +416,7 @@ async function api(path, opts = {}) {
     credentials: 'same-origin',
   });
   const data = await res.json().catch(() => ({}));
-  if (!res.ok) throw Object.assign(new Error(data.error || 'Request failed'), { status: res.status });
+  if (!res.ok) throw Object.assign(new Error(data.error || 'Request failed'), { status: res.status, retryAfter: data.retryAfter });
   return data;
 }
 function say(el, text, cls = 'err') { $(el).className = `msg ${cls}`; $(el).textContent = text; }
@@ -391,97 +451,249 @@ async function fillLanding() {
 }
 
 // ---------------------------- sign in / up ----------------------------
-// 'login' = email and password; 'signup' and 'reset' = email, then an emailed code, then choose a password.
-let authMode = 'signup';
-const AUTH_TEXT = {
-  login: ['Welcome back', 'Sign in with your email and password.'],
-  signup: ['Create your account', "Enter your email and we'll send you a code to confirm it. You'll choose a password next."],
-  reset: ['Reset your password', "Enter your email and we'll send you a code. You'll choose a new password next."],
-};
-function showAuth(mode) {
-  authMode = mode;
-  [$('auth-title').textContent, $('auth-sub').textContent] = AUTH_TEXT[mode];
-  $('auth-switch').innerHTML = mode === 'signup' ? 'Already have an account? <a href="#login">Sign in</a>' : 'New here? <a href="#signup">Create an account</a>';
-  $('f-signin').hidden = mode !== 'login';
-  $('f-email').hidden = mode === 'login'; $('f-code').hidden = true;
-  say('m-login', '');
-  const ref = getRef();
-  $('ref-card').hidden = !ref || mode !== 'signup'; $('ref-name').textContent = ref || '';
-  show('v-login');
-}
-
-$('f-signin').onsubmit = async (e) => {
-  e.preventDefault();
-  try {
-    email = $('si-email').value.trim();
-    const r = await api('/api/auth/login', { method: 'POST', body: { email, password: $('si-password').value } });
-    $('si-password').value = '';
-    if (r.needsPassword) return showSetupCode(email);
-    location.hash = '';
-    load();
-  } catch (err) { say('m-login', err.message); }
-};
-
-// Accounts made before passwords have none. We emailed a code; enter it, then choose a password.
-function showSetupCode(address) {
-  authMode = 'setup'; email = address;
-  $('auth-title').textContent = 'Set your password';
-  $('auth-sub').textContent = 'Your account was created before passwords were introduced. Enter the code we emailed you, then choose a password.';
-  $('auth-switch').innerHTML = '';
-  $('ref-card').hidden = true;
-  $('f-signin').hidden = true; $('f-email').hidden = true; $('f-code').hidden = false;
-  $('code-to').textContent = address; $('code').value = '';
-  say('m-login', ''); $('code').focus();
-}
-$('b-forgot').onclick = () => { $('email').value = $('si-email').value; showAuth('reset'); };
-
+// One email field decides the road: a member with a password gets the password screen, everyone else is emailed a
+// code. After a code: choose a password (can be skipped), then a username, then the wallet screen (first time only).
 let email = '';
+let flow = 'signin'; // 'signin' = emailed code for sign-up or a member without a password; 'reset' = "Forget Password?"
+const GOOGLE_MSG = {
+  google_off: 'Google sign-in is not set up yet.',
+  google_cancelled: 'Google sign-in was cancelled.',
+  google_failed: 'Google sign-in did not work. Please try again, or use your email.',
+  staff: 'Staff sign in with an emailed code. Enter your email above.',
+  suspended: 'This account is suspended. Contact support.',
+  invite: 'Sign-up is by invitation only. Open the invite link you were given and try again.',
+  linked: 'This email is already linked to a different Google account.',
+};
+let pendingError = new URLSearchParams(location.search).get('e');
+if (pendingError) history.replaceState(null, '', location.pathname + location.hash);
+
+const busy = (btn, on) => { btn.disabled = on; };
+const shake = (el) => { el.classList.remove('shake'); void el.offsetWidth; el.classList.add('shake'); };
+
+async function showAuth() {
+  stopCountdown();
+  $('email').value = email;
+  say('m-login', pendingError ? (GOOGLE_MSG[pendingError] || GOOGLE_MSG.google_failed) : '');
+  pendingError = null;
+  const ref = getRef();
+  $('ref-card').hidden = !ref; $('ref-name').textContent = ref || '';
+  show('v-login');
+  const g = $('b-google');
+  g.href = `/api/auth/google${ref ? `?ref=${encodeURIComponent(ref)}` : ''}`;
+  g.setAttribute('aria-disabled', 'true');
+  if (!publicInfo) { try { publicInfo = await api('/api/public/info'); } catch {} }
+  const on = !!publicInfo?.googleEnabled;
+  g.setAttribute('aria-disabled', String(!on)); $('google-note').hidden = on;
+  if (!on) g.removeAttribute('href');
+  $('email').focus();
+}
+
 $('f-email').onsubmit = async (e) => {
   e.preventDefault();
   email = $('email').value.trim();
+  const btn = $('b-continue'); busy(btn, true); say('m-login', '');
   try {
-    await api('/api/auth/request-code', { method: 'POST', body: { email } });
-    $('code-to').textContent = email; $('f-email').hidden = true; $('f-code').hidden = false;
-    say('m-login', ''); $('code').focus();
-  } catch (err) { say('m-login', err.message); }
-};
-$('b-back').onclick = () => showAuth(authMode === 'setup' || authMode === 'login' ? 'login' : authMode);
-$('f-code').onsubmit = async (e) => {
-  e.preventDefault();
-  try {
-    await api('/api/auth/verify', { method: 'POST', body: { email, code: $('code').value.trim(), ref: getRef() } });
-    try { localStorage.removeItem('ref'); } catch {}
-    if (refMatch) history.replaceState(null, '', '/');
-    location.hash = '';
-    if (authMode === 'reset') return askPassword(true, email);
-    load();
-  } catch (err) { say('m-login', err.message); }
+    const r = await api('/api/auth/start', { method: 'POST', body: { email } });
+    if (r.method === 'password') return showEnterPassword();
+    flow = 'signin'; showCode(r);
+  } catch (err) {
+    // A code went out a moment ago (back button, same address): carry on to the code screen with the countdown.
+    if (err.status === 429 && err.retryAfter) { flow = 'signin'; showCode({ resendIn: err.retryAfter }); }
+    else say('m-login', err.message);
+  } finally { busy(btn, false); }
 };
 
-// ---------------------------- choose a password ----------------------------
-// Asked right after the emailed code on sign-up, and again after "Forgot password". After a reset, a reload
-// mid-way leaves the member signed in with their old password intact.
-function askPassword(reset, who) {
-  $('pw-title').textContent = reset ? 'Choose a new password' : 'Choose a password';
-  $('pw-sub').textContent = reset ? 'This replaces your old one, and signs you out everywhere else.' : "You'll sign in with your email and this password from now on.";
+// ---- 1.2.1 verify code: six boxes, auto-advance, paste fills all six, submits on the sixth digit ----
+const otpBoxes = [];
+for (let i = 0; i < 6; i++) {
+  const b = document.createElement('input');
+  b.inputMode = 'numeric'; b.maxLength = 1; b.autocomplete = i === 0 ? 'one-time-code' : 'off';
+  b.setAttribute('aria-label', `Digit ${i + 1}`); b.placeholder = ' ';
+  $('otp').append(b); otpBoxes.push(b);
+}
+const otpValue = () => otpBoxes.map((b) => b.value).join('');
+const otpFill = (digits) => { otpBoxes.forEach((b, i) => { b.value = digits[i] || ''; }); };
+const otpSubmitIfFull = () => { if (otpValue().length === 6) $('f-code').requestSubmit(); };
+otpBoxes.forEach((b, i) => {
+  b.addEventListener('input', () => {
+    $('otp').classList.remove('bad');
+    const d = b.value.replace(/\D/g, '');
+    if (d.length > 1) { otpFill(d.slice(0, 6)); otpBoxes[Math.min(d.length, 5)].focus(); return otpSubmitIfFull(); } // browser autofill
+    b.value = d;
+    if (d && i < 5) otpBoxes[i + 1].focus();
+    otpSubmitIfFull();
+  });
+  b.addEventListener('keydown', (e) => {
+    if (e.key === 'Backspace' && !b.value && i > 0) { otpBoxes[i - 1].value = ''; otpBoxes[i - 1].focus(); }
+    if (e.key === 'ArrowLeft' && i > 0) otpBoxes[i - 1].focus();
+    if (e.key === 'ArrowRight' && i < 5) otpBoxes[i + 1].focus();
+  });
+  b.addEventListener('paste', (e) => {
+    const d = (e.clipboardData.getData('text') || '').replace(/\D/g, '').slice(0, 6);
+    if (!d) return;
+    e.preventDefault(); otpFill(d); otpBoxes[Math.min(d.length, 5)].focus(); otpSubmitIfFull();
+  });
+  b.addEventListener('focus', () => b.select());
+});
+
+function showCode({ resendIn = 60, expiresMinutes = 10 } = {}) {
+  const reset = flow === 'reset';
+  $('code-step').textContent = `Step 2 of ${reset ? 3 : 4}`;
+  $('code-title').textContent = reset ? 'Reset your password' : 'Check your email';
+  $('code-sub').innerHTML = `We sent a 6-digit code to <b>${esc(email)}</b>. It expires in ${expiresMinutes} minutes.${reset ? ' You will choose a new password next.' : ''}`;
+  otpFill(''); $('otp').classList.remove('bad'); say('m-code', '');
+  startCountdown(resendIn);
+  show('v-code'); otpBoxes[0].focus();
+}
+
+let resendAt = 0, resendTimer = null;
+function stopCountdown() { clearInterval(resendTimer); resendTimer = null; }
+function startCountdown(seconds) {
+  resendAt = Date.now() + seconds * 1000;
+  stopCountdown(); resendTimer = setInterval(paintResend, 500); paintResend();
+}
+function paintResend() {
+  const left = Math.max(0, Math.ceil((resendAt - Date.now()) / 1000));
+  if (left > 0) { $('resend-txt').textContent = `Resend in ${Math.floor(left / 60)}:${String(left % 60).padStart(2, '0')}`; return; }
+  stopCountdown(); $('resend-txt').innerHTML = '<a href="#" id="b-resend">Resend code</a>';
+}
+$('resend').addEventListener('click', async (e) => {
+  if (e.target.id !== 'b-resend') return;
+  e.preventDefault();
+  try {
+    const r = await api('/api/auth/request-code', { method: 'POST', body: { email } });
+    startCountdown(r.resendIn); say('m-code', 'A new code is on its way', 'ok'); otpFill(''); otpBoxes[0].focus();
+  } catch (err) { if (err.retryAfter) startCountdown(err.retryAfter); say('m-code', err.message); }
+});
+
+$('f-code').onsubmit = async (e) => {
+  e.preventDefault();
+  const code = otpValue();
+  if (code.length !== 6) { shake($('otp')); return say('m-code', 'Enter the 6-digit code'); }
+  const btn = $('b-verify'); busy(btn, true);
+  try {
+    const r = await api('/api/auth/verify', { method: 'POST', body: { email, code, ref: getRef() } });
+    stopCountdown();
+    try { localStorage.removeItem('ref'); } catch {}
+    if (refMatch) history.replaceState(null, '', '/');
+    history.replaceState(null, '', location.pathname);
+    if (flow === 'reset') return askPassword(true);
+    if (r.needsPassword) return askPassword(false);
+    load();
+  } catch (err) {
+    $('otp').classList.add('bad'); shake($('otp')); say('m-code', err.message);
+    otpFill(''); otpBoxes[0].focus();
+  } finally { busy(btn, false); }
+};
+const backToEmail = () => { stopCountdown(); showAuth(); };
+$('b-back').onclick = backToEmail; $('b-other').onclick = backToEmail; $('b-back2').onclick = backToEmail;
+
+// ---- 1.2.2 enter password (members who have one) ----
+function showEnterPassword() {
+  $('ep-who').textContent = email; $('si-password').value = ''; say('m-enterpw', '');
+  show('v-enterpw'); $('si-password').focus();
+}
+$('f-enterpw').onsubmit = async (e) => {
+  e.preventDefault();
+  const btn = e.target.querySelector('button.primary'); busy(btn, true);
+  try {
+    await api('/api/auth/login', { method: 'POST', body: { email, password: $('si-password').value } });
+    $('si-password').value = '';
+    history.replaceState(null, '', location.pathname);
+    load();
+  } catch (err) {
+    say('m-enterpw', err.message); shake($('si-password')); $('si-password').select();
+  } finally { busy(btn, false); }
+};
+$('b-forgot').onclick = async () => {
+  flow = 'reset'; say('m-enterpw', '');
+  try { showCode(await api('/api/auth/request-code', { method: 'POST', body: { email } })); }
+  catch (err) {
+    if (err.status === 429 && err.retryAfter) showCode({ resendIn: err.retryAfter });
+    else say('m-enterpw', err.message);
+  }
+};
+
+// ---- 1.3 choose a password: right after the emailed code, and after "Forget Password?". Skip is not offered on a reset. ----
+function askPassword(reset) {
+  $('pw-step').textContent = `Step 3 of ${reset ? 3 : 4}`;
+  $('pw-title').textContent = reset ? 'Choose a new password' : 'Choose your password';
+  $('pw-sub').textContent = reset ? 'This replaces your old one, and signs you out everywhere else.' : 'Choose a password to sign in with next time. You can skip this and set one later in your profile.';
+  $('b-skip').hidden = reset;
   $('pw1').value = $('pw2').value = ''; say('m-password', '');
-  show('v-password');
-  $('nav-who').textContent = who;
+  $('nav-who').textContent = email;
+  show('v-password'); $('pw1').focus();
 }
 $('f-password').onsubmit = async (e) => {
   e.preventDefault();
-  if ($('pw1').value !== $('pw2').value) return say('m-password', 'The two passwords do not match');
+  if ($('pw1').value !== $('pw2').value) { shake($('pw2')); return say('m-password', 'Passwords do not match. Try again.'); }
+  const btn = e.target.querySelector('button.primary'); busy(btn, true);
   try {
     await api('/api/me/password', { method: 'PUT', body: { password: $('pw1').value } });
     $('pw1').value = $('pw2').value = '';
     load();
-  } catch (err) { say('m-password', err.message); }
+  } catch (err) { say('m-password', err.message); } finally { busy(btn, false); }
 };
+$('b-skip').onclick = () => { $('pw1').value = $('pw2').value = ''; load(); };
 
+// ---- step 4: username ----
 $('f-username').onsubmit = async (e) => {
   e.preventDefault();
   try { await api('/api/me/username', { method: 'PUT', body: { username: $('username').value.trim() } }); load(); }
   catch (err) { say('m-username', err.message); }
+};
+
+// ---- wallet ready: made in this browser with the ethers library, shown once. Only the public address is sent to us. ----
+let wallet = null, backedUp = false;
+const toast = (text) => { const t = $('toast'); t.textContent = text; t.classList.add('on'); clearTimeout(toast.t); toast.t = setTimeout(() => t.classList.remove('on'), 2200); };
+async function copyText(text) {
+  try { await navigator.clipboard.writeText(text); }
+  catch { const a = document.createElement('textarea'); a.value = text; document.body.append(a); a.select(); document.execCommand('copy'); a.remove(); }
+}
+const loadEthers = () => window.ethers ? Promise.resolve() : new Promise((ok, fail) => {
+  const s = document.createElement('script'); s.src = '/vendor/ethers/ethers.umd.min.js'; s.onload = ok; s.onerror = () => fail(new Error('Could not load the wallet library. Check your connection and try again.')); document.head.append(s);
+});
+function paintWallet(reveal = {}) {
+  $('wl-address').textContent = wallet.address;
+  for (const [id, key] of [['wl-phrase', 'phrase'], ['wl-key', 'key']]) {
+    $(id).textContent = reveal[key] ? wallet[key] : '••••••••••••'; $(id).classList.toggle('hidden', !reveal[key]);
+    document.querySelector(`[data-reveal="${key}"]`).textContent = reveal[key] ? 'Hide' : 'Show';
+  }
+}
+async function showWallet() {
+  wallet = null; backedUp = false; say('m-wallet', ''); $('b-go').disabled = true;
+  $('wl-address').textContent = 'Creating your wallet…';
+  show('v-wallet');
+  try {
+    await loadEthers();
+    const w = window.ethers.Wallet.createRandom();
+    wallet = { address: w.address, phrase: w.mnemonic.phrase, key: w.privateKey };
+    paintWallet(); $('b-go').disabled = false;
+  } catch (err) { say('m-wallet', err.message); }
+}
+document.querySelectorAll('#v-wallet [data-wcopy]').forEach((b) => b.onclick = async () => {
+  if (!wallet) return;
+  const what = b.dataset.wcopy;
+  await copyText(wallet[what]);
+  if (what !== 'address') backedUp = true;
+  toast(what === 'address' ? 'Wallet address copied' : `${what === 'key' ? 'Private key' : 'Recovery phrase'} copied. Keep it somewhere safe.`);
+});
+document.querySelectorAll('#v-wallet [data-reveal]').forEach((b) => b.onclick = () => {
+  if (!wallet) return;
+  const shown = (id) => !$(id).classList.contains('hidden');
+  const now = { phrase: shown('wl-phrase'), key: shown('wl-key') };
+  now[b.dataset.reveal] = !now[b.dataset.reveal]; backedUp = true; paintWallet(now);
+});
+$('b-backup').onclick = () => { if (wallet) { backedUp = true; paintWallet({ phrase: true, key: true }); $('wl-phrase').scrollIntoView({ block: 'center', behavior: 'smooth' }); } };
+$('b-go').onclick = async () => {
+  if (!wallet) return;
+  if (!backedUp && !confirm('You have not backed up your recovery phrase or private key. We cannot recover them for you. Continue anyway?')) return;
+  const btn = $('b-go'); busy(btn, true);
+  try {
+    await api('/api/me/wallet-ready', { method: 'POST', body: { address: wallet.address } });
+    wallet = null; $('wl-phrase').textContent = $('wl-key').textContent = '';
+    load();
+  } catch (err) { say('m-wallet', err.message); busy(btn, false); }
 };
 
 // Confetti over a card, once. It never takes clicks and removes itself.
@@ -565,8 +777,7 @@ const KIND = { deposit: 'Deposit', membership_purchase: 'Membership', extra_runs
 // ---------------------------- routing ----------------------------
 function showLoggedOut() {
   const h = location.hash;
-  if (h === '#login') return showAuth('login');
-  if (h === '#signup' || refMatch) return showAuth('signup');
+  if (h === '#login' || h === '#signup' || refMatch || pendingError) return showAuth();
   show('v-landing'); fillLanding();
   if (h && h.length > 1 && !['#login', '#signup'].includes(h)) { try { document.querySelector(h)?.scrollIntoView(); } catch {} }
 }
@@ -579,8 +790,9 @@ async function load() {
     showLoggedOut(); return;
   }
   $('nav-who').textContent = me.username || me.email;
-  if (me.needsPassword) { askPassword(false, me.email); return; }
-  if (!me.username) { show('v-username'); return; }
+  try { localStorage.removeItem('ref'); } catch {}
+  if (!me.username) { show('v-username'); $('username').focus(); return; }
+  if (!me.onboarded) { showWallet(); return; }
   $('hello-name').textContent = me.username;
 
   $('balance').textContent = fmt(me.balance);
@@ -590,6 +802,7 @@ async function load() {
   $('b-buy').textContent = `${me.membership.active ? 'Extend' : 'Buy'} membership · ${fmt(me.membershipPrice)} USDT`;
   $('deposit').textContent = me.depositAddress || 'Not available yet';
   $('reflink').textContent = me.referralLink;
+  if (me.walletAddress && !$('w-to').value) $('w-to').value = me.walletAddress;
 
   xr = me.extraRuns;
   $('xr-card').hidden = !(xr.onSale && me.membership.active);
@@ -638,7 +851,7 @@ window.addEventListener('hashchange', () => {
     if (!$('v-profile').hidden && location.hash === '') return load();
     return;
   }
-  if (!$('v-username').hidden || !$('v-password').hidden || !$('v-maint').hidden) return;
+  if (['v-username', 'v-password', 'v-wallet', 'v-maint'].some((id) => !$(id).hidden)) return;
   showLoggedOut();
 });
 
@@ -649,12 +862,14 @@ function showProfile() {
   if (!m) return load();
   $('p-username').textContent = m.username || '—';
   $('p-email').textContent = m.email;
+  $('p-wallet').textContent = m.walletAddress || '—';
   $('p-joined').textContent = m.joinedAt ? new Date(m.joinedAt).toLocaleDateString() : '—';
   $('p-sponsor').textContent = m.sponsor || 'Direct sign-up';
   $('p-membership').innerHTML = m.membership.active ? '<span class="pill on">Active</span>' : '<span class="pill off">Inactive</span>';
   $('p-pw-status').textContent = m.hasPassword
     ? 'Your password is set. Changing it sends a code to your email.'
-    : 'No password is set on this account.';
+    : 'No password is set. You sign in with a code sent to your email. Set one to sign in faster.';
+  $('p-pw-start').textContent = m.hasPassword ? 'Change password' : 'Set password';
   $('p-code-form').hidden = true; $('p-pw-form').hidden = true; $('p-pw-start').hidden = false;
   say('p-msg', '');
   show('v-profile');
@@ -681,7 +896,7 @@ $('p-code-form').onsubmit = async (e) => {
 };
 $('p-pw-form').onsubmit = async (e) => {
   e.preventDefault();
-  if ($('p-pw1').value !== $('p-pw2').value) return say('p-msg', 'The two passwords do not match');
+  if ($('p-pw1').value !== $('p-pw2').value) return say('p-msg', 'Passwords do not match. Try again.');
   try {
     await api('/api/me/password', { method: 'PUT', body: { password: $('p-pw1').value } });
     $('p-pw1').value = $('p-pw2').value = '';

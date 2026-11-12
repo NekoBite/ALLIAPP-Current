@@ -8,7 +8,6 @@ const scryptAsync = promisify(scrypt);
 const COST = { N: 2 ** 15, r: 8, p: 3 };
 const KEYLEN = 32;
 
-export const PASSWORD_MIN = 8;
 export const PASSWORD_MAX = 128;
 
 const derive = (password, salt, { N, r, p }) =>
@@ -36,11 +35,9 @@ export async function verifyAgainstNothing(password) {
   return false;
 }
 
-/** Length is what matters (NIST 800-63B): no composition rules. Returns null when fine, otherwise why not. */
-export function passwordProblem(password, email) {
-  if (typeof password !== 'string') return 'Enter a password';
-  if (password.length < PASSWORD_MIN) return `Use at least ${PASSWORD_MIN} characters`;
+/** No strength rules in this phase: anything from 1 to 128 characters is accepted. Returns null when fine, otherwise why not. */
+export function passwordProblem(password) {
+  if (typeof password !== 'string' || !password) return 'Enter a password';
   if (password.length > PASSWORD_MAX) return `Use at most ${PASSWORD_MAX} characters`;
-  if (email && password.toLowerCase() === String(email).toLowerCase()) return 'Your password cannot be your email address';
   return null;
 }

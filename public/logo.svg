@@ -1,6 +1,12 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" role="img" aria-label="ALLI COIN">
   <title>ALLI COIN</title>
+  <defs>
+    <linearGradient id="alli-orange" x1="10" y1="52.5" x2="54" y2="9" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#E24522"/>
+      <stop offset="1" stop-color="#FF6A3D"/>
+    </linearGradient>
+  </defs>
   <rect width="64" height="64" rx="14" fill="#22C55E"/>
-  <path fill="#fff" d="M32 9 54 52.5H42.5L32 25 21.5 52.5H10L32 9Z"/>
-  <path fill="#fff" d="M32 33.5 38.4 52.5H25.6Z"/>
+  <path fill="url(#alli-orange)" d="M32 9 54 52.5H42.5L32 25 21.5 52.5H10L32 9Z"/>
+  <path fill="url(#alli-orange)" d="M32 33.5 38.4 52.5H25.6Z"/>
 </svg>

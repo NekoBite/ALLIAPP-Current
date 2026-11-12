@@ -10,9 +10,13 @@ import { can, STAFF_ROLES } from './services/staff.js';
 import authRoutes from './routes/auth.js';
 import meRoutes from './routes/me.js';
 import adminRoutes from './routes/admin.js';
+import { googleEnabled } from './services/google.js';
 import { SESSION_COOKIE } from './constants.js';
 
-const PUBLIC_DIR = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', 'public');
+const ROOT_DIR = path.join(path.dirname(fileURLToPath(import.meta.url)), '..');
+const PUBLIC_DIR = path.join(ROOT_DIR, 'public');
+// The browser builds the member's wallet with the same ethers library the server uses, served from node_modules.
+const ETHERS_DIR = path.join(ROOT_DIR, 'node_modules', 'ethers', 'dist');
 
 /** ctx = { cfg, db, mailer } */
 export async function buildApp(ctx, { logger = true } = {}) {
@@ -72,7 +76,10 @@ export async function buildApp(ctx, { logger = true } = {}) {
   app.setErrorHandler((err, req, reply) => {
     const status = err.statusCode && err.statusCode < 500 ? err.statusCode : 500;
     if (status === 500) req.log.error(err);
-    reply.code(status).send({ error: status === 500 ? 'Something went wrong' : err.message });
+    reply.code(status).send({
+      error: status === 500 ? 'Something went wrong' : err.message,
+      ...(status === 429 && err.retryAfter ? { retryAfter: err.retryAfter } : {}),
+    });
   });
 
   await app.register(authRoutes, { prefix: '/api/auth' });
@@ -90,6 +97,7 @@ export async function buildApp(ctx, { logger = true } = {}) {
       commissionLevels: config.commissionLevels,
       extraRunPrice: config.extraRunPrice,
       referralRequired: config.referralRequired,
+      googleEnabled: googleEnabled(ctx.cfg),
       maintenance: config.maintenanceMode,
       maintenanceMessage: config.maintenanceMode ? config.maintenanceMessage : null,
     };
@@ -105,6 +113,7 @@ export async function buildApp(ctx, { logger = true } = {}) {
 
   // Member web UI (the webview); referral links /r/<username> land on the same page.
   // The back office is the single-page app in public/admin, served under /admin/.
+  await app.register(fastifyStatic, { root: ETHERS_DIR, prefix: '/vendor/ethers/', decorateReply: false });
   await app.register(fastifyStatic, { root: PUBLIC_DIR, prefix: '/' });
   app.get('/r/:username', (req, reply) => reply.sendFile('index.html'));
   app.get('/admin', (req, reply) => reply.redirect('/admin/'));
