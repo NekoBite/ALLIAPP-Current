@@ -102,15 +102,30 @@ test('changing a password needs a recent emailed code, and signs every other ses
   assert.equal((await put(viaCode.cookie, 'a third password')).statusCode, 403, 'an old code no longer counts');
 });
 
-test('staff sign in with the emailed code only: no password is asked for, set or accepted', async () => {
-  const { cookie, body } = await login(t, 'boss@example.com');
-  await t.db.query("UPDATE users SET role = 'admin' WHERE email = ?", ['boss@example.com']);
-  assert.equal(body.needsPassword, true, 'still a member when the code was entered');
-  assert.equal((await me(cookie)).needsPassword, false);
-  assert.equal((await put(cookie, 'a good password')).statusCode, 403);
+test('staff can set a password and sign in with it; the first password needs a fresh emailed code, and sign-ins are audited', async () => {
+  await makeUser(t, { email: 'boss@example.com', username: 'the_boss' });
+  await t.db.query("UPDATE users SET role = 'admin' WHERE email = 'boss@example.com'");
+  const first = await login(t, 'boss@example.com');
+  assert.equal(first.body.needsPassword, true, 'staff are asked for a password after the code, like members');
+  assert.equal((await me(first.cookie)).needsPassword, true);
 
-  await t.db.query("UPDATE users SET password_hash = ? WHERE email = ?", [await hashPassword('a good password'), 'boss@example.com']);
-  assert.equal((await signIn('boss@example.com', 'a good password')).statusCode, 401);
+  // The first staff password opens the back office, so it needs an emailed code from the last few minutes.
+  await t.db.query("UPDATE sessions SET otp_at = UTC_TIMESTAMP() - INTERVAL 16 MINUTE WHERE token_hash = SHA2(?, 256)", [first.cookie.slice(4)]);
+  assert.equal((await put(first.cookie, 'a good password')).statusCode, 403, 'a stale session cannot add a staff password');
+  const fresh = await login(t, 'boss@example.com');
+  const viaAuth = (cookie, password) => t.app.inject({ method: 'PUT', url: '/api/auth/password', headers: { cookie }, payload: { password } });
+  assert.equal((await viaAuth(fresh.cookie, 'a good password')).statusCode, 200, 'the back office host sets it through /api/auth/password');
+  assert.equal((await t.app.inject({ method: 'PUT', url: '/api/auth/password', payload: { password: 'x' } })).statusCode, 401);
+
+  assert.deepEqual((await start('boss@example.com')).json(), { ok: true, method: 'password' });
+  assert.equal((await signIn('boss@example.com', 'wrong')).statusCode, 401);
+  const res = await signIn('boss@example.com', 'a good password');
+  assert.equal(res.statusCode, 200);
+  const cookie = `sid=${res.cookies.find((c) => c.name === 'sid').value}`;
+  assert.equal((await t.app.inject({ method: 'GET', url: '/api/admin/settings', headers: { cookie } })).statusCode, 200, 'a password session is a working back-office session');
+
+  const [rows] = await t.db.query("SELECT details FROM audit_log WHERE action = 'staff.signin' AND actor_id = (SELECT id FROM users WHERE email = 'boss@example.com') ORDER BY id DESC LIMIT 1");
+  assert.match(JSON.stringify(rows[0].details), /password/, 'the password sign-in is in the audit log');
 });
 
 test('an existing member with no password is asked for one on their next code sign-in', async () => {
@@ -179,7 +194,9 @@ test('the first step sends a member with a password to the password screen, and 
   assert.equal(t.sent.length, before + 1);
 
   await t.db.query("UPDATE users SET role = 'admin' WHERE email = 'has-pw@example.com'");
-  assert.equal((await start('has-pw@example.com')).json().method, 'code', 'staff always use the emailed code');
+  assert.equal((await start('has-pw@example.com')).json().method, 'password', 'staff with a password get the password screen too');
+  await t.db.query("UPDATE users SET password_hash = NULL WHERE email = 'has-pw@example.com'");
+  assert.equal((await start('has-pw@example.com')).json().method, 'code', 'staff without one get the emailed code');
   assert.equal((await start('not an email')).statusCode, 400);
 });
 

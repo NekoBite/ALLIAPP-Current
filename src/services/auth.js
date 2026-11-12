@@ -60,7 +60,7 @@ export async function startSignIn(ctx, rawEmail) {
   const email = normaliseEmail(rawEmail);
   if (!email) throw new ValidationError('Enter a valid email address');
   const user = await findUserByEmail(ctx.db, email);
-  if (user && usesPassword(user) && user.password_hash) return { method: 'password' };
+  if (user?.password_hash) return { method: 'password' };
   const { resendIn, expiresMinutes } = await requestLoginCode(ctx, email);
   return { method: 'code', resendIn, expiresMinutes };
 }
@@ -132,7 +132,7 @@ export async function googleSignIn(ctx, { sub, email }, ref) {
     }
     let created = false;
     if (user) {
-      if (!usesPassword(user)) throw refuse('staff');
+      if (STAFF_ROLES.includes(user.role)) throw refuse('staff'); // staff sign in with a password or an emailed code, never Google
       if (user.suspended_at) throw refuse('suspended');
       if (!user.google_sub) await conn.query('UPDATE users SET google_sub = ? WHERE id = ?', [sub, user.id]);
     } else {
@@ -152,12 +152,9 @@ export async function googleSignIn(ctx, { sub, email }, ref) {
   });
 }
 
-/** Staff sign in with the emailed code only: no password is asked for, stored or accepted. */
-export const usesPassword = (user) => !STAFF_ROLES.includes(user.role);
-
 /**
  * Signs a member in with email and password. Returns { token, user }.
- * There is no attempt limit in this phase (only the per-IP request limit on the route). The reason for every refusal
+ * Members and staff alike. There is no attempt limit in this phase (only the per-IP request limit on the route). The reason for every refusal
  * is logged, without the email or password, so a support question can be answered from the log.
  */
 export async function passwordLogin(ctx, { email: rawEmail, password }) {
@@ -170,9 +167,8 @@ export async function passwordLogin(ctx, { email: rawEmail, password }) {
   const email = normaliseEmail(rawEmail);
   if (!email) return refuse('invalid_email');
   const user = await findUserByEmail(db, email);
-  // The same refusal for an unknown email, staff, no password set and a wrong password.
+  // The same refusal for an unknown email, no password set and a wrong password.
   if (!user) return refuse('unknown_email');
-  if (!usesPassword(user)) return refuse('staff_account', user.id);
   if (!user.password_hash) return refuse('no_password_set', user.id);
   if (typeof password !== 'string' || !password || password.length > 128) return refuse('bad_input', user.id);
   if (!(await verifyPassword(password, user.password_hash))) return refuse('wrong_password', user.id);
@@ -194,14 +190,15 @@ export async function passwordLogin(ctx, { email: rawEmail, password }) {
  */
 export async function setPassword(ctx, user, sessionToken, password) {
   const { db } = ctx;
-  if (!usesPassword(user)) throw Object.assign(new Error('Staff sign in with an emailed code.'), { statusCode: 403 });
   const problem = passwordProblem(password);
   if (problem) throw new ValidationError(problem);
 
-  if (user.password_hash) {
+  // Changing a password needs an emailed code from the last few minutes. For staff the same goes for the first
+  // password: it opens the back office, so a stolen cookie alone must not be able to add one.
+  if (user.password_hash || STAFF_ROLES.includes(user.role)) {
     const otpAt = user.session_otp_at ? new Date(user.session_otp_at) : null;
     if (!otpAt || Date.now() - otpAt.getTime() > RESET_WINDOW_MINUTES * 60_000) {
-      throw Object.assign(new Error('To change your password, sign out and request a new code first.'), { statusCode: 403 });
+      throw Object.assign(new Error('To set or change your password, sign out and request a new code first.'), { statusCode: 403 });
     }
   }
   const hash = await hashPassword(password);

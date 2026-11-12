@@ -119,7 +119,7 @@ Off until configured; until then the button is greyed out. To turn it on:
 2. Add this **authorised redirect URI**, exactly: `<PUBLIC_URL>/api/auth/google/callback`, for example `https://alliapp.io/api/auth/google/callback`.
 3. Put `GOOGLE_CLIENT_ID` and `GOOGLE_CLIENT_SECRET` in `.env` and restart the web process.
 
-It uses the authorisation code flow with PKCE and only accepts an email Google has verified. A new email creates an account (invite rules apply); an existing email signs in to the same account. **Staff cannot use Google**: they sign in with the emailed code. The flow always runs on the `PUBLIC_URL` host, so a visitor on another domain is sent there first.
+It uses the authorisation code flow with PKCE and only accepts an email Google has verified. A new email creates an account (invite rules apply); an existing email signs in to the same account. **Staff cannot use Google**: they sign in with a password or the emailed code. The flow always runs on the `PUBLIC_URL` host, so a visitor on another domain is sent there first.
 
 ## Back office
 
@@ -128,9 +128,15 @@ The back office runs at **`https://admin.allicoin.io/`**, served by the same app
 - **Separate domain:** when `ADMIN_HOST` is set, the back-office page and admin API answer **only** on
   that domain. The member site can't reach them, and the back office can't serve member pages.
   Session cookies are per domain, so a member session never carries into the back office.
-- **Sign-in:** staff sign in with an emailed 6-digit code. There is no two-factor step, and staff
-  have no passwords (members do), so **access to a staff member's mailbox is access to the back office**. Each sign-in
-  is recorded in the audit log (`staff.signin`).
+- **Sign-in:** staff sign in with an email and a password, or with an emailed 6-digit code (the same screens as
+  the member site: email first, then password or code). After a code, staff are offered a password (**Skip** is
+  allowed) and are asked again at the next code sign-in. There is no two-factor step, and in this phase there are
+  **no password rules and no attempt limit**, so **a weak staff password is a way into the back office**: use a long
+  one. Safeguards that do apply: setting or changing a staff password (even the first) needs an emailed code from
+  the last 15 minutes, so a stolen session cookie cannot add one; every staff sign-in, by code or password, is
+  recorded in the audit log (`staff.signin`); and sessions are per domain, so a member-site session never opens the
+  back office. The back office sets passwords through `PUT /api/auth/password`, because that host serves only
+  `/api/auth` and `/api/admin`.
 - **Roles:** **SUPERADMIN** has full access, including staff, treasury changes and balance
   adjustments. **ADMIN** sees only the areas granted:
 

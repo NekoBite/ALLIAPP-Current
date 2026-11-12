@@ -257,30 +257,69 @@ function header(title, sub, actions = '') {
 
 // ============================== sign-in ==============================
 function renderAuth(app) {
-  let email = '';
+  let email = '', reset = false;
   app.innerHTML = `<div class="auth"><div class="card">
     <h2>ALLI <span style="color:var(--accent)">RUN</span> Back Office</h2>
     <p class="note">Staff sign-in</p>
-    <form id="f-email"><label class="field">Staff email<input id="a-email" type="email" autocomplete="email" required></label><button class="primary">Send sign-in code</button></form>
+    <form id="f-email"><label class="field">Staff email<input id="a-email" type="email" autocomplete="username email" required></label><button class="primary">Continue</button></form>
+    <form id="f-pass" hidden><p class="note">Sign in as <b id="a-who"></b></p>
+      <label class="field">Password<input id="a-pass" type="password" autocomplete="current-password" maxlength="128" required></label>
+      <button class="primary">Sign in</button>
+      <p><button type="button" class="link" id="a-forgot">Forgot password? Use an emailed code</button></p></form>
     <form id="f-code" hidden><label class="field">6-digit code sent to <b id="a-to"></b><input id="a-code" inputmode="numeric" maxlength="6" autocomplete="one-time-code" required></label><button class="primary">Continue</button></form>
+    <form id="f-newpw" hidden><p class="note" id="a-newpw-note"></p>
+      <label class="field">Password<input id="a-pw1" type="password" autocomplete="new-password" maxlength="128" required></label>
+      <label class="field">Confirm password<input id="a-pw2" type="password" autocomplete="new-password" maxlength="128" required></label>
+      <button class="primary">Save password</button>
+      <p><button type="button" class="link" id="a-skip">Skip for now</button></p></form>
     <p class="error" id="a-err"></p>
   </div></div>`;
   const err = (m) => { $('#a-err').textContent = m || ''; };
+  const show = (id) => { for (const f of ['f-email', 'f-pass', 'f-code', 'f-newpw']) $('#' + f).hidden = f !== id; err(); };
+  const toCode = () => { $('#a-to').textContent = email; $('#a-code').value = ''; show('f-code'); $('#a-code').focus(); };
+  const enter = async () => {
+    state.me = await api('/admin/me', { quiet: true }).catch((x) => { throw new Error(x.status === 403 ? 'This account does not have back-office access.' : x.message); });
+    route();
+  };
 
   $('#f-email').onsubmit = async (e) => {
     e.preventDefault(); err();
-    email = $('#a-email').value.trim();
-    try { await api('/auth/request-code', { method: 'POST', body: { email } }); $('#a-to').textContent = email; $('#f-email').hidden = true; $('#f-code').hidden = false; $('#a-code').focus(); }
+    email = $('#a-email').value.trim(); reset = false;
+    try {
+      const r = await api('/auth/start', { method: 'POST', body: { email }, quiet: true });
+      if (r.method === 'password') { $('#a-who').textContent = email; $('#a-pass').value = ''; show('f-pass'); $('#a-pass').focus(); } else toCode();
+    } catch (x) { if (x.status === 429 && x.data?.retryAfter) toCode(); else err(x.message); } // a code went out a moment ago
+  };
+  $('#f-pass').onsubmit = async (e) => {
+    e.preventDefault(); err();
+    try { await api('/auth/login', { method: 'POST', body: { email, password: $('#a-pass').value }, quiet: true }); await enter(); }
     catch (x) { err(x.message); }
+  };
+  $('#a-forgot').onclick = async () => {
+    err(); reset = true;
+    try { await api('/auth/request-code', { method: 'POST', body: { email }, quiet: true }); toCode(); }
+    catch (x) { if (x.status === 429 && x.data?.retryAfter) toCode(); else err(x.message); }
   };
   $('#f-code').onsubmit = async (e) => {
     e.preventDefault(); err();
     try {
-      await api('/auth/verify', { method: 'POST', body: { email, code: $('#a-code').value.trim() } });
-      state.me = await api('/admin/me', { quiet: true }).catch((x) => { throw new Error(x.status === 403 ? 'This account does not have back-office access.' : x.message); });
-      route();
+      const r = await api('/auth/verify', { method: 'POST', body: { email, code: $('#a-code').value.trim() }, quiet: true });
+      // Signed in. A staff member with no password is offered one (Skip is not offered after "Forgot password").
+      if (reset || r.needsPassword) {
+        $('#a-newpw-note').textContent = reset ? 'Choose a new password. It signs you out everywhere else.' : 'Choose a password to sign in with next time. You can skip this; you will be asked again after your next emailed code.';
+        $('#a-skip').hidden = reset; $('#a-pw1').value = $('#a-pw2').value = ''; show('f-newpw'); $('#a-pw1').focus();
+        return;
+      }
+      await enter();
     } catch (x) { err(x.message); }
   };
+  $('#f-newpw').onsubmit = async (e) => {
+    e.preventDefault(); err();
+    if ($('#a-pw1').value !== $('#a-pw2').value) return err('Passwords do not match. Try again.');
+    try { await api('/auth/password', { method: 'PUT', body: { password: $('#a-pw1').value }, quiet: true }); await enter(); }
+    catch (x) { err(x.message); }
+  };
+  $('#a-skip').onclick = () => enter().catch((x) => err(x.message));
 }
 
 // ============================== Dashboard ==============================

@@ -1,5 +1,5 @@
 import { timingSafeEqual } from 'node:crypto';
-import { requestLoginCode, startSignIn, verifyLoginCode, passwordLogin, googleSignIn, endSession, usesPassword } from '../services/auth.js';
+import { requestLoginCode, startSignIn, verifyLoginCode, passwordLogin, setPassword, googleSignIn, endSession } from '../services/auth.js';
 import { googleEnabled, startGoogle, finishGoogle } from '../services/google.js';
 import { SESSION_COOKIE } from '../constants.js';
 import { audit } from '../services/audit.js';
@@ -33,7 +33,7 @@ export default async function authRoutes(app) {
     });
     startSession(reply, token);
     if (STAFF_ROLES.includes(user.role)) await audit(ctx.db, { actorId: user.id, ip: req.ip, action: 'staff.signin' });
-    return { ok: true, created, needsUsername: !user.username, needsPassword: usesPassword(user) && !user.password_hash };
+    return { ok: true, created, needsUsername: !user.username, needsPassword: !user.password_hash };
   });
 
   // Email and password: how members with a password sign in.
@@ -41,7 +41,14 @@ export default async function authRoutes(app) {
   app.post('/login', loginLimit, async (req, reply) => {
     const result = await passwordLogin(ctx, { email: req.body?.email, password: req.body?.password });
     startSession(reply, result.token);
+    if (STAFF_ROLES.includes(result.user.role)) await audit(ctx.db, { actorId: result.user.id, ip: req.ip, action: 'staff.signin', details: { method: 'password' } });
     return { ok: true, needsUsername: !result.user.username };
+  });
+
+  // Set or change the password. Also here (not only under /api/me) because the back office host serves only /api/auth.
+  app.put('/password', { ...strict, preHandler: app.requireUser }, async (req) => {
+    await setPassword(ctx, req.user, req.cookies[SESSION_COOKIE], req.body?.password);
+    return { ok: true };
   });
 
   // ---- Continue with Google (authorization code flow with PKCE) ----
