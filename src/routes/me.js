@@ -4,7 +4,7 @@ import { ValidationError } from '../services/settings.js';
 import { balanceOf } from '../services/ledger.js';
 import { buyMembership, buyExtraRuns, extraRunsThisMonth } from '../services/purchase.js';
 import { downline } from '../services/referral.js';
-import { setPassword, usesPassword } from '../services/auth.js';
+import { setPassword } from '../services/auth.js';
 import { SESSION_COOKIE } from '../constants.js';
 import { currentSettings } from '../services/settings.js';
 import { STAFF_ROLES } from '../services/staff.js';
@@ -25,7 +25,7 @@ export default async function meRoutes(app) {
       joinedAt: u.created_at,
       role: u.role,
       hasPassword: !!u.password_hash,
-      needsPassword: usesPassword(u) && !u.password_hash,
+      needsPassword: !u.password_hash,
       walletAddress: u.wallet_address,
       // The "wallet is ready" screen is for members, once, after the first sign-in. Staff never see it.
       onboarded: !!u.onboarded_at || STAFF_ROLES.includes(u.role),
