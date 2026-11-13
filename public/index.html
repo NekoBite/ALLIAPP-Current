@@ -88,6 +88,7 @@
           <li>Run cycles never expire, even if your membership lapses</li>
           <li id="plan-comm">Earn commission from your team</li>
           <li id="plan-extra" hidden></li>
+          <li id="plan-star" hidden></li>
         </ul>
         <a class="btn primary block" href="#signup">Get started</a>
       </div>
@@ -332,6 +333,8 @@
     <div class="row"><span>Status</span><span id="m-status"></span></div>
     <div class="row"><span>Expires</span><b id="m-expires">—</b></div>
     <div class="row"><span>Run cycles</span><b id="m-cycles">0</b></div>
+    <div class="row"><span>Alli stars</span><b id="m-stars">0</b></div>
+    <p class="note" id="star-note" hidden></p>
     <button class="btn primary block" id="b-buy"></button>
     <div class="msg" id="m-buy"></div>
   </div>
@@ -395,6 +398,11 @@
       <p class="note">Free run cycles and changes made by the ALLI Run team. Run cycles that come with a membership or an extra-runs purchase are not listed here.</p>
       <table id="run-history"></table>
     </div>
+    <div id="star-history-wrap" hidden>
+      <h2 style="margin-top:20px">Alli stars</h2>
+      <p class="note">Stars added or removed by the ALLI Run team.</p>
+      <table id="star-history"></table>
+    </div>
   </div>
 </main>
 
@@ -441,6 +449,10 @@ async function fillLanding() {
   $('plan-days').textContent = p.membershipDays;
   $('plan-runs').textContent = `${p.runCyclesPerMembership} run cycles with every activation`;
   // The free sign-up run cycle is read from the live settings, so the page never promises what the system won't give.
+  // Alli star reference value, read live from the settings; hidden when it is 0. Says only what is true: stars cannot be redeemed yet.
+  const sv = Number(p.starValue) || 0;
+  $('plan-star').hidden = !sv;
+  $('plan-star').textContent = sv ? `Alli stars: reference value 1 star = ${fmt(p.starValue)} USD` : '';
   const free = Number(p.signupRunCycles) || 0;
   const freeText = `${free} free run cycle${free === 1 ? '' : 's'}`;
   $('free-run').hidden = !free;
@@ -810,6 +822,10 @@ async function load() {
   $('m-status').innerHTML = me.membership.active ? '<span class="pill on">Active</span>' : '<span class="pill off">Inactive</span>';
   $('m-expires').textContent = me.membership.expiresAt ? new Date(me.membership.expiresAt).toLocaleDateString() : '—';
   $('m-cycles').textContent = me.runCycles;
+  $('m-stars').textContent = me.stars;
+  const starValue = Number(me.starValue) || 0;
+  $('star-note').hidden = !starValue;
+  $('star-note').textContent = starValue ? `Reference value: 1 star = ${fmt(me.starValue)} USD. Stars cannot be redeemed yet.` : '';
   $('b-buy').textContent = `${me.membership.active ? 'Extend' : 'Buy'} membership · ${fmt(me.membershipPrice)} USDT`;
   $('deposit').textContent = me.depositAddress || 'Not available yet';
   $('reflink').textContent = me.referralLink;
@@ -826,7 +842,7 @@ async function load() {
   $('f-withdraw').hidden = !me.withdrawals.enabled;
   $('w-amount').oninput();
 
-  const [team, tx, wl, rc] = await Promise.all([api('/api/me/downline'), api('/api/me/transactions'), api('/api/me/withdrawals'), api('/api/me/run-cycles')]);
+  const [team, tx, wl, rc, sh] = await Promise.all([api('/api/me/downline'), api('/api/me/transactions'), api('/api/me/withdrawals'), api('/api/me/run-cycles'), api('/api/me/stars')]);
   $('w-list').innerHTML = wl.map((w) => {
     const [label, cls] = W_STATUS[w.status] || [w.status, 'off'];
     const link = w.txHash ? ` · <a href="https://bscscan.com/tx/${esc(w.txHash)}" target="_blank" rel="noopener">view</a>` : '';
@@ -856,6 +872,12 @@ async function load() {
   $('run-history-wrap').hidden = !rc.length;
   $('run-history').innerHTML = rc.map((r) => {
     const label = r.kind === 'signup' ? 'Free sign-up run cycle' : r.amount > 0 ? 'Added by the ALLI Run team' : 'Removed by the ALLI Run team';
+    const note = r.note ? `<br><span class="note">${esc(r.note)}</span>` : '';
+    return `<tr><td>${label}${note}<br><span class="note">${new Date(r.createdAt).toLocaleString()} · you now have ${r.balanceAfter}</span></td><td>${r.amount > 0 ? '+' : ''}${r.amount}</td></tr>`;
+  }).join('');
+  $('star-history-wrap').hidden = !sh.length;
+  $('star-history').innerHTML = sh.map((r) => {
+    const label = r.amount > 0 ? 'Added by the ALLI Run team' : 'Removed by the ALLI Run team';
     const note = r.note ? `<br><span class="note">${esc(r.note)}</span>` : '';
     return `<tr><td>${label}${note}<br><span class="note">${new Date(r.createdAt).toLocaleString()} · you now have ${r.balanceAfter}</span></td><td>${r.amount > 0 ? '+' : ''}${r.amount}</td></tr>`;
   }).join('');

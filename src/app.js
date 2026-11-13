@@ -95,6 +95,7 @@ export async function buildApp(ctx, { logger = true } = {}) {
       membershipDays: config.membershipDays,
       runCyclesPerMembership: config.runCyclesPerMembership,
       signupRunCycles: config.signupRunCycles,
+      starValue: config.starValue,
       commissionLevels: config.commissionLevels,
       extraRunPrice: config.extraRunPrice,
       referralRequired: config.referralRequired,

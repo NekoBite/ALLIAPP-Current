@@ -33,6 +33,10 @@ export const SETTING_DEFAULTS = Object.freeze({
   signupRunCycles: 1,
   // The most run cycles one manual change by staff may add or remove.
   maxRunCycleAdjustment: 300,
+  // Reference value of one Alli star in USD, shown on the site (display only: stars cannot be redeemed yet). '0' hides it.
+  starValue: '1',
+  // The most stars one manual change by staff may add or remove. Low on purpose: a star has a reference value of 1 USD.
+  maxStarAdjustment: 100,
 });
 export const WITHDRAWAL_DEFAULTS = SETTING_DEFAULTS;
 
@@ -134,6 +138,14 @@ export function validateSettings(cfg) {
     throw new ValidationError('maxRunCycleAdjustment must be a whole number from 1 to 100000');
   }
   out.maxRunCycleAdjustment = w.maxRunCycleAdjustment;
+  let starValue;
+  try { starValue = toUnits(w.starValue); } catch { throw new ValidationError('starValue must be a number'); }
+  if (starValue < 0n || starValue > toUnits('1000000')) throw new ValidationError('starValue must be between 0 and 1000000');
+  out.starValue = fromUnits(starValue);
+  if (!Number.isInteger(w.maxStarAdjustment) || w.maxStarAdjustment < 1 || w.maxStarAdjustment > 100000) {
+    throw new ValidationError('maxStarAdjustment must be a whole number from 1 to 100000');
+  }
+  out.maxStarAdjustment = w.maxStarAdjustment;
   // Same guard as memberships: percent levels on extra runs must never total more than 100%.
   const percentTotal = out.commissionLevels.filter((l) => l.type === 'percent').reduce((a, l) => a + toUnits(l.value), 0n);
   if (out.extraRunCommission && percentTotal > toUnits('100')) {

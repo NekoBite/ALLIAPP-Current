@@ -10,6 +10,7 @@ import { currentSettings } from '../services/settings.js';
 import { STAFF_ROLES } from '../services/staff.js';
 import { requestWithdrawal, cancelWithdrawal, listUserWithdrawals } from '../services/withdrawals.js';
 import { memberRunCycleHistory } from '../services/runcycles.js';
+import { memberStarHistory } from '../services/stars.js';
 
 export default async function meRoutes(app) {
   const { ctx } = app;
@@ -35,6 +36,8 @@ export default async function meRoutes(app) {
       depositAddress: u.deposit_address,
       membership: { active: isActiveMember(u), expiresAt: u.membership_expires_at },
       runCycles: u.run_cycles,
+      stars: u.stars,
+      starValue: config.starValue,
       referralLink: u.username ? `${ctx.cfg.publicUrl}/r/${u.username}` : null,
       membershipPrice: config.membershipPrice,
       membershipDays: config.membershipDays,
@@ -118,6 +121,12 @@ export default async function meRoutes(app) {
   // Run cycles that were not bought (free sign-up run, changes by staff). The internal reason is never included.
   app.get('/run-cycles', async (req) => {
     const rows = await memberRunCycleHistory(ctx.db, req.user.id, 100);
+    return rows.map((r) => ({ id: r.id, kind: r.kind, amount: r.amount, balanceAfter: r.balance_after, note: r.note, createdAt: r.created_at }));
+  });
+
+  // Stars history. The internal reason is never included.
+  app.get('/stars', async (req) => {
+    const rows = await memberStarHistory(ctx.db, req.user.id, 100);
     return rows.map((r) => ({ id: r.id, kind: r.kind, amount: r.amount, balanceAfter: r.balance_after, note: r.note, createdAt: r.created_at }));
   });
 
