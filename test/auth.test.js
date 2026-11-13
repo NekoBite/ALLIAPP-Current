@@ -77,6 +77,6 @@ test('public info exposes the live price and commission levels, and nothing priv
   assert.ok(Array.isArray(info.commissionLevels));
   assert.deepEqual(Object.keys(info).sort(), [
     'commissionLevels', 'extraRunPrice', 'googleEnabled', 'maintenance', 'maintenanceMessage', 'membershipDays',
-    'membershipPrice', 'referralRequired', 'runCyclesPerMembership', 'signupRunCycles',
+    'membershipPrice', 'referralRequired', 'runCyclesPerMembership', 'signupRunCycles', 'starValue',
   ]);
 });

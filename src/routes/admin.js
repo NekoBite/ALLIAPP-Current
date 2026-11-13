@@ -8,6 +8,7 @@ import { payoutStatus } from '../services/payouts.js';
 import { upline } from '../services/referral.js';
 import { post } from '../services/ledger.js';
 import { adjustRunCycles, staffRunCycleHistory } from '../services/runcycles.js';
+import { adjustStars, staffStarHistory } from '../services/stars.js';
 import { withTx } from '../db.js';
 import { toUnits, fromUnits } from '../lib/money.js';
 import {
@@ -136,7 +137,7 @@ export default async function adminRoutes(app) {
   app.get('/members/:id', need('members.view'), async (req) => {
     const id = Number(req.params.id);
     const [[u]] = await db.query(
-      `SELECT u.id, u.email, u.username, u.role, u.membership_expires_at, u.run_cycles, u.created_at, u.deposit_address,
+      `SELECT u.id, u.email, u.username, u.role, u.membership_expires_at, u.run_cycles, u.stars, u.created_at, u.deposit_address,
               u.suspended_at, u.suspended_reason, u.legacy, b.available AS balance
          FROM users u LEFT JOIN balances b ON b.user_id = u.id WHERE u.id = ?`, [id],
     );
@@ -156,7 +157,8 @@ export default async function adminRoutes(app) {
               (SELECT COALESCE(SUM(quantity),0) FROM purchases WHERE user_id = ? AND kind = 'extra_runs') AS extraRunsBought`, [id, id, id, id, id],
     );
     const runCycleEntries = await staffRunCycleHistory(db, id, 100);
-    return { member: u, upline: await upline(db, id, 4), generations, totals: sums, ledger, withdrawals, runCycleEntries };
+    const starEntries = await staffStarHistory(db, id, 100);
+    return { member: u, upline: await upline(db, id, 4), generations, totals: sums, ledger, withdrawals, runCycleEntries, starEntries };
   });
 
   app.post('/members/:id/suspend', need('members.manage'), async (req) => setSuspended(ctx, req.user, {
@@ -185,6 +187,16 @@ export default async function adminRoutes(app) {
   app.post('/members/:id/run-cycles', need('members.run_cycles'), async (req) => {
     const b = req.body ?? {};
     const r = await adjustRunCycles(ctx, req.user, {
+      userId: Number(req.params.id), change: b.change, reason: b.reason, note: b.note, expected: b.expected, ip: req.ip,
+    });
+    return { ok: true, ...r };
+  });
+
+  // Manual star change: same shape and safeguards as run cycles (a signed change, optional `expected`, reason required,
+  // limited per change, audited). Stars are not money: no ledger entry, no commission.
+  app.post('/members/:id/stars', need('members.stars'), async (req) => {
+    const b = req.body ?? {};
+    const r = await adjustStars(ctx, req.user, {
       userId: Number(req.params.id), change: b.change, reason: b.reason, note: b.note, expected: b.expected, ip: req.ip,
     });
     return { ok: true, ...r };

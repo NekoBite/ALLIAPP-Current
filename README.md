@@ -31,7 +31,8 @@ Admin settings are versioned and audited. The treasury address is protected.
 | **Sweeper** (moves deposits from user addresses to the treasury) | **Not built yet** |
 | Back office (dashboard, members, withdrawals, commissions, logs, commission config, settings, wallet & treasury, staff & roles) | Done |
 | Maintenance mode, invite-only sign-up, member suspension, superadmin balance adjustment | Done |
-| **Quests & rewards, tiers (Leather/Silver/Gold), stars → ALLI, tournaments** (vendor features) | **Waiting for the run-cycle and tier rules** |
+| Alli stars balance: per member, changed by staff with the `members.stars` permission (reason required, audited, limited per change, member sees a note). Reference value shown on the site (setting, 0 hides it) | Done |
+| **Earning stars, redeeming stars → ALLI, Gold position (60 stars per package), quests, tournaments** (vendor features) | **Waiting for the earning and Gold rules** |
 | **Legacy user import** (emails, sponsor tree) | **Waiting for an export sample** |
 | **Step counting / run cycles** | **Waiting for the run-cycle rules** |
 
@@ -79,6 +80,25 @@ extra-runs monthly cap.
   - One change is limited to `maxRunCycleAdjustment` (Settings, default `300`), and a member can't go below 0.
   - Every change is audited as `member.adjust_run_cycles`, and shows in the member's run-cycle history in the back office.
 - `GET /api/me/run-cycles` is the member's own history (no internal reason, no staff identity).
+
+## Alli stars
+
+The promotion defines a star as worth **1 USD** (25 USD package = 30 stars, or 60 for Gold). What exists today is the
+**balance only**:
+
+- `users.stars` and `star_entries` (one signed row per change, with the total after it), same design as run cycles.
+- **Staff changes.** Member detail, **Adjust stars** (permission `members.stars`; superadmins have it). `POST
+  /api/admin/members/:id/stars` takes `{ change, reason, note?, expected? }`: a signed change (not "set to"), a required
+  staff-only reason, an optional note shown to the member, `expected` to refuse a stale "set to", and a limit per change
+  (`maxStarAdjustment`, Settings, default `100`, low on purpose because a star has a reference value of 1 USD). Audited
+  as `member.adjust_stars`.
+- **Not money.** No ledger entry, no commission, no revenue, no effect on run cycles.
+- **Member view:** the balance, a one-line reference value and `GET /api/me/stars` (no internal reason, no staff identity).
+- **Site wording.** `starValue` (Settings, default `1`, `0` hides it) is shown on the landing page and the member card as
+  "reference value 1 star = 1 USD", and the member card says stars cannot be redeemed yet.
+- **Deliberately not built yet:** nothing awards stars automatically (step counting and the earning rule are missing),
+  stars cannot be redeemed, there is no Gold flag, and the landing page does **not** say "30 stars per package" because
+  the system does not yet give them. Add those claims only when the system does.
 
 ## Withdrawals
 

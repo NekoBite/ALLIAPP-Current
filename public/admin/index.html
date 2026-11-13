@@ -416,7 +416,7 @@ async function memberDrawer(id, refresh) {
     </div>
     <div class="card"><dl class="kv">
       <dt>Email</dt><dd class="mono">${esc(m.email)}</dd><dt>Username</dt><dd>${esc(m.username || '— (not chosen yet)')}</dd>
-      <dt>Membership until</dt><dd>${dt(m.membership_expires_at)} · ${d.totals.memberships} purchased · ${d.totals.extraRunsBought} extra runs bought</dd><dt>Run cycles</dt><dd>${m.run_cycles}</dd>
+      <dt>Membership until</dt><dd>${dt(m.membership_expires_at)} · ${d.totals.memberships} purchased · ${d.totals.extraRunsBought} extra runs bought</dd><dt>Run cycles</dt><dd>${m.run_cycles}</dd><dt>Alli stars</dt><dd>${m.stars}</dd>
       <dt>Deposit address</dt><dd>${addrLink(m.deposit_address)}</dd><dt>Registered</dt><dd>${dt(m.created_at)}</dd>
       <dt>Upline</dt><dd>${d.upline.length ? d.upline.map((u) => `Gen ${u.generation}: ${esc(u.username || '(no username)')}`).join(' · ') : '— (no sponsor)'}</dd>
       <dt>Downline</dt><dd>${d.generations.length ? d.generations.map((g) => `Gen ${g.generation}: ${g.members}`).join(' · ') : 'none'}</dd>
@@ -426,12 +426,19 @@ async function memberDrawer(id, refresh) {
       ${can('members.manage') ? (m.suspended_at ? '<button data-restore>Restore account</button>' : '<button class="danger" data-suspend>Suspend account</button>') : ''}
       ${isSuper() ? '<button data-adjust>Adjust balance</button>' : ''}
       ${can('members.run_cycles') ? '<button data-cycles>Adjust run cycles</button>' : ''}
+      ${can('members.stars') ? '<button data-stars>Adjust stars</button>' : ''}
     </div>
     <div class="section-title">Run cycles not bought <small>free sign-up run, changes by staff</small></div>
     <div class="table-wrap"><table><thead><tr><th>Date</th><th>Type</th><th class="num">Change</th><th class="num">After</th><th>By / reason</th></tr></thead><tbody>
       ${d.runCycleEntries.map((e) => `<tr><td>${dt(e.created_at)}</td><td>${e.kind === 'signup' ? 'Free sign-up run' : 'Staff change'}</td>
         <td class="num" style="color:${e.amount < 0 ? 'var(--red)' : 'var(--green)'}">${e.amount > 0 ? '+' : ''}${e.amount}</td><td class="num">${e.balance_after}</td>
         <td>${e.kind === 'signup' ? '<span class="note">automatic</span>' : `${esc(e.actor || '')}<br><span class="note">${esc(e.reason || '')}${e.note ? ` · shown to member: “${esc(e.note)}”` : ''}</span>`}</td></tr>`).join('') || '<tr><td colspan="5" class="empty">None</td></tr>'}
+    </tbody></table></div>
+    <div class="section-title">Alli stars <small>changes by staff</small></div>
+    <div class="table-wrap"><table><thead><tr><th>Date</th><th class="num">Change</th><th class="num">After</th><th>By / reason</th></tr></thead><tbody>
+      ${d.starEntries.map((e) => `<tr><td>${dt(e.created_at)}</td>
+        <td class="num" style="color:${e.amount < 0 ? 'var(--red)' : 'var(--green)'}">${e.amount > 0 ? '+' : ''}${e.amount}</td><td class="num">${e.balance_after}</td>
+        <td>${esc(e.actor || '')}<br><span class="note">${esc(e.reason || '')}${e.note ? ` · shown to member: “${esc(e.note)}”` : ''}</span></td></tr>`).join('') || '<tr><td colspan="4" class="empty">None</td></tr>'}
     </tbody></table></div>
     <div class="section-title">Ledger <small>last 100 entries</small></div>
     <div class="table-wrap"><table><thead><tr><th>Date</th><th>Type</th><th class="num">Amount</th></tr></thead><tbody>
@@ -445,7 +452,7 @@ async function memberDrawer(id, refresh) {
   const close = () => { ov.innerHTML = ''; };
   $('.drawer-bg', ov).onclick = close; $('[data-close]', ov).onclick = close;
   const reopen = async () => { await refresh?.(); memberDrawer(id, refresh); };
-  const sus = $('[data-suspend]', ov), res = $('[data-restore]', ov), adj = $('[data-adjust]', ov), cyc = $('[data-cycles]', ov);
+  const sus = $('[data-suspend]', ov), res = $('[data-restore]', ov), adj = $('[data-adjust]', ov), cyc = $('[data-cycles]', ov), stars = $('[data-stars]', ov);
   if (sus) sus.onclick = async () => {
     const v = await modal({ title: 'Suspend account', text: 'They are signed out everywhere and cannot sign in, buy or withdraw until restored.', fields: [{ name: 'reason', label: 'Reason (kept in the audit log)', type: 'textarea' }], confirm: 'Suspend' });
     if (v) api(`/admin/members/${id}/suspend`, { method: 'POST', body: v }).then(() => { toast('Account suspended'); reopen(); }).catch(fail);
@@ -454,6 +461,28 @@ async function memberDrawer(id, refresh) {
   if (adj) adj.onclick = async () => {
     const v = await modal({ title: 'Adjust balance', text: 'Use a negative number to deduct. This is recorded in the member\'s ledger and the audit log.', fields: [{ name: 'amount', label: 'Amount (USDT)', placeholder: 'e.g. 10 or -10' }, { name: 'reason', label: 'Reason', type: 'textarea' }], confirm: 'Apply adjustment' });
     if (v) api(`/admin/members/${id}/adjust`, { method: 'POST', body: { amount: v.amount, reason: v.reason } }).then(() => { toast('Balance adjusted'); reopen(); }).catch(fail);
+  };
+  if (stars) stars.onclick = async () => {
+    const now = Number(m.stars);
+    const v = await modal({
+      title: 'Adjust Alli stars',
+      text: `${esc(m.username || m.email)} has <b>${now}</b> stars now. Stars are not money here: nothing is paid and no commission is generated. Each change is recorded in the member's history and the audit log.`,
+      fields: [
+        { name: 'mode', label: 'What to do', type: 'select', options: [['add', 'Add stars'], ['remove', 'Remove stars'], ['set', `Set the total to… (currently ${now})`]] },
+        { name: 'amount', label: 'Number of stars', type: 'number', placeholder: 'whole number, e.g. 5' },
+        { name: 'reason', label: 'Reason (staff only)', type: 'textarea', placeholder: 'e.g. Promotion reward, week 46' },
+        { name: 'note', label: 'Note shown to the member (optional)', placeholder: 'e.g. Bonus from the ALLI Run team' },
+      ],
+      confirm: 'Apply',
+    });
+    if (!v) return;
+    const n = Number(v.amount);
+    if (!Number.isInteger(n) || n < 0 || v.amount === '') { fail(new Error('Enter a whole number of stars, zero or more')); return; }
+    // "Set to" becomes a change from the count the admin saw; the server refuses it if the count has moved since.
+    const change = v.mode === 'add' ? n : v.mode === 'remove' ? -n : n - now;
+    if (change === 0) { fail(new Error(v.mode === 'set' ? `The member already has ${now} stars` : 'Enter a number above zero')); return; }
+    api(`/admin/members/${id}/stars`, { method: 'POST', body: { change, reason: v.reason, note: v.note, ...(v.mode === 'set' ? { expected: now } : {}) } })
+      .then((r) => { toast(`Stars: ${r.before} → ${r.after}`); reopen(); }).catch(fail);
   };
   if (cyc) cyc.onclick = async () => {
     const now = Number(m.run_cycles);
@@ -666,6 +695,11 @@ async function pageSettings(el) {
         </div></div>
       <div class="card"><h3 style="margin:0">Manual run-cycle changes</h3><p class="note">The most run cycles one change by staff can add or remove. It limits the damage from a typing mistake.</p>
         <label class="field">Limit per change<input id="s-maxrc" type="number" min="1" value="${c.maxRunCycleAdjustment}" ${editable ? '' : 'disabled'}></label></div>
+      <div class="card"><h3 style="margin:0">Alli stars</h3><p class="note">Stars are a balance only: nothing awards them automatically yet and they cannot be redeemed. The reference value is shown on the site (0 hides it). The limit caps one manual change by staff.</p>
+        <div class="grid g2">
+          <label class="field">Reference value of one star (USD, 0 = hide)<input id="s-starvalue" value="${esc(c.starValue)}" inputmode="decimal" ${editable ? '' : 'disabled'}></label>
+          <label class="field">Limit per manual change (stars)<input id="s-maxstar" type="number" min="1" value="${c.maxStarAdjustment}" ${editable ? '' : 'disabled'}></label>
+        </div></div>
       <div class="row"><input id="s-note" placeholder="Note for the audit log (optional)" style="flex:1"><button class="primary" id="s-save" ${editable ? '' : 'disabled title="Needs the settings permission"'}>Save settings</button></div>
       <div class="section-title">Change history <small>last 50 versions</small></div><div id="s-hist"></div>
     </div>`;
@@ -674,6 +708,7 @@ async function pageSettings(el) {
     withdrawalsEnabled: $('#s-wd', el).checked, minWithdrawal: $('#s-min', el).value.trim(), withdrawalFee: $('#s-fee', el).value.trim(),
     dailyWithdrawalLimit: $('#s-limit', el).value.trim(), autoApproveBelow: $('#s-auto', el).value.trim(),
     maxRunCycleAdjustment: Number($('#s-maxrc', el).value),
+    starValue: $('#s-starvalue', el).value.trim(), maxStarAdjustment: Number($('#s-maxstar', el).value),
   } } }).then(() => { toast('Settings saved'); pageSettings(el); }).catch(fail);
   if (can('finance.view')) {
     const h = await api('/admin/settings/history').catch(() => []);
