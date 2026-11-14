@@ -61,6 +61,14 @@ Admin settings are versioned and audited. The treasury address is protected.
 - **Every balance update casts amounts to an exact decimal in SQL.** MariaDB would otherwise do
   the arithmetic in floating point. A test checks this with amounts like 0.1, 0.2 and 50.01.
 
+## Member pages never fail silently
+
+After signing in or saving a password, the member page loads the account and its lists. Each list (team, history,
+withdrawals, run cycles, stars) loads on its own: one that fails shows "Couldn't load this list. Try again" in its place, or
+stays hidden if it is optional (run cycles, stars), and the rest of the dashboard still appears. If the account itself cannot
+be loaded, the page shows "We couldn't load your account" with **Try again** and **Sign out**, instead of staying frozen on
+the previous screen. A signed-out visitor (HTTP 401) still just sees the landing page, and maintenance mode still shows its own screen.
+
 ## Free and manual run cycles
 
 Run cycles that are **not bought** live in `run_cycle_entries` (one signed row per change, with the member's total
@@ -350,6 +358,14 @@ scripts/deploy.sh --dry-run    # show the incoming commits and new migrations; c
 scripts/deploy.sh              # deploy
 ```
 
+**That is the whole routine: those two commands, and nothing before them.** In particular, **do not run `git pull` by hand first.**
+The script fetches and updates the code itself, and the member pages are served straight from disk: after a manual pull the
+new pages are live while the database still lacks the migrations and the web process still runs the old code. The pages then
+ask for things the server does not have yet, and members get stuck (this happened once: sign-in and password reset froze).
+If you did pull by hand, a plain `scripts/deploy.sh` still finishes the job: when the code on disk is already the latest it
+looks for migrations the database has not applied and for files newer than the running web process, and only says "Already
+up to date" if there are none.
+
 It stops at the first problem, in this order:
 
 1. Refuses if the code on the server has local changes or the update is not a plain fast-forward of `main`.
@@ -362,7 +378,8 @@ If step 3 or 4 fails, the previous code is put back (and the web process restart
 **The database is not rolled back**: MariaDB cannot undo a migration, and a failed one may be half applied. The script prints the backup it made. Migrations are written to be additive, so the previous code keeps working after them.
 
 - `--workers` also restarts the deposit watcher and the payout worker. They are left alone by default; the script prints a note when code they load changed. The payout worker saves each signed transaction before broadcasting, so restarting it between sends is safe.
-- `--force` runs the steps even when the server is already on the latest commit. **The first time**, the server does not have the script yet, so run `git pull origin main && scripts/deploy.sh --force`.
+- `--force` runs every step even when nothing looks out of date (for example to re-run a migration that failed and was fixed by hand). **The first time ever**, the server does not have the script yet, so run `git pull origin main && scripts/deploy.sh --force`; after that, never pull by hand.
+- When the code was already updated by hand there is **no earlier version to roll back to**, and the script says so.
 - `--no-backup` skips the dump. Settings: `DEPLOY_BRANCH`, `PM2_WEB`, `PM2_DEPOSITS`, `PM2_PAYOUTS`, `BACKUP_DIR` (see `scripts/deploy.sh --help`). It needs `mysqldump` (the MariaDB client) on the server.
 - Old backups are never deleted by the script; prune `~/allirun-backups/` yourself.
 
