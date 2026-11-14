@@ -4,6 +4,7 @@ import rateLimit from '@fastify/rate-limit';
 import fastifyStatic from '@fastify/static';
 import { fileURLToPath } from 'node:url';
 import path from 'node:path';
+import { existsSync } from 'node:fs';
 import { sessionUser } from './services/auth.js';
 import { currentSettings } from './services/settings.js';
 import { can, STAFF_ROLES } from './services/staff.js';
@@ -17,6 +18,10 @@ const ROOT_DIR = path.join(path.dirname(fileURLToPath(import.meta.url)), '..');
 const PUBLIC_DIR = path.join(ROOT_DIR, 'public');
 // The browser builds the member's wallet with the same ethers library the server uses, served from node_modules.
 const ETHERS_DIR = path.join(ROOT_DIR, 'node_modules', 'ethers', 'dist');
+// The member site is the ALLI app's web build (NekoBite/alli-app, built for this server by scripts/build-web.sh), and
+// the investor demo is the same app on sample data. Both are committed build output: see web/README.md.
+export const WEB_APP_DIR = path.join(ROOT_DIR, 'web', 'app');
+export const WEB_DEMO_DIR = path.join(ROOT_DIR, 'web', 'demo');
 
 /** ctx = { cfg, db, mailer } */
 export async function buildApp(ctx, { logger = true } = {}) {
@@ -113,12 +118,46 @@ export async function buildApp(ctx, { logger = true } = {}) {
     };
   });
 
-  // Member web UI (the webview); referral links /r/<username> land on the same page.
-  // The back office is the single-page app in public/admin, served under /admin/.
+  // The member site is the ALLI app (web/app): every page of it is one index.html, and the app's router reads the
+  // path. Referral links /r/<username> land there too. The previous member page stays at /classic for now, and the
+  // demo (sample data, labelled DEMO) lives under /demo/. The back office is the single-page app in public/admin.
   await app.register(fastifyStatic, { root: ETHERS_DIR, prefix: '/vendor/ethers/', decorateReply: false });
   await app.register(fastifyStatic, { root: PUBLIC_DIR, prefix: '/' });
-  app.get('/r/:username', (req, reply) => reply.sendFile('index.html'));
+  const hasApp = existsSync(path.join(WEB_APP_DIR, 'index.html'));
+  const hasDemo = existsSync(path.join(WEB_DEMO_DIR, 'index.html'));
+  if (hasApp) {
+    // The bundle's file names carry a content hash, so a browser may keep them for good.
+    await app.register(fastifyStatic, {
+      root: path.join(WEB_APP_DIR, '_expo'), prefix: '/_expo/', decorateReply: false, immutable: true, maxAge: '365d',
+    });
+    await app.register(fastifyStatic, { root: path.join(WEB_APP_DIR, 'assets'), prefix: '/assets/', decorateReply: false, maxAge: '7d' });
+  }
+  if (hasDemo) await app.register(fastifyStatic, { root: WEB_DEMO_DIR, prefix: '/demo/', decorateReply: false, index: false });
+
+  // HTML is never cached, so a deploy reaches everyone on their next page load.
+  const page = (reply, file, root) => reply.header('cache-control', 'no-cache').sendFile(file, root, { cacheControl: false });
+  const appPage = (req, reply) => (hasApp ? page(reply, 'index.html', WEB_APP_DIR) : page(reply, 'classic.html', PUBLIC_DIR));
+  app.get('/', appPage);
+  app.get('/r/:username', appPage);
+  app.get('/classic', (req, reply) => page(reply, 'classic.html', PUBLIC_DIR));
   app.get('/admin', (req, reply) => reply.redirect('/admin/'));
+  app.get('/demo', (req, reply) => reply.redirect('/demo/'));
+  if (hasDemo) app.get('/demo/', (req, reply) => page(reply, 'index.html', WEB_DEMO_DIR));
+
+  // Any other page address is a screen of the app (/run, /wallet, /account/balance…) or of the demo. Files, the API and
+  // the back office keep their plain 404.
+  app.setNotFoundHandler((req, reply) => {
+    const url = req.url.split('?')[0];
+    const isPage = (req.method === 'GET' || req.method === 'HEAD')
+      && !path.extname(url)
+      && !/^\/(api|admin|vendor|_expo|assets)(\/|$)/.test(url);
+    if (isPage && url.startsWith('/demo/')) {
+      if (hasDemo) return page(reply, 'index.html', WEB_DEMO_DIR);
+    } else if (isPage) {
+      return appPage(req, reply);
+    }
+    return reply.code(404).send({ error: 'Not found' });
+  });
 
   return app;
 }
