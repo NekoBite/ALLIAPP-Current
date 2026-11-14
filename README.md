@@ -27,6 +27,7 @@ Admin settings are versioned and audited. The treasury address is protected.
 | Admin API: prices, commission rates, durations; every change versioned and audited | Done |
 | Treasury change: superadmin, wallet signature, 24 h delay, email alerts, cancel | Done |
 | Member web UI: sign-in, username, balance, deposit, buy, invite link, team, history | Done |
+| **Member site is the ALLI app** (web build of NekoBite/alli-app at `/`, demo at `/demo/`, previous page at `/classic`), see "The member site is the ALLI app" | Done |
 | Withdrawals: request → admin approval → payout worker sends, with refunds on reject/cancel/failure | Done |
 | **Sweeper** (moves deposits from user addresses to the treasury) | **Not built yet** |
 | Back office (dashboard, members, withdrawals, commissions, logs, commission config, settings, wallet & treasury, staff & roles) | Done |
@@ -165,9 +166,39 @@ member requests ──► pending_review ──admin approves──► approved 
   Keep the float to what a day or two of withdrawals needs, because it is the only money that
   sits next to a key on the server.
 
-## Member site design
+## The member site is the ALLI app
 
-The member site (`public/index.html` + `public/theme.css`) follows the layout and type of the previous
+Since the store apps are not out yet, `allirun.allicoin.io` serves the ALLI app itself
+([NekoBite/alli-app](https://github.com/NekoBite/alli-app)) built for the web, so members get the
+designed app screens in the browser and every screen the app gains reaches the site too.
+
+| Path | What |
+|---|---|
+| `/`, `/r/<username>` and every app screen (`/run`, `/wallet`, `/account/balance`…) | The app (`web/app`), on this server's `/api` with the usual session cookie |
+| `/demo/` | The same app on sample data, tagged "DEMO · sample data", for investor pitches (`web/demo`) |
+| `/classic` | The previous single-page member site (`public/classic.html`), kept for now as a fallback |
+| `/admin/` | The back office, unchanged |
+
+- **What is live in the app:** sign-in (code, password, Google), the wallet-ready screen, the USDT
+  balance, deposits, memberships, extra run cycles, withdrawals, username, password, the team and
+  commission, stars balance, and **runs: Start run uses one run cycle** (`POST /api/me/runs` with
+  `source: 'app'`). Steps are counted in the browser from the phone's motion sensor.
+- **Coming soon in the app:** Garden, Market, quests, the token wallet, stars exchange, NFT shoes,
+  the card. Their screens are shown blurred behind a "Coming soon" cover, with nothing tappable.
+- **Updating it:** `web/` is build output, committed so the server never needs the app's toolchain.
+  On a development machine, with alli-app checked out next to this repo:
+
+  ```bash
+  scripts/build-web.sh ../alli-app
+  ```
+
+  then commit `web/` and deploy as usual. `web/BUILD` names the alli-app commit it was built from.
+  HTML is sent with `cache-control: no-cache`, so members get a new build on their next page load.
+- The `webTestRun` setting and its "Start free test run" button only apply to `/classic` now.
+
+## Previous member site design (/classic)
+
+The previous member site (`public/classic.html` + `public/theme.css`) follows the layout and type of the previous
 Aura Run app: Orbitron headings and Outfit body text (loaded from Google Fonts). Change the
 colours and fonts in the variables at the top of `theme.css` to re-skin everything.
 
