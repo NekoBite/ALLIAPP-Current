@@ -157,6 +157,15 @@
   <p class="muted" id="maint-msg"></p>
 </main>
 
+<!-- Shown when the account could not be loaded (server or network trouble). Says so and offers a retry, instead of leaving the page frozen. -->
+<main id="v-error" class="maint" hidden>
+  <div class="orb"><svg viewBox="0 0 24 24" fill="none" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="M12 7v6M12 16.5v.5"/></svg></div>
+  <h2 style="font-size:26px">We couldn't load your account</h2>
+  <p class="muted" id="error-msg" role="alert"></p>
+  <button class="btn primary" id="b-retry" style="margin-top:18px">Try again</button>
+  <p><button type="button" class="link" id="b-error-out">Sign out</button></p>
+</main>
+
 <!-- ============================ 1.1 Sign in / sign up (one email field) ============================ -->
 <main id="v-login" class="auth" hidden>
   <div class="card ob">
@@ -409,7 +418,7 @@
 <script src="/rank.js"></script>
 <script>
 const $ = (id) => document.getElementById(id);
-const VIEWS = ['v-landing', 'v-maint', 'v-login', 'v-code', 'v-enterpw', 'v-password', 'v-username', 'v-wallet', 'v-home', 'v-profile'];
+const VIEWS = ['v-landing', 'v-maint', 'v-error', 'v-login', 'v-code', 'v-enterpw', 'v-password', 'v-username', 'v-wallet', 'v-home', 'v-profile'];
 const show = (id) => {
   for (const v of VIEWS) $(v).hidden = v !== id;
   const signedIn = ['v-home', 'v-username', 'v-password', 'v-wallet', 'v-profile'].includes(id);
@@ -795,6 +804,7 @@ $('b-xr').onclick = async () => {
 
 $('b-logout').onclick = async () => { await api('/api/auth/logout', { method: 'POST' }); location.href = '/'; };
 
+const RETRY_ROW = '<tr><td class="note">Couldn\'t load this list. <a href="#" data-retry>Try again</a></td><td></td></tr>';
 const KIND = { deposit: 'Deposit', membership_purchase: 'Membership', extra_runs_purchase: 'Extra run cycles', commission: 'Commission', withdrawal: 'Withdrawal', withdrawal_reversal: 'Withdrawal returned', adjustment: 'Adjustment' };
 
 // ---------------------------- routing ----------------------------
@@ -805,12 +815,30 @@ function showLoggedOut() {
   if (h && h.length > 1 && !['#login', '#signup'].includes(h)) { try { document.querySelector(h)?.scrollIntoView(); } catch {} }
 }
 
+// Almost every caller starts this without waiting for it, so it must never fail silently: anything unexpected ends on
+// the error screen, with a way to try again, rather than leaving the member on a page that looks frozen.
 async function load() {
+  try { await loadAccount(); } catch (err) { console.error(err); showLoadError(err); }
+}
+function showLoadError(err) {
+  const s = err && err.status;
+  $('error-msg').textContent = !s ? "We couldn't reach the server. Check your connection and try again."
+    : s === 429 ? 'Too many requests. Wait a minute and try again.'
+    : s >= 500 ? 'Something went wrong on our side. Try again in a moment.'
+    : (err.message || 'Something went wrong. Try again.');
+  show('v-error');
+}
+$('b-retry').onclick = () => load();
+$('b-error-out').onclick = async () => { try { await api('/api/auth/logout', { method: 'POST' }); } catch {} location.href = '/'; };
+// "Try again" inside a list that did not load.
+document.addEventListener('click', (e) => { const a = e.target.closest('[data-retry]'); if (!a) return; e.preventDefault(); load(); });
+
+async function loadAccount() {
   let me;
   try { me = await api('/api/me'); meCache = me; } catch (err) {
     if (err.status === 503) { $('maint-msg').textContent = err.message; show('v-maint'); return; }
-    if (err.status !== 401) say('m-login', err.message);
-    showLoggedOut(); return;
+    if (err.status === 401) { showLoggedOut(); return; }
+    showLoadError(err); return;
   }
   $('nav-who').textContent = me.username || me.email;
   try { localStorage.removeItem('ref'); } catch {}
@@ -842,26 +870,32 @@ async function load() {
   $('f-withdraw').hidden = !me.withdrawals.enabled;
   $('w-amount').oninput();
 
-  const [team, tx, wl, rc, sh] = await Promise.all([api('/api/me/downline'), api('/api/me/transactions'), api('/api/me/withdrawals'), api('/api/me/run-cycles'), api('/api/me/stars')]);
-  $('w-list').innerHTML = wl.map((w) => {
+  // Each list loads on its own, so one that fails cannot stop the dashboard. A list that belongs on the page says so and
+  // offers a retry; the optional ones (run cycles, stars) simply stay hidden. `null` below means that list did not load.
+  const soft = (path) => api(path).catch((err) => { console.warn(path, err); return null; });
+  const [team, tx, wl, rc, sh] = await Promise.all(['/api/me/downline', '/api/me/transactions', '/api/me/withdrawals', '/api/me/run-cycles', '/api/me/stars'].map(soft));
+  $('w-list').innerHTML = !wl ? RETRY_ROW : wl.map((w) => {
     const [label, cls] = W_STATUS[w.status] || [w.status, 'off'];
     const link = w.txHash ? ` · <a href="https://bscscan.com/tx/${esc(w.txHash)}" target="_blank" rel="noopener">view</a>` : '';
     const cancel = w.status === 'pending_review' ? ` · <a href="#" data-cancel="${w.id}">cancel</a>` : '';
     const reason = w.reason ? `<br><span class="note">${esc(w.reason)}</span>` : '';
     return `<tr><td>${fmt(w.netAmount)} USDT → ${esc(w.toAddress.slice(0, 6))}…${esc(w.toAddress.slice(-4))}<br><span class="note"><span class="pill ${cls}">${label}</span>${link}${cancel}</span>${reason}</td><td>${new Date(w.createdAt).toLocaleDateString()}</td></tr>`;
   }).join('');
-  const rank = ALLI_RANK.rankForTeamSize(team.members.length);
-  $('rank-badge').src = ALLI_RANK.badge(rank.level);
-  $('rank-level').textContent = `Level ${rank.level} / ${ALLI_RANK.MAX}`;
-  $('rank-bar').style.width = `${Math.round(rank.progress * 100)}%`;
-  $('rank-next').textContent = rank.nextAt === null
-    ? 'Top rank.'
-    : `${rank.toNext} more in your team for Level ${rank.level + 1} (team of ${rank.nextAt}).`;
-  $('rank').hidden = false;
-  $('team').innerHTML = team.members.length
+  $('rank').hidden = true;
+  if (team) {
+    const rank = ALLI_RANK.rankForTeamSize(team.members.length);
+    $('rank-badge').src = ALLI_RANK.badge(rank.level);
+    $('rank-level').textContent = `Level ${rank.level} / ${ALLI_RANK.MAX}`;
+    $('rank-bar').style.width = `${Math.round(rank.progress * 100)}%`;
+    $('rank-next').textContent = rank.nextAt === null
+      ? 'Top rank.'
+      : `${rank.toNext} more in your team for Level ${rank.level + 1} (team of ${rank.nextAt}).`;
+    $('rank').hidden = false;
+  }
+  $('team').innerHTML = !team ? RETRY_ROW : team.members.length
     ? team.members.map((m) => `<tr><td>Gen ${m.generation} · ${esc(m.username || '(no username yet)')}</td><td>${m.active ? '<span class="pill on">Active</span>' : '<span class="pill off">Inactive</span>'}</td></tr>`).join('')
     : '<tr><td class="note">No one yet. Share your invite link.</td><td></td></tr>';
-  $('history').innerHTML = tx.length
+  $('history').innerHTML = !tx ? RETRY_ROW : tx.length
     ? tx.map((r) => {
         let label = KIND[r.kind] || esc(r.kind);
         if (r.kind === 'withdrawal_reversal') label = 'Withdrawal refunded';
@@ -869,14 +903,14 @@ async function load() {
         return `<tr><td>${label}<br><span class="note">${new Date(r.created_at).toLocaleString()}</span></td><td>${Number(r.amount) > 0 ? '+' : ''}${fmt(r.amount)}</td></tr>`;
       }).join('')
     : '<tr><td class="note">No transactions yet.</td><td></td></tr>';
-  $('run-history-wrap').hidden = !rc.length;
-  $('run-history').innerHTML = rc.map((r) => {
+  $('run-history-wrap').hidden = !rc || !rc.length;
+  $('run-history').innerHTML = (rc || []).map((r) => {
     const label = r.kind === 'signup' ? 'Free sign-up run cycle' : r.amount > 0 ? 'Added by the ALLI Run team' : 'Removed by the ALLI Run team';
     const note = r.note ? `<br><span class="note">${esc(r.note)}</span>` : '';
     return `<tr><td>${label}${note}<br><span class="note">${new Date(r.createdAt).toLocaleString()} · you now have ${r.balanceAfter}</span></td><td>${r.amount > 0 ? '+' : ''}${r.amount}</td></tr>`;
   }).join('');
-  $('star-history-wrap').hidden = !sh.length;
-  $('star-history').innerHTML = sh.map((r) => {
+  $('star-history-wrap').hidden = !sh || !sh.length;
+  $('star-history').innerHTML = (sh || []).map((r) => {
     const label = r.amount > 0 ? 'Added by the ALLI Run team' : 'Removed by the ALLI Run team';
     const note = r.note ? `<br><span class="note">${esc(r.note)}</span>` : '';
     return `<tr><td>${label}${note}<br><span class="note">${new Date(r.createdAt).toLocaleString()} · you now have ${r.balanceAfter}</span></td><td>${r.amount > 0 ? '+' : ''}${r.amount}</td></tr>`;
@@ -890,7 +924,7 @@ window.addEventListener('hashchange', () => {
     if (!$('v-profile').hidden && location.hash === '') return load();
     return;
   }
-  if (['v-username', 'v-password', 'v-wallet', 'v-maint'].some((id) => !$(id).hidden)) return;
+  if (['v-username', 'v-password', 'v-wallet', 'v-maint', 'v-error'].some((id) => !$(id).hidden)) return;
   showLoggedOut();
 });
 

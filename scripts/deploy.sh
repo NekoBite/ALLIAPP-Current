@@ -11,8 +11,12 @@
 #   --dry-run       fetch and show the incoming commits, changed files and new migrations. Changes nothing.
 #   --workers       also restart the deposit watcher and the payout worker (see "Workers" below).
 #   --no-backup     skip the database backup (not recommended).
-#   --force         run the steps even when the server is already on the latest commit
-#                   (for example to re-run a migration that failed and was fixed by hand).
+#   --force         run the steps even when nothing looks out of date (for example to re-run a migration that failed
+#                   and was fixed by hand).
+#
+# Do NOT run `git pull` by hand first: the script fetches and updates the code itself. If you did pull by hand, a plain run
+# still finishes the job. When the code on disk is already the latest, it looks for migrations the database has not applied
+# and for files newer than the running web process, and only says "Already up to date" if there are none.
 #   -h, --help      this text.
 #
 # Settings (environment variables, all optional):
@@ -97,6 +101,54 @@ BASE_URL="http://127.0.0.1:$APP_PORT"
 
 pm2c describe "$PM2_WEB" >/dev/null 2>&1 || die "no PM2 process named '$PM2_WEB' (set PM2_WEB, or see 'pm2 ls')"
 
+# "<status> <start time in ms>" for the web process, as PM2 reports it. "unknown 0" if PM2's output can't be read.
+web_state() {
+  pm2c jlist 2>/dev/null | node -e '
+    let s = ""; process.stdin.on("data", (d) => { s += d; }).on("end", () => {
+      try {
+        const p = JSON.parse(s.slice(s.indexOf("["))).find((x) => x.name === process.argv[1]);
+        console.log(p ? `${p.pm2_env.status} ${p.pm2_env.pm_uptime}` : "missing 0");
+      } catch { console.log("unknown 0"); }
+    });' "$PM2_WEB"
+}
+
+# wait_healthy <restart time in ms> <seconds>: true once PM2 reports the web process online, started after the restart,
+# AND it answers with the live settings. Without the "started after" part a failed restart could look healthy because
+# the previous process still answers. /api/public/info reads the settings from the database, so it also proves that
+# code, database and migrations agree.
+wait_healthy() {
+  local since="$1" seconds="$2" state started i
+  for ((i = 0; i < seconds; i++)); do
+    read -r state started < <(web_state)
+    if [ "$state" = unknown ]; then
+      [ -n "${PM2_UNREADABLE_WARNED:-}" ] || { warn "could not read PM2's process status, so only the HTTP check is used"; PM2_UNREADABLE_WARNED=1; }
+      state=online; started="$since"
+    fi
+    if [ "$state" = online ] && [ "$started" -ge "$since" ] \
+       && curl -fsS --max-time 5 "$BASE_URL/api/public/info" 2>/dev/null | grep -q '"membershipPrice"'; then return 0; fi
+    sleep 1
+  done
+  return 1
+}
+
+# Prints the migrations/*.sql files the database has not applied yet, one per line. Fails (and says why) if the database
+# cannot be read. Reads the same .env as the app.
+pending_migrations() {
+  node -e '
+    require("dotenv").config({ quiet: true });
+    const fs = require("node:fs"), mysql = require("mysql2/promise");
+    (async () => {
+      const e = process.env;
+      const c = await mysql.createConnection({ host: e.DB_HOST || "127.0.0.1", port: Number(e.DB_PORT) || 3306, user: e.DB_USER || "allirun", password: e.DB_PASSWORD || "", database: e.DB_NAME || "allirun_dev" });
+      let done = new Set();
+      try { done = new Set((await c.query("SELECT name FROM schema_migrations"))[0].map((r) => r.name)); }
+      catch (err) { if (err.code !== "ER_NO_SUCH_TABLE") throw err; } // no table yet: nothing has been applied
+      await c.end();
+      for (const f of fs.readdirSync("migrations").filter((f) => f.endsWith(".sql")).sort()) if (!done.has(f)) console.log(f);
+    })().catch((err) => { console.error(err.message); process.exit(1); });
+  '
+}
+
 # ---------------------------------------------------------------- 1. what is changing
 say "Checking the code on the server"
 if [ -n "$(git status --porcelain --untracked-files=no)" ]; then
@@ -109,9 +161,38 @@ NEW="$(git rev-parse "origin/$BRANCH")"
 note "running now : $(git log -1 --format='%h %s' "$PREV")"
 note "latest      : $(git log -1 --format='%h %s' "$NEW")"
 
+AUTO_FORCED=0
+PENDING="" PENDING_OK=0
+if [ "$PREV" = "$NEW" ]; then
+  if PENDING="$(pending_migrations 2>&1)"; then PENDING_OK=1; fi
+fi
 if [ "$PREV" = "$NEW" ] && [ "$FORCE" = 0 ]; then
-  say "Already up to date. Nothing to deploy (use --force to run the steps anyway)."
-  exit 0
+  # The code on disk being the latest does not mean the running app is. After a `git pull` by hand the files are new
+  # while the database can still lack the migrations and the web process can still run the old code. So look for those
+  # before saying there is nothing to do.
+  REASONS=()
+  if [ "$PENDING_OK" = 1 ]; then
+    [ -z "$PENDING" ] || REASONS+=("database migrations not applied yet: $(tr '\n' ' ' <<<"$PENDING")")
+  else
+    warn "could not check the database for pending migrations ($PENDING)"
+  fi
+  read -r web_status web_started < <(web_state)
+  if [ "$web_status" = unknown ]; then
+    warn "could not read PM2's process status, so cannot tell whether the running app is older than the files"
+  else
+    [ "$web_status" = online ] || REASONS+=("the web process is not online (PM2 says: $web_status)")
+    # 2 seconds of margin: PM2 and the filesystem round their times differently.
+    newer="$(find src public migrations -type f -newermt "@$(( web_started / 1000 + 2 ))" -print -quit 2>/dev/null || true)"
+    [ -z "$newer" ] || REASONS+=("files changed after the web process started (for example $newer), so it is running older code")
+  fi
+  if [ "${#REASONS[@]}" -eq 0 ]; then
+    say "Already up to date. Nothing to deploy (use --force to run the steps anyway)."
+    exit 0
+  fi
+  say "The code on disk is already the latest, but the running app is not up to date"
+  for r in "${REASONS[@]}"; do note "- $r"; done
+  note "Carrying on as with --force. The code was already updated by hand, so there is no earlier version to roll back to if a step fails."
+  AUTO_FORCED=1
 fi
 git merge-base --is-ancestor "$PREV" "$NEW" \
   || die "the server's code is not an ancestor of origin/$BRANCH, so this would not be a plain update. Look at it by hand."
@@ -122,7 +203,10 @@ NEW_MIGRATIONS="$(git diff --name-only --diff-filter=A "$PREV" "$NEW" -- migrati
 say "Incoming commits"
 git log --format='    %h %s' "$PREV..$NEW"
 say "New database migrations"
-if [ "$PREV" = "$NEW" ]; then note "the server is already on this commit, so none are listed. The migrate step below applies any that are still pending."
+if [ "$PREV" = "$NEW" ]; then
+  if [ "$PENDING_OK" = 1 ] && [ -n "$PENDING" ]; then printf '%s\n' "$PENDING" | sed 's/^/    /'
+  elif [ "$PENDING_OK" = 1 ]; then note "none pending"
+  else note "could not check ($PENDING). The migrate step below applies any that are pending."; fi
 elif [ -n "$NEW_MIGRATIONS" ]; then printf '%s\n' "$NEW_MIGRATIONS" | sed 's/^/    /'
 else note "none"; fi
 if grep -qE '^package(-lock)?\.json$' <<<"$CHANGED"; then note "package.json / package-lock.json changed: dependencies will be reinstalled"; fi
@@ -130,6 +214,9 @@ if grep -qE '^package(-lock)?\.json$' <<<"$CHANGED"; then note "package.json / p
 NEED_WORKERS=0
 # (here-string, not a pipe: `grep -q` exits early and a pipe would then fail under pipefail)
 if grep -qE '^src/(workers/|lib/|db\.js|config\.js|services/(deposits|withdrawals|payouts|ledger|treasury|settings|audit)\.js)' <<<"$CHANGED"; then NEED_WORKERS=1; fi
+
+# Code updated by hand: the workers may be running older code too.
+[ "$AUTO_FORCED" = 1 ] && NEED_WORKERS=1
 
 if [ "$DRY_RUN" = 1 ]; then
   say "Dry run: nothing was changed."
@@ -173,40 +260,11 @@ else
 fi
 
 # ---------------------------------------------------------------- put the old code back
-# "<status> <start time in ms>" for the web process, as PM2 reports it. "unknown 0" if PM2's output can't be read.
-web_state() {
-  pm2c jlist 2>/dev/null | node -e '
-    let s = ""; process.stdin.on("data", (d) => { s += d; }).on("end", () => {
-      try {
-        const p = JSON.parse(s.slice(s.indexOf("["))).find((x) => x.name === process.argv[1]);
-        console.log(p ? `${p.pm2_env.status} ${p.pm2_env.pm_uptime}` : "missing 0");
-      } catch { console.log("unknown 0"); }
-    });' "$PM2_WEB"
-}
-
-# wait_healthy <restart time in ms> <seconds>: true once PM2 reports the web process online, started after the restart,
-# AND it answers with the live settings. Without the "started after" part a failed restart could look healthy because
-# the previous process still answers. /api/public/info reads the settings from the database, so it also proves that
-# code, database and migrations agree.
-wait_healthy() {
-  local since="$1" seconds="$2" state started i
-  for ((i = 0; i < seconds; i++)); do
-    read -r state started < <(web_state)
-    if [ "$state" = unknown ]; then
-      [ -n "${PM2_UNREADABLE_WARNED:-}" ] || { warn "could not read PM2's process status, so only the HTTP check is used"; PM2_UNREADABLE_WARNED=1; }
-      state=online; started="$since"
-    fi
-    if [ "$state" = online ] && [ "$started" -ge "$since" ] \
-       && curl -fsS --max-time 5 "$BASE_URL/api/public/info" 2>/dev/null | grep -q '"membershipPrice"'; then return 0; fi
-    sleep 1
-  done
-  return 1
-}
-
 WEB_RESTARTED=0
 rollback() {
   local why="$1"
-  say "Putting the previous code back ($(git log -1 --format='%h' "$PREV"))"
+  if [ "$PREV" = "$NEW" ]; then say "Reinstalling (the code on disk was already this version, so there is no earlier version to go back to)"
+  else say "Putting the previous code back ($(git log -1 --format='%h' "$PREV"))"; fi
   git reset --hard "$PREV" >/dev/null
   npm ci --omit=dev --no-audit --no-fund >/dev/null || warn "reinstalling the previous dependencies failed; run 'npm ci --omit=dev' by hand"
   if [ "$WEB_RESTARTED" = 1 ]; then
@@ -270,7 +328,8 @@ elif [ "$NEED_WORKERS" = 1 ]; then
 fi
 
 say "Deployed $(git log -1 --format='%h %s')"
-note "previous version was ${PREV:0:7}. To go back by hand: git reset --hard ${PREV:0:7} && npm ci --omit=dev && pm2 restart $PM2_WEB"
+if [ "$PREV" = "$NEW" ]; then note "the code on disk was already this version before this deploy, so there is no earlier version to go back to"
+else note "previous version was ${PREV:0:7}. To go back by hand: git reset --hard ${PREV:0:7} && npm ci --omit=dev && pm2 restart $PM2_WEB"; fi
 [ -n "$BACKUP_FILE" ] && note "database backup: $BACKUP_FILE"
 [ "$WARNINGS" -gt 0 ] && note "finished with $WARNINGS warning(s), see above"
 exit 0
