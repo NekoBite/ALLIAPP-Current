@@ -1,6 +1,6 @@
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
-import { readdirSync } from 'node:fs';
+import { readdirSync, readFileSync } from 'node:fs';
 import path from 'node:path';
 import { setup } from './helpers.js';
 import { buildApp, WEB_APP_DIR } from '../src/app.js';
@@ -28,6 +28,23 @@ test('the app bundle is served, and cached for good because its name carries a c
   assert.equal(r.statusCode, 200);
   assert.match(r.headers['content-type'], /javascript/);
   assert.match(r.headers['cache-control'], /immutable/);
+});
+
+test('every font and image the app asks for is served (they must be committed, not just built)', async () => {
+  for (const dir of ['app', 'demo']) {
+    const root = path.join(WEB_APP_DIR, '..', dir);
+    const jsDir = path.join(root, '_expo', 'static', 'js', 'web');
+    const bundle = readdirSync(jsDir).filter((f) => f.endsWith('.js')).map((f) => readFileSync(path.join(jsDir, f), 'utf8')).join('\n');
+    const prefix = dir === 'demo' ? '/demo' : '';
+    const urls = [...new Set([...bundle.matchAll(/"((?:\/demo)?\/assets\/[^"]+\.(?:ttf|otf|png|jpg|svg))"/g)].map((m) => m[1]))];
+    assert.ok(urls.some((u) => /urbanist.*\.ttf$/i.test(u)), `the ${dir} bundle uses the Urbanist font`);
+    for (const url of urls) {
+      assert.ok(url.startsWith(`${prefix}/assets/`), `${url} is under the ${dir} build's path`);
+      const r = await get(url);
+      assert.equal(r.statusCode, 200, `${url} is served`);
+      if (url.endsWith('.ttf')) assert.match(r.headers['content-type'], /font|octet-stream/, `${url} is sent as a font`);
+    }
+  }
 });
 
 test('the demo lives under /demo/ on sample data, and its screens get the demo page', async () => {
