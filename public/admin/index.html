@@ -428,11 +428,11 @@ async function memberDrawer(id, refresh) {
       ${can('members.run_cycles') ? '<button data-cycles>Adjust run cycles</button>' : ''}
       ${can('members.stars') ? '<button data-stars>Adjust stars</button>' : ''}
     </div>
-    <div class="section-title">Run cycles not bought <small>free sign-up run, changes by staff</small></div>
+    <div class="section-title">Run cycles not bought, and runs <small>free cycles, runs started, changes by staff</small></div>
     <div class="table-wrap"><table><thead><tr><th>Date</th><th>Type</th><th class="num">Change</th><th class="num">After</th><th>By / reason</th></tr></thead><tbody>
-      ${d.runCycleEntries.map((e) => `<tr><td>${dt(e.created_at)}</td><td>${e.kind === 'signup' ? 'Free sign-up run' : 'Staff change'}</td>
+      ${d.runCycleEntries.map((e) => `<tr><td>${dt(e.created_at)}</td><td>${e.kind === 'signup' ? 'Free sign-up run' : e.kind === 'trial_topup' ? 'Free test run (one-time top-up)' : e.kind === 'run' ? `${e.run_member ? 'Run' : 'Test run'} started (${esc(e.run_source || '?')})` : 'Staff change'}</td>
         <td class="num" style="color:${e.amount < 0 ? 'var(--red)' : 'var(--green)'}">${e.amount > 0 ? '+' : ''}${e.amount}</td><td class="num">${e.balance_after}</td>
-        <td>${e.kind === 'signup' ? '<span class="note">automatic</span>' : `${esc(e.actor || '')}<br><span class="note">${esc(e.reason || '')}${e.note ? ` · shown to member: “${esc(e.note)}”` : ''}</span>`}</td></tr>`).join('') || '<tr><td colspan="5" class="empty">None</td></tr>'}
+        <td>${e.kind !== 'admin_adjustment' ? '<span class="note">automatic</span>' : `${esc(e.actor || '')}<br><span class="note">${esc(e.reason || '')}${e.note ? ` · shown to member: “${esc(e.note)}”` : ''}</span>`}</td></tr>`).join('') || '<tr><td colspan="5" class="empty">None</td></tr>'}
     </tbody></table></div>
     <div class="section-title">Alli stars <small>changes by staff</small></div>
     <div class="table-wrap"><table><thead><tr><th>Date</th><th class="num">Change</th><th class="num">After</th><th>By / reason</th></tr></thead><tbody>
@@ -695,6 +695,7 @@ async function pageSettings(el) {
         </div></div>
       <div class="card"><h3 style="margin:0">Manual run-cycle changes</h3><p class="note">The most run cycles one change by staff can add or remove. It limits the damage from a typing mistake.</p>
         <label class="field">Limit per change<input id="s-maxrc" type="number" min="1" value="${c.maxRunCycleAdjustment}" ${editable ? '' : 'disabled'}></label></div>
+      <div class="card"><div class="toggle"><div><h3 style="margin:0">Test run button on the member site</h3><p class="note">Lets a member without a membership start a free test run with their free run cycle. Off removes the button; the app is not affected.</p></div>${sw('s-testrun', c.webTestRun)}</div></div>
       <div class="card"><h3 style="margin:0">Alli stars</h3><p class="note">Stars are a balance only: nothing awards them automatically yet and they cannot be redeemed. The reference value is shown on the site (0 hides it). The limit caps one manual change by staff.</p>
         <div class="grid g2">
           <label class="field">Reference value of one star (USD, 0 = hide)<input id="s-starvalue" value="${esc(c.starValue)}" inputmode="decimal" ${editable ? '' : 'disabled'}></label>
@@ -707,7 +708,7 @@ async function pageSettings(el) {
     maintenanceMode: $('#s-maint', el).checked, maintenanceMessage: $('#s-msg', el).value, referralRequired: $('#s-ref', el).checked,
     withdrawalsEnabled: $('#s-wd', el).checked, minWithdrawal: $('#s-min', el).value.trim(), withdrawalFee: $('#s-fee', el).value.trim(),
     dailyWithdrawalLimit: $('#s-limit', el).value.trim(), autoApproveBelow: $('#s-auto', el).value.trim(),
-    maxRunCycleAdjustment: Number($('#s-maxrc', el).value),
+    maxRunCycleAdjustment: Number($('#s-maxrc', el).value), webTestRun: $('#s-testrun', el).checked,
     starValue: $('#s-starvalue', el).value.trim(), maxStarAdjustment: Number($('#s-maxstar', el).value),
   } } }).then(() => { toast('Settings saved'); pageSettings(el); }).catch(fail);
   if (can('finance.view')) {

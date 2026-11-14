@@ -37,6 +37,9 @@ export const SETTING_DEFAULTS = Object.freeze({
   starValue: '1',
   // The most stars one manual change by staff may add or remove. Low on purpose: a star has a reference value of 1 USD.
   maxStarAdjustment: 100,
+  // The "Start test run" button on the member site (for accounts without a membership). Off removes it and refuses web test
+  // runs; the app's endpoint is unaffected.
+  webTestRun: true,
 });
 export const WITHDRAWAL_DEFAULTS = SETTING_DEFAULTS;
 
@@ -146,6 +149,7 @@ export function validateSettings(cfg) {
     throw new ValidationError('maxStarAdjustment must be a whole number from 1 to 100000');
   }
   out.maxStarAdjustment = w.maxStarAdjustment;
+  out.webTestRun = w.webTestRun !== false;
   // Same guard as memberships: percent levels on extra runs must never total more than 100%.
   const percentTotal = out.commissionLevels.filter((l) => l.type === 'percent').reduce((a, l) => a + toUnits(l.value), 0n);
   if (out.extraRunCommission && percentTotal > toUnits('100')) {

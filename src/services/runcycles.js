@@ -83,7 +83,8 @@ export async function adjustRunCycles(ctx, actor, { userId, change, reason, note
 /** What the member sees: no internal reason, no staff identity. */
 export async function memberRunCycleHistory(db, userId, limit = 100) {
   const [rows] = await db.query(
-    'SELECT id, kind, amount, balance_after, note, created_at FROM run_cycle_entries WHERE user_id = ? ORDER BY id DESC LIMIT ?',
+    `SELECT e.id, e.kind, e.amount, e.balance_after, e.note, e.created_at, r.membership_active AS run_member
+       FROM run_cycle_entries e LEFT JOIN runs r ON r.id = e.run_id WHERE e.user_id = ? ORDER BY e.id DESC LIMIT ?`,
     [userId, limit],
   );
   return rows;
@@ -93,8 +94,8 @@ export async function memberRunCycleHistory(db, userId, limit = 100) {
 export async function staffRunCycleHistory(db, userId, limit = 100) {
   const [rows] = await db.query(
     `SELECT e.id, e.kind, e.amount, e.balance_after, e.reason, e.note, e.created_at,
-            COALESCE(a.display_name, a.email) AS actor
-       FROM run_cycle_entries e LEFT JOIN users a ON a.id = e.actor_id
+            COALESCE(a.display_name, a.email) AS actor, r.source AS run_source, r.membership_active AS run_member
+       FROM run_cycle_entries e LEFT JOIN users a ON a.id = e.actor_id LEFT JOIN runs r ON r.id = e.run_id
       WHERE e.user_id = ? ORDER BY e.id DESC LIMIT ?`,
     [userId, limit],
   );

@@ -11,6 +11,7 @@ import { STAFF_ROLES } from '../services/staff.js';
 import { requestWithdrawal, cancelWithdrawal, listUserWithdrawals } from '../services/withdrawals.js';
 import { memberRunCycleHistory } from '../services/runcycles.js';
 import { memberStarHistory } from '../services/stars.js';
+import { startRun } from '../services/runs.js';
 
 export default async function meRoutes(app) {
   const { ctx } = app;
@@ -37,6 +38,10 @@ export default async function meRoutes(app) {
       membership: { active: isActiveMember(u), expiresAt: u.membership_expires_at },
       runCycles: u.run_cycles,
       stars: u.stars,
+      // The test run button, and whether commission needs an active membership (so the page can say so only when it is true).
+      webTestRun: config.webTestRun,
+      runCyclesPerMembership: config.runCyclesPerMembership,
+      commissionNeedsMembership: config.requireActiveMembership,
       starValue: config.starValue,
       referralLink: u.username ? `${ctx.cfg.publicUrl}/r/${u.username}` : null,
       membershipPrice: config.membershipPrice,
@@ -118,10 +123,17 @@ export default async function meRoutes(app) {
     };
   });
 
-  // Run cycles that were not bought (free sign-up run, changes by staff). The internal reason is never included.
+  // Starts a run: uses one run cycle, with or without a membership. Body: { source: 'app' | 'web' } (default 'app'). An optional
+  // Idempotency-Key header makes a retried request safe. 402 when there are no run cycles left.
+  app.post('/runs', { config: { rateLimit: { max: 20, timeWindow: '1 minute' } } }, async (req) => {
+    const key = req.headers['idempotency-key'];
+    return startRun(ctx, req.user.id, { source: req.body?.source ?? 'app', idempotencyKey: typeof key === 'string' ? key : null });
+  });
+
+  // Run cycles that were not bought (free cycles, runs, changes by staff). The internal reason is never included.
   app.get('/run-cycles', async (req) => {
     const rows = await memberRunCycleHistory(ctx.db, req.user.id, 100);
-    return rows.map((r) => ({ id: r.id, kind: r.kind, amount: r.amount, balanceAfter: r.balance_after, note: r.note, createdAt: r.created_at }));
+    return rows.map((r) => ({ id: r.id, kind: r.kind, amount: r.amount, balanceAfter: r.balance_after, note: r.note, createdAt: r.created_at, test: r.kind === 'run' && !r.run_member }));
   });
 
   // Stars history. The internal reason is never included.
