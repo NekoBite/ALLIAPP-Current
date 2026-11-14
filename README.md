@@ -31,6 +31,7 @@ Admin settings are versioned and audited. The treasury address is protected.
 | **Sweeper** (moves deposits from user addresses to the treasury) | **Not built yet** |
 | Back office (dashboard, members, withdrawals, commissions, logs, commission config, settings, wallet & treasury, staff & roles) | Done |
 | Maintenance mode, invite-only sign-up, member suspension, superadmin balance adjustment | Done |
+| Start a run: uses one run cycle, with or without a membership (API for the app, plus a "Start free test run" button on the member site for accounts without a membership). One free cycle for existing accounts that had none | Done |
 | Alli stars balance: per member, changed by staff with the `members.stars` permission (reason required, audited, limited per change, member sees a note). Reference value shown on the site (setting, 0 hides it) | Done |
 | **Earning stars, redeeming stars → ALLI, Gold position (60 stars per package), quests, tournaments** (vendor features) | **Waiting for the earning and Gold rules** |
 | **Legacy user import** (emails, sponsor tree) | **Waiting for an export sample** |
@@ -88,6 +89,28 @@ extra-runs monthly cap.
   - One change is limited to `maxRunCycleAdjustment` (Settings, default `300`), and a member can't go below 0.
   - Every change is audited as `member.adjust_run_cycles`, and shows in the member's run-cycle history in the back office.
 - `GET /api/me/run-cycles` is the member's own history (no internal reason, no staff identity).
+
+## Starting a run (and the free test run)
+
+Starting a run **uses one run cycle**. It works with or without a membership: anyone with a cycle left can run, so a member
+without a membership uses the free sign-up cycle as a test run. What a run does after it starts (steps, GPS, completion,
+rewards) is **not defined yet**; this only does the bookkeeping.
+
+- **API for the mobile app:** `POST /api/me/runs` (signed-in session), body `{ "source": "app" }` (the default). Optional
+  `Idempotency-Key` header: a retried request with the same key returns the same run and uses no second cycle. Answers
+  `200 { runId, runCycles (left), membershipActive, test, repeated }`; `402` when no run cycles are left (the message differs
+  for members and non-members); `403` if suspended; `400` for a bad `source`.
+- **Website button:** members **without an active membership** see a "Free test run" card (`source: "web"`). It is refused
+  for active members so a paid cycle is never used with nothing happening (they run in the app). **Settings → Test run button**
+  (`webTestRun`) switches the button off; the app endpoint is unaffected.
+- **Race-safe:** the member's row is locked, so simultaneous requests can never use more cycles than the member has.
+- **Recorded:** each run is a row in `runs` (source, whether the member had a membership at the time) plus a `-1` entry in
+  `run_cycle_entries`, shown in the member's run-cycle history ("Test run started" / "Run started") and in the back office.
+- **Not money, and no commission.** Starting a run creates no ledger entry, purchase or commission. Commission is still paid
+  only to sponsors with an active membership (**Uplines must be active members to earn** in Commission Config, on by default),
+  so a member without a membership earns none, runs or not.
+- **One-time top-up (migration 010):** every existing non-staff account with **no run cycles and no run-cycle history at all**
+  got one free cycle, recorded as "Free test run cycle". Accounts whose cycles staff removed, buyers, and staff are untouched.
 
 ## Alli stars
 

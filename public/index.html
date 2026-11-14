@@ -348,6 +348,13 @@
     <div class="msg" id="m-buy"></div>
   </div>
 
+  <div class="card" id="test-card" hidden>
+    <h2>Free test run</h2>
+    <p class="note" id="test-text"></p>
+    <button class="btn primary block" id="b-test">Start free test run</button>
+    <div class="msg" id="m-test" role="status"></div>
+  </div>
+
   <div class="card" id="xr-card" hidden>
     <h2>Extra run cycles</h2>
     <p class="note" id="xr-terms"></p>
@@ -404,7 +411,7 @@
     <table id="history"></table>
     <div id="run-history-wrap" hidden>
       <h2 style="margin-top:20px">Run cycles</h2>
-      <p class="note">Free run cycles and changes made by the ALLI Run team. Run cycles that come with a membership or an extra-runs purchase are not listed here.</p>
+      <p class="note">Free run cycles, the runs you start, and changes made by the ALLI Run team. Run cycles that come with a membership or an extra-runs purchase are not listed here.</p>
       <table id="run-history"></table>
     </div>
     <div id="star-history-wrap" hidden>
@@ -804,6 +811,18 @@ $('b-xr').onclick = async () => {
 
 $('b-logout').onclick = async () => { await api('/api/auth/logout', { method: 'POST' }); location.href = '/'; };
 
+$('b-test').onclick = async () => {
+  const btn = $('b-test'); busy(btn, true); say('m-test', '');
+  let ok = false;
+  try {
+    // A fresh key per click: a retried request for the same click can never use a second cycle.
+    const key = (window.crypto && crypto.randomUUID ? crypto.randomUUID() : `${Date.now()}-${Math.random()}`).slice(0, 64);
+    const r = await api('/api/me/runs', { method: 'POST', body: { source: 'web' }, headers: { 'idempotency-key': key } });
+    say('m-test', `Test run started. You have ${r.runCycles} run cycle${r.runCycles === 1 ? '' : 's'} left.`, 'ok');
+    ok = true;
+  } catch (err) { say('m-test', err.message); } finally { busy(btn, false); }
+  if (ok) await load(); // refreshes the count, the card and the history
+};
 const RETRY_ROW = '<tr><td class="note">Couldn\'t load this list. <a href="#" data-retry>Try again</a></td><td></td></tr>';
 const KIND = { deposit: 'Deposit', membership_purchase: 'Membership', extra_runs_purchase: 'Extra run cycles', commission: 'Commission', withdrawal: 'Withdrawal', withdrawal_reversal: 'Withdrawal returned', adjustment: 'Adjustment' };
 
@@ -854,6 +873,16 @@ async function loadAccount() {
   const starValue = Number(me.starValue) || 0;
   $('star-note').hidden = !starValue;
   $('star-note').textContent = starValue ? `Reference value: 1 star = ${fmt(me.starValue)} USD. Stars cannot be redeemed yet.` : '';
+  // A free test run is for accounts without a membership (members run in the app); hidden when switched off in Settings.
+  const showTest = me.webTestRun && !me.membership.active;
+  $('test-card').hidden = !showTest;
+  if (showTest) {
+    const has = me.runCycles > 0;
+    $('b-test').disabled = !has;
+    $('test-text').textContent = has
+      ? `Try a run for free, no membership needed. It uses one of your run cycles (you have ${me.runCycles}).${me.commissionNeedsMembership ? ' Team commission is only paid to members with an active membership.' : ''}`
+      : `You have used your free test run. Activate a membership to get ${me.runCyclesPerMembership} run cycles.`;
+  }
   $('b-buy').textContent = `${me.membership.active ? 'Extend' : 'Buy'} membership · ${fmt(me.membershipPrice)} USDT`;
   $('deposit').textContent = me.depositAddress || 'Not available yet';
   $('reflink').textContent = me.referralLink;
@@ -905,7 +934,7 @@ async function loadAccount() {
     : '<tr><td class="note">No transactions yet.</td><td></td></tr>';
   $('run-history-wrap').hidden = !rc || !rc.length;
   $('run-history').innerHTML = (rc || []).map((r) => {
-    const label = r.kind === 'signup' ? 'Free sign-up run cycle' : r.amount > 0 ? 'Added by the ALLI Run team' : 'Removed by the ALLI Run team';
+    const label = r.kind === 'signup' ? 'Free sign-up run cycle' : r.kind === 'trial_topup' ? 'Free test run cycle' : r.kind === 'run' ? (r.test ? 'Test run started' : 'Run started') : r.amount > 0 ? 'Added by the ALLI Run team' : 'Removed by the ALLI Run team';
     const note = r.note ? `<br><span class="note">${esc(r.note)}</span>` : '';
     return `<tr><td>${label}${note}<br><span class="note">${new Date(r.createdAt).toLocaleString()} · you now have ${r.balanceAfter}</span></td><td>${r.amount > 0 ? '+' : ''}${r.amount}</td></tr>`;
   }).join('');
