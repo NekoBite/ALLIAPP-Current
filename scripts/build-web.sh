@@ -35,6 +35,14 @@ build() { # $1 = output dir, then env assignments
 build "$OUT/app" EXPO_PUBLIC_DATA_SOURCE=allirun EXPO_PUBLIC_CHAIN=mainnet
 build "$OUT/demo" EXPO_PUBLIC_DATA_SOURCE=mock EXPO_PUBLIC_DEMO=on EXPO_BASE_URL=/demo
 
+# Every file the build made has to reach git, or the deployed site 404s on it while it works on this machine.
+ignored="$(git -C "$HERE" ls-files --others --ignored --exclude-standard -- web)"
+if [ -n "$ignored" ]; then
+  echo "These build files are ignored by git and would not be deployed. Fix .gitignore:" >&2
+  echo "$ignored" | head -20 >&2
+  exit 1
+fi
+
 {
   echo "alli-app $(git -C "$APP" rev-parse HEAD)$( [ -n "$(git -C "$APP" status --porcelain)" ] && echo ' (with uncommitted changes)')"
   echo "built $(date -u +%Y-%m-%dT%H:%M:%SZ)"

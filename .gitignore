@@ -4,3 +4,6 @@ node_modules/
 !.env.example
 *.log
 .tmp/
+# The web build (web/, see web/README.md) keeps the app's fonts and icons under assets/node_modules/.
+# Those files are part of the site, not installed dependencies: without them every font 404s.
+!web/*/assets/node_modules/
