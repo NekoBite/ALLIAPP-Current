@@ -42,10 +42,14 @@ export async function buildApp(ctx, { logger = true } = {}) {
     req.isAdminHost = adminHost ? req.hostname.toLowerCase() === adminHost : true;
     const url = req.url;
     const adminPath = url.startsWith('/api/admin') || url === '/admin' || url.startsWith('/admin/');
+    // The back office also loads a few shared files from the site root: the rank ladder script, the logo and the rank
+    // badges. Without them the member panel failed to draw on the admin host ("ALLI_RANK is not defined").
+    const path = url.split('?')[0];
+    const adminAsset = path === '/rank.js' || path === '/logo.svg' || /^\/img\/rank\/level-\d+\.png$/.test(path);
     if (adminHost) {
       if (adminPath && !req.isAdminHost) return reply.code(404).send({ error: 'Not found' });
       if (req.isAdminHost && url === '/') return reply.redirect('/admin/');
-      if (req.isAdminHost && !adminPath && !url.startsWith('/api/auth') && !url.startsWith('/api/health')) {
+      if (req.isAdminHost && !adminPath && !adminAsset && !url.startsWith('/api/auth') && !url.startsWith('/api/health')) {
         return reply.code(404).send({ error: 'Not found' });
       }
     }
