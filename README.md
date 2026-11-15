@@ -90,6 +90,16 @@ extra-runs monthly cap.
   - `reason` is required and staff-only. `note` is optional and shown to the member in their history.
   - One change is limited to `maxRunCycleAdjustment` (Settings, default `300`), and a member can't go below 0.
   - Every change is audited as `member.adjust_run_cycles`, and shows in the member's run-cycle history in the back office.
+- **Bulk: many members at once.** Members page (permission `members.run_cycles`): tick members, or use "Give run
+  cycles to all N in this search" (the current search, status and registration dates), then enter the number for each
+  member, a reason (staff only) and an optional note. The dialog first counts who will get them.
+  `POST /api/admin/run-cycles/bulk` takes `{ userIds | filter, change, reason, note?, dryRun? }` with an
+  `Idempotency-Key` header:
+  - Bulk only **adds** (1 to `maxRunCycleAdjustment` each); suspended accounts and staff are skipped and counted.
+  - All or nothing: one transaction, up to 10,000 members. The same key again gives nothing twice.
+  - Each member gets an ordinary `admin_adjustment` entry (their history and the staff view show it as usual, marked
+    "bulk #N" for staff), linked to a row in `run_cycle_batches` (migration 011). Audited once as
+    `members.bulk_adjust_run_cycles`.
 - `GET /api/me/run-cycles` is the member's own history (no internal reason, no staff identity).
 
 ## Starting a run (and the free test run)
