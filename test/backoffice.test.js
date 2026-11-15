@@ -183,6 +183,14 @@ test('with ADMIN_HOST set, the back office answers only on that host', async () 
     assert.equal((await on('admin.allicoin.io', '/admin/')).statusCode, 200);
     assert.equal((await on('admin.allicoin.io', '/')).statusCode, 302);
     assert.equal((await on('admin.allicoin.io', '/api/me')).statusCode, 404, 'member API not on the admin host');
+    // The back office's shared files load on its host (without rank.js the member panel could not open)...
+    for (const asset of ['/rank.js', '/logo.svg', '/img/rank/level-1.png', '/img/rank/level-10.png']) {
+      assert.equal((await on('admin.allicoin.io', asset)).statusCode, 200, `${asset} on the admin host`);
+    }
+    // ...and nothing else of the member site does.
+    for (const other of ['/classic', '/img/figure-a.png', '/theme.css', '/run', '/img/rank/../figure-a.png']) {
+      assert.equal((await on('admin.allicoin.io', other)).statusCode, 404, `${other} stays off the admin host`);
+    }
     assert.equal((await on('allirun.allicoin.io', '/api/me')).statusCode, 200);
   } finally {
     await app.close();

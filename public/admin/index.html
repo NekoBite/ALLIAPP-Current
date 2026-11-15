@@ -123,6 +123,8 @@ const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '
 // Referral rank badge from team size. Counts the four generations shown under Downline; the member's own page
 // counts as many generations as commission is paid on, so the two differ only if that is not four.
 const rankCell = (teamSize) => {
+  // rank.js is a separate file: if it did not load, show the team size rather than break the member panel.
+  if (typeof ALLI_RANK === 'undefined') return `team of ${teamSize}`;
   const r = ALLI_RANK.rankForTeamSize(teamSize);
   return `<span style="display:inline-flex;align-items:center;gap:8px"><img src="${ALLI_RANK.badge(r.level)}" alt="" width="28" height="28">Level ${r.level} / ${ALLI_RANK.MAX} · team of ${teamSize}</span>`;
 };
@@ -399,6 +401,15 @@ async function pageMembers(el) {
 }
 
 async function memberDrawer(id, refresh) {
+  // Any error while drawing the panel is shown, never swallowed: a click that does nothing is the worst outcome.
+  try {
+    await drawMemberDrawer(id, refresh);
+  } catch (err) {
+    fail(err);
+  }
+}
+
+async function drawMemberDrawer(id, refresh) {
   const ov = $('#overlay');
   const d = await api(`/admin/members/${id}`).catch(fail);
   if (!d) return;
