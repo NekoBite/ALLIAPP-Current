@@ -7,7 +7,7 @@ import { approveWithdrawals, rejectWithdrawal } from '../services/withdrawals.js
 import { payoutStatus } from '../services/payouts.js';
 import { upline } from '../services/referral.js';
 import { post } from '../services/ledger.js';
-import { adjustRunCycles, staffRunCycleHistory } from '../services/runcycles.js';
+import { adjustRunCycles, bulkGiveRunCycles, MAX_BULK_MEMBERS, staffRunCycleHistory } from '../services/runcycles.js';
 import { adjustStars, staffStarHistory } from '../services/stars.js';
 import { withTx } from '../db.js';
 import { toUnits, fromUnits } from '../lib/money.js';
@@ -108,19 +108,25 @@ export default async function adminRoutes(app) {
   });
 
   // ======================= Members =======================
-  app.get('/members', need('members.view'), async (req) => {
-    const q = String(req.query.q ?? '').trim();
-    const status = req.query.status;
+  // The Members search: the list and "everyone matching this search" in bulk grants use the same filter.
+  const memberFilter = (query) => {
+    const q = String(query.q ?? '').trim();
+    const status = query.status;
     const where = ["u.role = 'user'"];
     const args = [];
     if (q) { where.push('(u.email LIKE ? OR u.username LIKE ? OR u.deposit_address = ?)'); args.push(like(q), like(q), q); }
     if (status === 'active') where.push('u.membership_expires_at > UTC_TIMESTAMP() AND u.suspended_at IS NULL');
     if (status === 'inactive') where.push('(u.membership_expires_at IS NULL OR u.membership_expires_at <= UTC_TIMESTAMP()) AND u.suspended_at IS NULL');
     if (status === 'suspended') where.push('u.suspended_at IS NOT NULL');
-    if (req.query.from || req.query.to) {
-      const r = dateRange(req.query, 3650);
+    if (query.from || query.to) {
+      const r = dateRange(query, 3650);
       where.push('u.created_at >= ? AND u.created_at < ?'); args.push(r.from, r.toExclusive);
     }
+    return { where, args };
+  };
+
+  app.get('/members', need('members.view'), async (req) => {
+    const { where, args } = memberFilter(req.query);
     const p = page(req.query);
     const [[{ total }]] = await db.query(`SELECT COUNT(*) AS total FROM users u WHERE ${where.join(' AND ')}`, args);
     const [rows] = await db.query(
@@ -190,6 +196,28 @@ export default async function adminRoutes(app) {
       userId: Number(req.params.id), change: b.change, reason: b.reason, note: b.note, expected: b.expected, ip: req.ip,
     });
     return { ok: true, ...r };
+  });
+
+  // Bulk run cycles: the same number given to many members at once, either the ones ticked in the list (`userIds`) or
+  // everyone matching a Members search (`filter`: q, status, from, to). `dryRun: true` only counts who would get them, for
+  // the confirm dialog. The Idempotency-Key header (one per dialog) makes a double click or a retry give nothing twice.
+  app.post('/run-cycles/bulk', need('members.run_cycles'), async (req) => {
+    const b = req.body ?? {};
+    let userIds = b.userIds;
+    let target = { by: 'selected', count: Array.isArray(userIds) ? userIds.length : 0 };
+    if (b.filter && typeof b.filter === 'object') {
+      const f = { q: b.filter.q ?? '', status: b.filter.status ?? '', from: b.filter.from ?? '', to: b.filter.to ?? '' };
+      const { where, args } = memberFilter(f);
+      const [rows] = await db.query(`SELECT u.id FROM users u WHERE ${where.join(' AND ')} ORDER BY u.id LIMIT ?`, [...args, MAX_BULK_MEMBERS + 1]);
+      if (rows.length > MAX_BULK_MEMBERS) throw new ValidationError(`That search matches more than ${MAX_BULK_MEMBERS} members; narrow it down`);
+      userIds = rows.map((r) => r.id);
+      target = { by: 'filter', filter: f };
+    }
+    const key = req.headers['idempotency-key'];
+    return bulkGiveRunCycles(ctx, req.user, {
+      userIds, change: b.change, reason: b.reason, note: b.note, target, dryRun: b.dryRun === true,
+      idempotencyKey: typeof key === 'string' ? key : null, ip: req.ip,
+    });
   });
 
   // Manual star change: same shape and safeguards as run cycles (a signed change, optional `expected`, reason required,
