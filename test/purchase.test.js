@@ -156,6 +156,38 @@ test('the downline lists generations 1-4 by username, without emails', async () 
   assert.ok(!JSON.stringify(res).includes('@'));
 });
 
+test('the downline says who sits under whom, with keys that mean nothing outside the answer', async () => {
+  // Two paid generations, so the tree below reaches gen 2 (an earlier test left one).
+  await makeUser(t, { email: 'tree-admin@x.com', username: 'treeadmin' });
+  const admin = await staffLogin(t, 'tree-admin@x.com');
+  const before = await currentSettings(t.db);
+  const set = await t.app.inject({
+    method: 'PUT', url: '/api/admin/settings', headers: { cookie: admin.cookie },
+    payload: { config: { ...before.config, commissionLevels: [{ type: 'percent', value: '20' }, { type: 'percent', value: '10' }] } },
+  });
+  assert.equal(set.statusCode, 200, set.body);
+
+  const root = await makeUser(t, { email: 'tree-root@x.com', username: 'treeroot' });
+  const a = await makeUser(t, { email: 'tree-a@x.com', username: 'treea', sponsorId: root });
+  const b = await makeUser(t, { email: 'tree-b@x.com', username: 'treeb', sponsorId: root });
+  await makeUser(t, { email: 'tree-a1@x.com', username: 'treea1', sponsorId: a });
+  await makeUser(t, { email: 'tree-b1@x.com', sponsorId: b }); // no username yet
+  const { cookie } = await login(t, 'tree-root@x.com');
+  const res = (await t.app.inject({ method: 'GET', url: '/api/me/downline', headers: { cookie } })).json();
+  const byName = new Map(res.members.map((m) => [m.username, m]));
+  assert.equal(byName.get('treea').parent, null, 'a direct invite sits under the viewer');
+  assert.equal(byName.get('treeb').parent, null);
+  assert.equal(byName.get('treea1').parent, byName.get('treea').key, 'gen 2 sits under the gen 1 member who invited them');
+  assert.equal(byName.get(null).parent, byName.get('treeb').key, 'a member with no username is still placed');
+  assert.equal(new Set(res.members.map((m) => m.key)).size, res.members.length, 'keys are unique');
+  for (const m of res.members) {
+    assert.match(m.key, /^m\d+$/);
+    assert.equal(m.id, undefined);
+    assert.equal(m.sponsorId, undefined);
+  }
+  assert.ok(!JSON.stringify(res).includes('@'));
+});
+
 test('balances stay exact for amounts floating point cannot represent (0.1, 0.2, 50.01, 18-decimal dust)', async () => {
   const u = await makeUser(t, { email: 'exact@x.com', username: 'exact' });
   await withTx(t.db, async (conn) => {

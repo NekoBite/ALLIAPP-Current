@@ -117,9 +117,16 @@ export default async function meRoutes(app) {
     const { config } = await currentSettings(ctx.db);
     const depth = Math.max(1, config.commissionLevels.length);
     const members = await downline(ctx.db, req.user.id, depth);
+    // Who sits under whom, for the genealogy tree, without handing out internal ids: each member gets a key that only
+    // means something inside this answer, and `parent` is the key of the member they joined under (null: under you).
+    const keyOf = new Map(members.map((m, i) => [m.id, `m${i + 1}`]));
     return {
       generations: depth,
-      members: members.map(({ id, ...m }) => m), // no internal ids or emails to members
+      members: members.map(({ id, sponsorId, ...m }) => ({
+        key: keyOf.get(id),
+        parent: sponsorId === req.user.id ? null : keyOf.get(sponsorId) ?? null,
+        ...m,
+      })),
     };
   });
 

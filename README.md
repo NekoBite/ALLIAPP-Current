@@ -16,6 +16,7 @@ Admin settings are versioned and audited. The treasury address is protected.
 |---|---|
 | Onboarding and sign-in (design: Figma "01 Onboarding & Sign In"). One email field decides the road: a member with a password goes to the password screen, everyone else is emailed a 6-digit code (six boxes, paste fills all six, "Resend in 0:42" countdown). After a code: choose a password (**Skip** allowed; it is offered again at the next code sign-in, and can be set in Profile), then a username, then the **"Your wallet is ready"** screen, shown once. "Forget Password?" emails a code and then asks for a new password. No password rules and no limit on wrong passwords in this phase. **Continue with Google** (see below). Member profile page (account details, wallet, change password) | Done |
 | Referral links `/r/<username>`; sponsor fixed at sign-up | Done |
+| Team tree for members: `GET /api/me/downline` gives each member an opaque `key` and the `parent` key of the member they joined under (`null` = under you), for the app's genealogy chart. No internal ids or emails | Done |
 | Usernames: self-chosen, unique ignoring case, set once | Done |
 | Per-user deposit address (HD-derived from an xpub; no keys on the server) | Done |
 | Deposit watcher: credits USDT transfers once, after confirmations | Done |

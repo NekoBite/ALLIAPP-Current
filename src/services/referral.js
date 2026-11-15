@@ -12,13 +12,14 @@ export async function downline(db, userId, maxDepth = 4) {
          FROM users u JOIN tree t ON u.sponsor_id = t.id
         WHERE t.generation < ?
      )
-     SELECT id, username, generation, created_at, membership_expires_at FROM tree
+     SELECT id, username, sponsor_id, generation, created_at, membership_expires_at FROM tree
      ORDER BY generation, created_at`,
     [userId, maxDepth],
   );
   const now = new Date();
   return rows.map((r) => ({
     id: r.id,
+    sponsorId: r.sponsor_id,
     username: r.username,
     generation: r.generation,
     joinedAt: r.created_at,
