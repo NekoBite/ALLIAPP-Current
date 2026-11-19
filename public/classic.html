@@ -465,7 +465,7 @@ async function fillLanding() {
   $('plan-days').textContent = p.membershipDays;
   $('plan-runs').textContent = `${p.runCyclesPerMembership} run cycles with every activation`;
   // The free sign-up run cycle is read from the live settings, so the page never promises what the system won't give.
-  // Alli star reference value, read live from the settings; hidden when it is 0. Says only what is true: stars cannot be redeemed yet.
+  // Alli star value, read live from the settings; hidden when it is 0.
   const sv = Number(p.starValue) || 0;
   $('plan-star').hidden = !sv;
   $('plan-star').textContent = sv ? `Alli stars: reference value 1 star = ${fmt(p.starValue)} USD` : '';
