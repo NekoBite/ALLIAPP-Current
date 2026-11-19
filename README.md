@@ -20,7 +20,7 @@ Admin settings are versioned and audited. The treasury address is protected.
 | Usernames: self-chosen, unique ignoring case, set once | Done |
 | Per-user deposit address (HD-derived from an xpub; no keys on the server) | Done |
 | Deposit watcher: credits USDT transfers once, after confirmations | Done |
-| Buy membership from balance; time and run cycles stack (30 run cycles per membership) | Done |
+| Buy membership from balance; time and run cycles stack (run cycles per renewal come from the member's shoe tier: Leather 1, Silver and Gold 30, set on Quests & Rewards) | Done |
 | Extra run cycles add-on: per-run price, monthly cap, commission on percent levels | Done |
 | Free run cycles: 1 for every new sign-up (setting, 0 = off), and manual add/remove by staff with the `members.run_cycles` permission (reason required, audited, member sees a note) | Done |
 | Dashboard revenue = memberships + extra runs + withdrawal fees, shown per source | Done |
@@ -33,11 +33,10 @@ Admin settings are versioned and audited. The treasury address is protected.
 | **Sweeper** (moves deposits from user addresses to the treasury) | **Not built yet** |
 | Back office (dashboard, members, withdrawals, commissions, logs, commission config, settings, wallet & treasury, staff & roles) | Done |
 | Maintenance mode, invite-only sign-up, member suspension, superadmin balance adjustment | Done |
-| Start a run: uses one run cycle, with or without a membership (API for the app, plus a "Start free test run" button on the member site for accounts without a membership). One free cycle for existing accounts that had none | Done |
-| Alli stars balance: per member, changed by staff with the `members.stars` permission (reason required, audited, limited per change, member sees a note). Reference value shown on the site (setting, 0 hides it) | Done |
-| **Earning stars, redeeming stars → ALLI, Gold position (60 stars per package), quests, tournaments** (vendor features) | **Waiting for the earning and Gold rules** |
+| Step rewards: 1 star per 200 steps (per shoe tier), one run cycle per reward, leftover steps saved, auto-stop when cycles or the daily star limit run out (see **Runs and step rewards**) | Done |
+| Alli stars: earned by runs, changed by staff with the `members.stars` permission, swapped for ALLI held in ALLI Run at a staff-set rate (see **Alli stars and the ALLI swap**) | Done |
+| **Sending ALLI on-chain to members' wallets, buying NFT shoes, Gold position, quests, tournaments, the Garden** | **Not built** (ALLI payout needs the token contract and a funded payout wallet) |
 | **Legacy user import** (emails, sponsor tree) | **Waiting for an export sample** |
-| **Step counting / run cycles** | **Waiting for the run-cycle rules** |
 
 ## How the money works
 
@@ -74,7 +73,7 @@ the previous screen. A signed-out visitor (HTTP 401) still just sees the landing
 
 ## Free and manual run cycles
 
-Run cycles that are **not bought** live in `run_cycle_entries` (one signed row per change, with the member's total
+Run cycles that are **not bought**, and the cycles runs use for stars (kind `reward`), live in `run_cycle_entries` (one signed row per change, with the member's total
 after it). Bought ones stay in `purchases`. Nothing in this table is revenue, pays commission, or counts toward the
 extra-runs monthly cap.
 
@@ -102,46 +101,44 @@ extra-runs monthly cap.
     `members.bulk_adjust_run_cycles`.
 - `GET /api/me/run-cycles` is the member's own history (no internal reason, no staff identity).
 
-## Starting a run (and the free test run)
+## Runs and step rewards
 
-Starting a run **uses one run cycle**. It works with or without a membership: anyone with a cycle left can run, so a member
-without a membership uses the free sign-up cycle as a test run. What a run does after it starts (steps, GPS, completion,
-rewards) is **not defined yet**; this only does the bookkeeping.
+The rules live in `src/services/runs.js`; the numbers are settings on the back office page **Quests & Rewards**
+(`shoeTiers`, `maxStepsPerMinute`), versioned and audited like every setting.
 
-- **API for the mobile app:** `POST /api/me/runs` (signed-in session), body `{ "source": "app" }` (the default). Optional
-  `Idempotency-Key` header: a retried request with the same key returns the same run and uses no second cycle. Answers
-  `200 { runId, runCycles (left), membershipActive, test, repeated }`; `402` when no run cycles are left (the message differs
-  for members and non-members); `403` if suspended; `400` for a bad `source`.
-- **Website button:** members **without an active membership** see a "Free test run" card (`source: "web"`). It is refused
-  for active members so a paid cycle is never used with nothing happening (they run in the app). **Settings → Test run button**
-  (`webTestRun`) switches the button off; the app endpoint is unaffected.
-- **Race-safe:** the member's row is locked, so simultaneous requests can never use more cycles than the member has.
-- **Recorded:** each run is a row in `runs` (source, whether the member had a membership at the time) plus a `-1` entry in
-  `run_cycle_entries`, shown in the member's run-cycle history ("Test run started" / "Run started") and in the back office.
-- **Not money, and no commission.** Starting a run creates no ledger entry, purchase or commission. Commission is still paid
-  only to sponsors with an active membership (**Uplines must be active members to earn** in Commission Config, on by default),
-  so a member without a membership earns none, runs or not.
-- **One-time top-up (migration 010):** every existing non-staff account with **no run cycles and no run-cycle history at all**
-  got one free cycle, recorded as "Free test run cycle". Accounts whose cycles staff removed, buyers, and staff are untouched.
+- **Start** (`POST /api/me/runs`, optional `Idempotency-Key`) needs at least one run cycle but **uses none**. One run at a
+  time: an earlier run still open is paid first (with the steps it last saved) and returned as `previous`. `402` with no
+  cycles left, `403` if the member's shoe tier is paused or today's star limit is reached. The answer carries the run's
+  rules (`stepsPerReward`, `starsPerReward`, `carryStart`, `runCycles`, `dailyStarsLeft`) so the app can count live.
+- **Checkpoint** (`POST /api/me/runs/:id/checkpoint { steps }`, about every 30 s) saves the steps so far; pays nothing.
+  Answers `limitReached` when the run can pay no more, and the app stops the run.
+- **Finish** (`POST /api/me/runs/:id/finish { steps }`) pays it, once: every `stepsPerReward` steps (200 at launch) is one
+  reward, which uses one run cycle and pays the tier's `starsPerReward` (Leather 1, Silver 1, Gold 2). At most as many
+  rewards as the member has cycles, and at most what the tier's `dailyStarLimit` (stars per UTC day, 0 = none) leaves.
+  Steps short of a whole reward are kept in `users.step_carry` (at most one reward's worth less one) for the next run.
+  Recorded as a `reward` row in `run_cycle_entries` and a `run` row in `star_entries`.
+- **Step limit:** `maxStepsPerMinute` caps credited steps by the time the run took. **0 = no limit**, the setting since
+  migration 013: the client prefers the game easy to win.
+- **Shoe tier** (`users.shoe_tier`, everyone starts on leather) is changed by staff in the member detail
+  (`members.manage`, reason required, audited). Buying NFT shoes is not built.
+- **Website test run:** the old `/classic` page's card links to the app's run screen; `source: "web"` is still accepted for
+  members without a membership while `webTestRun` is on.
+- **Not money, and no commission.** Running creates no ledger entry, purchase or commission.
+- Rate limits on run and swap routes count per member session, not per IP, because runners share mobile-network IPs.
 
-## Alli stars
+## Alli stars and the ALLI swap
 
-The promotion defines a star as worth **1 USD** (25 USD package = 30 stars, or 60 for Gold). What exists today is the
-**balance only**:
+A star is worth `starValue` USDT (default 1) of ALLI.
 
-- `users.stars` and `star_entries` (one signed row per change, with the total after it), same design as run cycles.
-- **Staff changes.** Member detail, **Adjust stars** (permission `members.stars`; superadmins have it). `POST
-  /api/admin/members/:id/stars` takes `{ change, reason, note?, expected? }`: a signed change (not "set to"), a required
-  staff-only reason, an optional note shown to the member, `expected` to refuse a stale "set to", and a limit per change
-  (`maxStarAdjustment`, Settings, default `100`, low on purpose because a star has a reference value of 1 USD). Audited
-  as `member.adjust_stars`.
-- **Not money.** No ledger entry, no commission, no revenue, no effect on run cycles.
-- **Member view:** the balance, a one-line reference value and `GET /api/me/stars` (no internal reason, no staff identity).
-- **Site wording.** `starValue` (Settings, default `1`, `0` hides it) is shown on the landing page and the member card as
-  "reference value 1 star = 1 USD", and the member card says stars cannot be redeemed yet.
-- **Deliberately not built yet:** nothing awards stars automatically (step counting and the earning rule are missing),
-  stars cannot be redeemed, there is no Gold flag, and the landing page does **not** say "30 stars per package" because
-  the system does not yet give them. Add those claims only when the system does.
+- `users.stars` and `star_entries` (one signed row per change, with the total after it). Kinds: `run` (earned),
+  `swap` (spent), `admin_adjustment` (staff: **Adjust stars**, permission `members.stars`, reason required, `expected` for
+  a stale "set to", limited by `maxStarAdjustment`, audited as `member.adjust_stars`).
+- **Swap** (`POST /api/me/stars/swap { stars }`, `Idempotency-Key` required): whole stars, at least `swapMinStars`, for
+  `stars × starValue ÷ alliPriceUsdt` ALLI, credited to `users.alli_balance` with an `alli_entries` row. Closed until staff
+  set `alliPriceUsdt` above 0 and switch `swapEnabled` on (Quests & Rewards). `GET /api/me/alli` is the history.
+- **Not built:** sending that ALLI on-chain to the member's wallet. It needs the ALLI token contract and a funded payout
+  wallet, and should reuse the withdrawal pipeline's sign-save-broadcast design.
+- Stars are integers everywhere (column `INT UNSIGNED`).
 
 ## Withdrawals
 
@@ -192,10 +189,11 @@ designed app screens in the browser and every screen the app gains reaches the s
 
 - **What is live in the app:** sign-in (code, password, Google), the wallet-ready screen, the USDT
   balance, deposits, memberships, extra run cycles, withdrawals, username, password, the team and
-  commission, stars balance, and **runs: Start run uses one run cycle** (`POST /api/me/runs` with
-  `source: 'app'`). Steps are counted in the browser from the phone's motion sensor.
-- **Coming soon in the app:** Garden, Market, quests, the token wallet, stars exchange, NFT shoes,
-  the card. Their screens are shown blurred behind a "Coming soon" cover, with nothing tappable.
+  commission, and **runs that pay a star per 200 steps** with the live star counter, plus the
+  star → ALLI swap and the ALLI balance (see **Runs and step rewards**). Steps are counted in the
+  browser from the phone's motion sensor.
+- **Coming soon in the app:** Garden, Market, quests, the on-chain token wallet, NFT shoes, the
+  card. Their screens are shown blurred behind a "Coming soon" cover, with nothing tappable.
 - **Updating it:** `web/` is build output, committed so the server never needs the app's toolchain.
   On a development machine, with alli-app checked out next to this repo:
 
