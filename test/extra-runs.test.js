@@ -14,16 +14,20 @@ async function patch(p) {
 }
 const cyclesOf = async (id) => (await t.db.query('SELECT run_cycles FROM users WHERE id = ?', [id]))[0][0].run_cycles;
 
-test('migrated defaults follow the previous back office: 30 run cycles per membership, extra runs on sale', async () => {
+test('migrated defaults: a membership adds the shoe tier run cycles (leather 1), extra runs 0.8333333 USDT up to 30 a month', async () => {
   const { config } = await currentSettings(t.db);
-  assert.equal(config.runCyclesPerMembership, 30);
   assert.equal(config.extraRunPrice, '0.8333333');
-  assert.equal(config.extraRunMaxPerMonth, 300);
+  assert.equal(config.extraRunMaxPerMonth, 30);
   assert.equal(config.extraRunCommission, true);
+  assert.deepEqual(Object.fromEntries(Object.entries(config.shoeTiers).map(([k, v]) => [k, v.runsPerRenewal])), { leather: 1, silver: 30, gold: 30 });
 
-  const u = await makeUser(t, { email: 'm30@x.com', username: 'm30', balance: '25' });
+  const u = await makeUser(t, { email: 'm30@x.com', username: 'm30', balance: '50' });
   await buyMembership(t.db, { userId: u });
-  assert.equal(await cyclesOf(u), 30);
+  assert.equal(await cyclesOf(u), 1);
+  await t.db.query("UPDATE users SET shoe_tier = 'gold' WHERE id = ?", [u]);
+  const renewal = await buyMembership(t.db, { userId: u });
+  assert.equal(renewal.runCyclesAdded, 30);
+  assert.equal(await cyclesOf(u), 31);
 });
 
 test('extra runs: priced per run, added to run cycles, need an active membership, capped per month', async () => {

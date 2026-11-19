@@ -221,6 +221,7 @@ const PAGES = [
   { id: 'audit', label: 'Admin Logs', icon: '☰', allow: () => can('audit.view'), render: pageAudit },
   { group: 'Configuration' },
   { id: 'commission-config', label: 'Commission Config', icon: '%', allow: () => true, render: pageCommissionConfig },
+  { id: 'quests', label: 'Quests & Rewards', icon: '★', allow: () => true, render: pageQuests },
   { id: 'settings', label: 'Settings', icon: '⚙', allow: () => true, render: pageSettings },
   { id: 'wallet', label: 'Wallet & Treasury', icon: '◈', allow: () => can('wallet.view'), render: pageWallet },
   { id: 'staff', label: 'Staff & Roles', icon: '⛨', allow: () => isSuper(), render: pageStaff },
@@ -486,6 +487,8 @@ async function drawMemberDrawer(id, refresh) {
     <div class="card"><dl class="kv">
       <dt>Email</dt><dd class="mono">${esc(m.email)}</dd><dt>Username</dt><dd>${esc(m.username || '— (not chosen yet)')}</dd>
       <dt>Membership until</dt><dd>${dt(m.membership_expires_at)} · ${d.totals.memberships} purchased · ${d.totals.extraRunsBought} extra runs bought</dd><dt>Run cycles</dt><dd>${m.run_cycles}</dd><dt>Alli stars</dt><dd>${m.stars}</dd>
+      <dt>Shoe tier</dt><dd>${esc((TIERS.find((t) => t.key === m.shoe_tier) || TIERS[0]).name)} · ${num(m.step_carry, 0)} steps saved for the next run</dd>
+      <dt>ALLI (from stars)</dt><dd>${num(m.alli_balance, 6)}</dd>
       <dt>Deposit address</dt><dd>${addrLink(m.deposit_address)}</dd><dt>Registered</dt><dd>${dt(m.created_at)}</dd>
       <dt>Upline</dt><dd>${d.upline.length ? d.upline.map((u) => `Gen ${u.generation}: ${esc(u.username || '(no username)')}`).join(' · ') : '— (no sponsor)'}</dd>
       <dt>Downline</dt><dd>${d.generations.length ? d.generations.map((g) => `Gen ${g.generation}: ${g.members}`).join(' · ') : 'none'}</dd>
@@ -496,18 +499,19 @@ async function drawMemberDrawer(id, refresh) {
       ${isSuper() ? '<button data-adjust>Adjust balance</button>' : ''}
       ${can('members.run_cycles') ? '<button data-cycles>Adjust run cycles</button>' : ''}
       ${can('members.stars') ? '<button data-stars>Adjust stars</button>' : ''}
+      ${can('members.manage') ? '<button data-tier>Change shoe tier</button>' : ''}
     </div>
     <div class="section-title">Run cycles not bought, and runs <small>free cycles, runs started, changes by staff</small></div>
     <div class="table-wrap"><table><thead><tr><th>Date</th><th>Type</th><th class="num">Change</th><th class="num">After</th><th>By / reason</th></tr></thead><tbody>
-      ${d.runCycleEntries.map((e) => `<tr><td>${dt(e.created_at)}</td><td>${e.kind === 'signup' ? 'Free sign-up run' : e.kind === 'trial_topup' ? 'Free test run (one-time top-up)' : e.kind === 'run' ? `${e.run_member ? 'Run' : 'Test run'} started (${esc(e.run_source || '?')})` : 'Staff change'}</td>
+      ${d.runCycleEntries.map((e) => `<tr><td>${dt(e.created_at)}</td><td>${e.kind === 'signup' ? 'Free sign-up run' : e.kind === 'trial_topup' ? 'Free test run (one-time top-up)' : e.kind === 'run' ? `${e.run_member ? 'Run' : 'Test run'} started (${esc(e.run_source || '?')})` : e.kind === 'reward' ? `Used for run stars (${esc(e.run_source || '?')})` : 'Staff change'}</td>
         <td class="num" style="color:${e.amount < 0 ? 'var(--red)' : 'var(--green)'}">${e.amount > 0 ? '+' : ''}${e.amount}</td><td class="num">${e.balance_after}</td>
         <td>${e.kind !== 'admin_adjustment' ? '<span class="note">automatic</span>' : `${esc(e.actor || '')}${e.batch_id ? ` <span class="pill p-grey">bulk #${e.batch_id}</span>` : ''}<br><span class="note">${esc(e.reason || '')}${e.note ? ` · shown to member: “${esc(e.note)}”` : ''}</span>`}</td></tr>`).join('') || '<tr><td colspan="5" class="empty">None</td></tr>'}
     </tbody></table></div>
-    <div class="section-title">Alli stars <small>changes by staff</small></div>
-    <div class="table-wrap"><table><thead><tr><th>Date</th><th class="num">Change</th><th class="num">After</th><th>By / reason</th></tr></thead><tbody>
-      ${d.starEntries.map((e) => `<tr><td>${dt(e.created_at)}</td>
+    <div class="section-title">Alli stars <small>from runs, swaps for ALLI, changes by staff</small></div>
+    <div class="table-wrap"><table><thead><tr><th>Date</th><th>Type</th><th class="num">Change</th><th class="num">After</th><th>By / reason</th></tr></thead><tbody>
+      ${d.starEntries.map((e) => `<tr><td>${dt(e.created_at)}</td><td>${e.kind === 'run' ? 'Run' : e.kind === 'swap' ? 'Swapped for ALLI' : 'Staff change'}</td>
         <td class="num" style="color:${e.amount < 0 ? 'var(--red)' : 'var(--green)'}">${e.amount > 0 ? '+' : ''}${e.amount}</td><td class="num">${e.balance_after}</td>
-        <td>${esc(e.actor || '')}<br><span class="note">${esc(e.reason || '')}${e.note ? ` · shown to member: “${esc(e.note)}”` : ''}</span></td></tr>`).join('') || '<tr><td colspan="4" class="empty">None</td></tr>'}
+        <td>${e.kind !== 'admin_adjustment' ? '<span class="note">automatic</span>' : `${esc(e.actor || '')}<br><span class="note">${esc(e.reason || '')}${e.note ? ` · shown to member: “${esc(e.note)}”` : ''}</span>`}</td></tr>`).join('') || '<tr><td colspan="5" class="empty">None</td></tr>'}
     </tbody></table></div>
     <div class="section-title">Ledger <small>last 100 entries</small></div>
     <div class="table-wrap"><table><thead><tr><th>Date</th><th>Type</th><th class="num">Amount</th></tr></thead><tbody>
@@ -525,6 +529,19 @@ async function drawMemberDrawer(id, refresh) {
   if (sus) sus.onclick = async () => {
     const v = await modal({ title: 'Suspend account', text: 'They are signed out everywhere and cannot sign in, buy or withdraw until restored.', fields: [{ name: 'reason', label: 'Reason (kept in the audit log)', type: 'textarea' }], confirm: 'Suspend' });
     if (v) api(`/admin/members/${id}/suspend`, { method: 'POST', body: v }).then(() => { toast('Account suspended'); reopen(); }).catch(fail);
+  };
+  const tierBtn = $('[data-tier]', ov);
+  if (tierBtn) tierBtn.onclick = async () => {
+    const v = await modal({
+      title: 'Change shoe tier',
+      text: `${esc(m.username || m.email)} runs with the <b>${esc((TIERS.find((t) => t.key === m.shoe_tier) || TIERS[0]).name)}</b> shoe. The tier sets their star rewards and the run cycles each renewal adds. A run already under way keeps its rules.`,
+      fields: [
+        { name: 'tier', label: 'Shoe tier', type: 'select', options: [...TIERS].sort((x) => (x.key === m.shoe_tier ? -1 : 0)).map((t) => [t.key, t.key === m.shoe_tier ? `${t.name} (now)` : t.name]) },
+        { name: 'reason', label: 'Reason (kept in the audit log)', type: 'textarea', placeholder: 'e.g. Bought the gold NFT shoe' },
+      ],
+      confirm: 'Change tier',
+    });
+    if (v) api(`/admin/members/${id}/shoe-tier`, { method: 'POST', body: v }).then(() => { toast('Shoe tier changed'); reopen(); }).catch(fail);
   };
   if (res) res.onclick = () => api(`/admin/members/${id}/restore`, { method: 'POST' }).then(() => { toast('Account restored'); reopen(); }).catch(fail);
   if (adj) adj.onclick = async () => {
@@ -685,11 +702,11 @@ async function pageCommissionConfig(el) {
   el.innerHTML = header('Commission Config (MLM)', 'Membership price and the commission paid up the referral chain on each purchase') + `
     <div class="grid g2">
       <div class="card"><h3>Membership</h3>
-        <div class="grid g3">
+        <div class="grid g2">
           <label class="field">Price (USDT)<input id="c-price" value="${esc(config.membershipPrice)}" inputmode="decimal"></label>
           <label class="field">Duration (days)<input id="c-days" type="number" min="1" value="${config.membershipDays}"></label>
-          <label class="field">Run cycles granted<input id="c-cycles" type="number" min="0" value="${config.runCyclesPerMembership}"></label>
         </div>
+        <p class="note">Run cycles added with each purchase or renewal are set per shoe tier on <a href="#/quests">Quests &amp; Rewards</a>.</p>
         <label class="field" style="margin-top:16px">Free run cycles for every new sign-up (0 = off)<input id="c-signup" type="number" min="0" value="${config.signupRunCycles}"></label>
         <p class="note">Given once, when a new account is created. Not revenue, and no commission is paid on it. Existing members are not affected.</p>
         <div class="toggle" style="margin-top:16px"><div><b>Uplines must be active members to earn</b><div class="note">When on, a sponsor whose membership has lapsed is skipped. Their share is not passed up the chain.</div></div>
@@ -736,10 +753,94 @@ async function pageCommissionConfig(el) {
   $('#x-price', el).oninput = $('#x-comm', el).onchange = drawLevels;
   drawLevels();
   $('#c-save', el).onclick = () => api('/admin/settings', { method: 'PUT', body: { note: $('#c-note', el).value || null, config: {
-    membershipPrice: $('#c-price', el).value.trim(), membershipDays: Number($('#c-days', el).value), runCyclesPerMembership: Number($('#c-cycles', el).value), signupRunCycles: Number($('#c-signup', el).value),
+    membershipPrice: $('#c-price', el).value.trim(), membershipDays: Number($('#c-days', el).value), signupRunCycles: Number($('#c-signup', el).value),
     requireActiveMembership: $('#c-active', el).checked, commissionLevels: levels.map((l) => ({ type: l.type, value: String(l.value).trim() })),
     extraRunPrice: $('#x-price', el).value.trim(), extraRunMaxPerMonth: Number($('#x-max', el).value), extraRunCommission: $('#x-comm', el).checked,
   } } }).then(() => toast('Saved. New purchases use these rates.')).catch(fail);
+}
+
+// ============================== Quests & Rewards ==============================
+// Step rewards per shoe tier (the NFT shoe model), the step-rate cap, and the star → ALLI swap. Each card saves on its own;
+// the saved settings are read again first so one card never undoes another's change.
+const TIERS = [
+  { key: 'leather', name: 'Leather', star: 'Bronze', color: '#cd7f32' },
+  { key: 'silver', name: 'Silver', star: 'Silver', color: '#c0c7d1' },
+  { key: 'gold', name: 'Gold', star: 'Gold', color: '#f5c542' },
+];
+const plural = (n, word) => `${num(n, 0)} ${word}${Number(n) === 1 ? '' : 's'}`;
+async function pageQuests(el) {
+  const { config: c } = await api('/admin/settings');
+  const editable = can('settings.edit');
+  const dis = editable ? '' : 'disabled';
+  const saveBtn = (id) => `<button class="primary" id="${id}" ${editable ? '' : 'disabled title="Needs the settings permission"'}>Save</button>`;
+  const perStar = () => { const v = Number($('#q-starvalue', el).value); const p = Number($('#q-price', el).value); return p > 0 ? v / p : 0; };
+  el.innerHTML = header('Quests & Rewards', 'Steps required, daily limit, run cycles per upgrade or renewal, and the star reward for each shoe tier') + `
+    <div class="grid g3">${TIERS.map((t) => { const v = c.shoeTiers[t.key]; return `
+      <div class="card" data-tier="${t.key}">
+        <div class="row" style="justify-content:space-between"><h3 style="margin:0">${t.name.toUpperCase()} <span class="note">— <b style="color:${t.color}">${t.star.toUpperCase()}</b> star</span></h3>
+          <label class="row" style="gap:6px"><input type="checkbox" data-k="active" ${v.active ? 'checked' : ''} ${dis}> Active</label></div>
+        <div class="grid g2" style="margin-top:12px">
+          <label class="field">Required steps<input data-k="stepsPerReward" type="number" min="10" value="${v.stepsPerReward}" ${dis}></label>
+          <label class="field" title="Most stars a member can earn per day (UTC). 0 = no limit.">Daily limit (0 = none)<input data-k="dailyStarLimit" type="number" min="0" value="${v.dailyStarLimit}" ${dis}></label>
+          <label class="field">Runs per renewal<input data-k="runsPerRenewal" type="number" min="0" value="${v.runsPerRenewal}" ${dis}></label>
+          <label class="field">Reward (stars)<input data-k="starsPerReward" type="number" min="1" value="${v.starsPerReward}" ${dis}></label>
+        </div>
+        <p class="note" data-eg></p>
+        <div class="row" style="justify-content:flex-end">${saveBtn(`q-save-${t.key}`)}</div>
+      </div>`; }).join('')}</div>
+    <p class="note" style="margin-top:8px">Each reward uses one run cycle. Rewards are collected when the run stops; the app stops the run by itself when the member has no run cycles left or reaches the daily limit. Steps short of a reward are kept for the next run. A run already under way keeps the rules it started with. Inactive: members with that shoe cannot start runs.</p>
+    <div class="grid g2" style="margin-top:14px">
+      <div class="card"><h3>Star → ALLI swap</h3>
+        <p class="note">Members swap stars for ALLI held in ALLI Run, at the rate below. Sending ALLI to members' own wallets is not built yet.</p>
+        <div class="grid g3">
+          <label class="field">Value of one star (USDT)<input id="q-starvalue" value="${esc(c.starValue)}" inputmode="decimal" ${dis}></label>
+          <label class="field">ALLI price (USDT per ALLI)<input id="q-price" value="${esc(c.alliPriceUsdt)}" inputmode="decimal" ${dis}></label>
+          <label class="field">Fewest stars per swap<input id="q-min" type="number" min="1" value="${c.swapMinStars}" ${dis}></label>
+        </div>
+        <p class="note" id="q-rate"></p>
+        <div class="toggle"><div><b>Swap open</b><div class="note">Needs an ALLI price above 0.</div></div>
+          <label class="switch"><input type="checkbox" id="q-on" ${c.swapEnabled ? 'checked' : ''} ${dis}><span></span></label></div>
+        <div class="row" style="justify-content:flex-end;margin-top:12px">${saveBtn('q-save-swap')}</div>
+      </div>
+      <div class="card"><h3>Step counting</h3>
+        <p class="note">The most steps a run is credited per minute it lasted, so a faked step count cannot pay more than a real run. The app's counter itself stops at 4 steps a second (240 a minute).</p>
+        <label class="field">Most steps per minute<input id="q-spm" type="number" min="60" max="1000" value="${c.maxStepsPerMinute}" ${dis}></label>
+        <div class="row" style="justify-content:flex-end;margin-top:12px">${saveBtn('q-save-steps')}</div>
+      </div>
+    </div>`;
+  const tierOf = (card) => {
+    const n = (k) => Number($(`[data-k="${k}"]`, card).value);
+    return { stepsPerReward: n('stepsPerReward'), starsPerReward: n('starsPerReward'), dailyStarLimit: n('dailyStarLimit'), runsPerRenewal: n('runsPerRenewal'), active: $('[data-k="active"]', card).checked };
+  };
+  const draw = () => {
+    for (const card of el.querySelectorAll('[data-tier]')) {
+      const t = tierOf(card);
+      const sv = Number($('#q-starvalue', el).value) || 0;
+      $('[data-eg]', card).textContent = t.stepsPerReward > 0 && t.runsPerRenewal > 0
+        ? `${num(t.stepsPerReward * t.runsPerRenewal, 0)} steps use the ${plural(t.runsPerRenewal, 'run cycle')} of a renewal and pay ${plural(t.starsPerReward * t.runsPerRenewal, 'star')}${sv ? ` (${usdt(t.starsPerReward * t.runsPerRenewal * sv)} USDT of ALLI)` : ''}. Daily limit counts stars.`
+        : '';
+    }
+    const r = perStar();
+    $('#q-rate', el).textContent = r > 0 ? `1 star = ${num(r, 6)} ALLI` : 'Set the ALLI price to open the swap.';
+  };
+  el.oninput = draw;
+  draw();
+  const save = async (patch, what) => {
+    const { config: now } = await api('/admin/settings');
+    await api('/admin/settings', { method: 'PUT', body: { note: what, config: patch(now) } });
+    toast(`${what}: saved`);
+    pageQuests(el);
+  };
+  for (const t of TIERS) {
+    $(`#q-save-${t.key}`, el).onclick = () => save(
+      (now) => ({ shoeTiers: { ...now.shoeTiers, [t.key]: tierOf($(`[data-tier="${t.key}"]`, el)) } }), `${t.name} shoe rewards`,
+    ).catch(fail);
+  }
+  $('#q-save-swap', el).onclick = () => save(() => ({
+    starValue: $('#q-starvalue', el).value.trim(), alliPriceUsdt: $('#q-price', el).value.trim(),
+    swapMinStars: Number($('#q-min', el).value), swapEnabled: $('#q-on', el).checked,
+  }), 'Star swap').catch(fail);
+  $('#q-save-steps', el).onclick = () => save(() => ({ maxStepsPerMinute: Number($('#q-spm', el).value) }), 'Step counting').catch(fail);
 }
 
 // ============================== Settings ==============================
@@ -765,11 +866,8 @@ async function pageSettings(el) {
       <div class="card"><h3 style="margin:0">Manual run-cycle changes</h3><p class="note">The most run cycles one change by staff can add or remove. It limits the damage from a typing mistake.</p>
         <label class="field">Limit per change<input id="s-maxrc" type="number" min="1" value="${c.maxRunCycleAdjustment}" ${editable ? '' : 'disabled'}></label></div>
       <div class="card"><div class="toggle"><div><h3 style="margin:0">Test run button on the member site</h3><p class="note">Lets a member without a membership start a free test run with their free run cycle. Off removes the button; the app is not affected.</p></div>${sw('s-testrun', c.webTestRun)}</div></div>
-      <div class="card"><h3 style="margin:0">Alli stars</h3><p class="note">Stars are a balance only: nothing awards them automatically yet and they cannot be redeemed. The reference value is shown on the site (0 hides it). The limit caps one manual change by staff.</p>
-        <div class="grid g2">
-          <label class="field">Reference value of one star (USD, 0 = hide)<input id="s-starvalue" value="${esc(c.starValue)}" inputmode="decimal" ${editable ? '' : 'disabled'}></label>
-          <label class="field">Limit per manual change (stars)<input id="s-maxstar" type="number" min="1" value="${c.maxStarAdjustment}" ${editable ? '' : 'disabled'}></label>
-        </div></div>
+      <div class="card"><h3 style="margin:0">Manual star changes</h3><p class="note">The most stars one change by staff can add or remove. Star rewards, the star value and the ALLI swap are on <a href="#/quests">Quests &amp; Rewards</a>.</p>
+        <label class="field">Limit per change (stars)<input id="s-maxstar" type="number" min="1" value="${c.maxStarAdjustment}" ${editable ? '' : 'disabled'}></label></div>
       <div class="row"><input id="s-note" placeholder="Note for the audit log (optional)" style="flex:1"><button class="primary" id="s-save" ${editable ? '' : 'disabled title="Needs the settings permission"'}>Save settings</button></div>
       <div class="section-title">Change history <small>last 50 versions</small></div><div id="s-hist"></div>
     </div>`;
@@ -778,7 +876,7 @@ async function pageSettings(el) {
     withdrawalsEnabled: $('#s-wd', el).checked, minWithdrawal: $('#s-min', el).value.trim(), withdrawalFee: $('#s-fee', el).value.trim(),
     dailyWithdrawalLimit: $('#s-limit', el).value.trim(), autoApproveBelow: $('#s-auto', el).value.trim(),
     maxRunCycleAdjustment: Number($('#s-maxrc', el).value), webTestRun: $('#s-testrun', el).checked,
-    starValue: $('#s-starvalue', el).value.trim(), maxStarAdjustment: Number($('#s-maxstar', el).value),
+    maxStarAdjustment: Number($('#s-maxstar', el).value),
   } } }).then(() => { toast('Settings saved'); pageSettings(el); }).catch(fail);
   if (can('finance.view')) {
     const h = await api('/admin/settings/history').catch(() => []);

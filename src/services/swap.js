@@ -1,0 +1,95 @@
+import { withTx } from '../db.js';
+import { toUnits, fromUnits } from '../lib/money.js';
+import { currentSettings, ValidationError } from './settings.js';
+import { audit } from './audit.js';
+
+/**
+ * Star → ALLI swap. One star is worth `starValue` USDT of ALLI, at `alliPriceUsdt` USDT per ALLI, both set by staff.
+ * The ALLI is held in ALLI Run (users.alli_balance, one alli_entries row per change); sending it on-chain is not built.
+ * Not USDT: no ledger entry, no commission.
+ */
+
+const refuse = (statusCode, message) => Object.assign(new Error(message), { statusCode });
+const ONE = 10n ** 18n;
+
+/** ALLI for one star, in base units (18 decimals), or 0n when the swap cannot price it. */
+export function alliPerStarUnits(config) {
+  const price = toUnits(config.alliPriceUsdt);
+  if (price === 0n) return 0n;
+  return (toUnits(config.starValue) * ONE) / price;
+}
+
+/** What the member site shows about the swap. */
+export function swapInfo(config) {
+  const perStar = alliPerStarUnits(config);
+  return {
+    enabled: config.swapEnabled && perStar > 0n,
+    starValue: config.starValue,
+    alliPriceUsdt: config.alliPriceUsdt,
+    alliPerStar: fromUnits(perStar),
+    minStars: config.swapMinStars,
+  };
+}
+
+/**
+ * Swaps `stars` (whole) for ALLI. `idempotencyKey` is required: a repeated request returns the same swap.
+ * Returns { stars, alli, alliPerStar, starsLeft, alliBalance, repeated }.
+ */
+export async function swapStars(ctx, userId, { stars, idempotencyKey, ip = null }) {
+  if (!Number.isInteger(stars) || stars < 1) throw new ValidationError('Choose a whole number of stars to swap');
+  const key = typeof idempotencyKey === 'string' ? idempotencyKey.trim() : '';
+  if (!key || key.length > 64) throw new ValidationError('An Idempotency-Key header is required');
+
+  const result = await withTx(ctx.db, async (conn) => {
+    const [[u]] = await conn.query('SELECT id, stars, alli_balance, suspended_at FROM users WHERE id = ? FOR UPDATE', [userId]);
+    if (!u) throw refuse(404, 'Member not found');
+
+    const [[dupe]] = await conn.query('SELECT amount, stars, star_value, alli_price FROM alli_entries WHERE user_id = ? AND idempotency_key = ?', [userId, key]);
+    if (dupe) {
+      return {
+        stars: Number(dupe.stars), alli: fromUnits(toUnits(dupe.amount)),
+        alliPerStar: fromUnits((toUnits(dupe.star_value) * ONE) / toUnits(dupe.alli_price)),
+        starsLeft: Number(u.stars), alliBalance: fromUnits(toUnits(u.alli_balance)), repeated: true,
+      };
+    }
+    if (u.suspended_at) throw refuse(403, 'This account is suspended. Contact support.');
+
+    const { id: versionId, config } = await currentSettings(conn);
+    const perStar = alliPerStarUnits(config);
+    if (!config.swapEnabled || perStar === 0n) throw refuse(403, 'Swapping stars for ALLI is not open yet.');
+    if (stars < config.swapMinStars) throw new ValidationError(`Swap at least ${config.swapMinStars} stars`);
+    const before = Number(u.stars);
+    if (stars > before) throw new ValidationError(`You have ${before} stars`);
+
+    const alli = perStar * BigInt(stars);
+    const starsLeft = before - stars;
+    const alliAfter = toUnits(u.alli_balance) + alli;
+    await conn.query('UPDATE users SET stars = ?, alli_balance = ? WHERE id = ?', [starsLeft, fromUnits(alliAfter), userId]);
+    const [se] = await conn.query(
+      "INSERT INTO star_entries (user_id, kind, amount, balance_after, config_version_id) VALUES (?, 'swap', ?, ?, ?)",
+      [userId, -stars, starsLeft, versionId],
+    );
+    await conn.query(
+      `INSERT INTO alli_entries (user_id, kind, amount, balance_after, stars, star_value, alli_price, star_entry_id, idempotency_key, config_version_id)
+       VALUES (?, 'swap', ?, ?, ?, ?, ?, ?, ?, ?)`,
+      [userId, fromUnits(alli), fromUnits(alliAfter), stars, config.starValue, config.alliPriceUsdt, se.insertId, key, versionId],
+    );
+    return { stars, alli: fromUnits(alli), alliPerStar: fromUnits(perStar), starsLeft, alliBalance: fromUnits(alliAfter), repeated: false };
+  });
+
+  if (!result.repeated) {
+    await audit(ctx.db, { actorId: userId, ip, action: 'member.swap_stars', details: { stars: result.stars, alli: result.alli, alliPerStar: result.alliPerStar } });
+  }
+  return result;
+}
+
+/** The member's ALLI history. */
+export async function alliHistory(db, userId, limit = 100) {
+  const [rows] = await db.query(
+    'SELECT id, kind, amount, balance_after, stars, created_at FROM alli_entries WHERE user_id = ? ORDER BY id DESC LIMIT ?',
+    [userId, limit],
+  );
+  return rows.map((r) => ({
+    id: r.id, kind: r.kind, amount: fromUnits(toUnits(r.amount)), balanceAfter: fromUnits(toUnits(r.balance_after)), stars: r.stars, createdAt: r.created_at,
+  }));
+}

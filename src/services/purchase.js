@@ -75,8 +75,10 @@ export async function buyMembership(db, { userId, idempotencyKey = null, now = n
     const settings = await currentSettings(conn);
     const cfg = settings.config;
     const price = toUnits(cfg.membershipPrice);
+    // Run cycles come from the member's shoe tier (Quests & Rewards in the back office).
+    const runCycles = (cfg.shoeTiers[buyer.shoe_tier] ?? cfg.shoeTiers.leather).runsPerRenewal;
     const purchaseId = await insertPurchase(conn, {
-      userId, kind: 'membership', quantity: 1, runCycles: cfg.runCyclesPerMembership, price, settingsId: settings.id, idempotencyKey,
+      userId, kind: 'membership', quantity: 1, runCycles, price, settingsId: settings.id, idempotencyKey,
     });
     await post(conn, { userId, amount: -price, kind: 'membership_purchase', refType: 'purchase', refId: purchaseId });
 
@@ -85,7 +87,7 @@ export async function buyMembership(db, { userId, idempotencyKey = null, now = n
     const expires = new Date(base.getTime() + cfg.membershipDays * 86_400_000);
     await conn.query(
       'UPDATE users SET membership_expires_at = ?, run_cycles = run_cycles + ? WHERE id = ?',
-      [expires, cfg.runCyclesPerMembership, userId],
+      [expires, runCycles, userId],
     );
 
     const commissions = await payCommissions(conn, { buyer, purchaseId, price, cfg, now });
@@ -93,7 +95,7 @@ export async function buyMembership(db, { userId, idempotencyKey = null, now = n
       purchaseId,
       price: fromUnits(price),
       membershipExpiresAt: expires.toISOString(),
-      runCyclesAdded: cfg.runCyclesPerMembership,
+      runCyclesAdded: runCycles,
       commissions,
     };
   });

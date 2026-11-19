@@ -11,7 +11,15 @@ import { STAFF_ROLES } from '../services/staff.js';
 import { requestWithdrawal, cancelWithdrawal, listUserWithdrawals } from '../services/withdrawals.js';
 import { memberRunCycleHistory } from '../services/runcycles.js';
 import { memberStarHistory } from '../services/stars.js';
-import { startRun } from '../services/runs.js';
+import { startRun, checkpointRun, finishRun, activeRun, starsEarnedToday } from '../services/runs.js';
+import { swapStars, swapInfo, alliHistory } from '../services/swap.js';
+import { SHOE_TIER_NAMES } from '../services/settings.js';
+
+// Rate limits counted per signed-in member rather than per IP address: runners on one mobile network often share an IP,
+// and a run saves its steps every 30 seconds.
+const perMember = (max) => ({
+  rateLimit: { max, timeWindow: '1 minute', keyGenerator: (req) => (req.cookies?.[SESSION_COOKIE] ? `s:${req.cookies[SESSION_COOKIE]}` : req.ip) },
+});
 
 export default async function meRoutes(app) {
   const { ctx } = app;
@@ -38,9 +46,23 @@ export default async function meRoutes(app) {
       membership: { active: isActiveMember(u), expiresAt: u.membership_expires_at },
       runCycles: u.run_cycles,
       stars: u.stars,
+      alliBalance: u.alli_balance,
+      // Step rewards for the member's shoe tier, and the run the app should pick up again, if one is open.
+      rewards: (() => {
+        const tier = config.shoeTiers[u.shoe_tier] ?? config.shoeTiers.leather;
+        return {
+          tier: u.shoe_tier, tierName: SHOE_TIER_NAMES[u.shoe_tier] ?? 'Leather', active: tier.active,
+          stepsPerReward: tier.stepsPerReward, starsPerReward: tier.starsPerReward, dailyStarLimit: tier.dailyStarLimit,
+          runsPerRenewal: tier.runsPerRenewal, stepCarry: Math.min(u.step_carry, tier.stepsPerReward - 1),
+        };
+      })(),
+      starsToday: await starsEarnedToday(ctx.db, u.id),
+      activeRun: await activeRun(ctx.db, u.id),
+      swap: swapInfo(config),
       // The test run button, and whether commission needs an active membership (so the page can say so only when it is true).
       webTestRun: config.webTestRun,
-      runCyclesPerMembership: config.runCyclesPerMembership,
+      // Run cycles a membership purchase or renewal adds for this member's shoe tier.
+      runCyclesPerMembership: (config.shoeTiers[u.shoe_tier] ?? config.shoeTiers.leather).runsPerRenewal,
       commissionNeedsMembership: config.requireActiveMembership,
       starValue: config.starValue,
       referralLink: u.username ? `${ctx.cfg.publicUrl}/r/${u.username}` : null,
@@ -130,12 +152,28 @@ export default async function meRoutes(app) {
     };
   });
 
-  // Starts a run: uses one run cycle, with or without a membership. Body: { source: 'app' | 'web' } (default 'app'). An optional
-  // Idempotency-Key header makes a retried request safe. 402 when there are no run cycles left.
-  app.post('/runs', { config: { rateLimit: { max: 20, timeWindow: '1 minute' } } }, async (req) => {
+  // Starts a run. Needs a run cycle but uses none: cycles are used when the run is paid, one per reward. Body:
+  // { source: 'app' | 'web' } (default 'app'). An optional Idempotency-Key header makes a retried request safe.
+  // 402 when there are no run cycles left.
+  app.post('/runs', { config: perMember(20) }, async (req) => {
     const key = req.headers['idempotency-key'];
     return startRun(ctx, req.user.id, { source: req.body?.source ?? 'app', idempotencyKey: typeof key === 'string' ? key : null });
   });
+
+  // Saves the steps counted so far ({ steps }), about every 30 seconds. Pays nothing; says when the app should stop.
+  app.post('/runs/:id/checkpoint', { config: perMember(30) }, async (req) =>
+    checkpointRun(ctx, req.user.id, Number(req.params.id), { steps: req.body?.steps }));
+
+  // Stops the run and pays it ({ steps }): stars for every whole reward, leftover steps saved for the next run.
+  app.post('/runs/:id/finish', { config: perMember(30) }, async (req) =>
+    finishRun(ctx, req.user.id, Number(req.params.id), { steps: req.body?.steps }));
+
+  // Swaps stars for ALLI ({ stars }). Idempotency-Key header required.
+  app.post('/stars/swap', { config: perMember(10) }, async (req) => swapStars(ctx, req.user.id, {
+    stars: req.body?.stars, idempotencyKey: req.headers['idempotency-key'], ip: req.ip,
+  }));
+
+  app.get('/alli', async (req) => alliHistory(ctx.db, req.user.id, 100));
 
   // Run cycles that were not bought (free cycles, runs, changes by staff). The internal reason is never included.
   app.get('/run-cycles', async (req) => {

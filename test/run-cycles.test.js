@@ -118,7 +118,7 @@ test('a free run cycle is not revenue, pays no commission, and stacks with a bou
   await t.db.query("UPDATE balances SET available = 25 WHERE user_id = ?", [child]);
   await t.db.query("INSERT INTO ledger_entries (user_id, amount, kind) VALUES (?, 25, 'adjustment')", [child]);
   await buyMembership(t.db, { userId: child });
-  assert.equal(await cyclesOf(child), 31); // 1 free + 30 bought
+  assert.equal(await cyclesOf(child), 2); // 1 free + 1 with the membership (leather shoe)
 });
 
 // ============================== manual changes by staff ==============================
@@ -238,21 +238,21 @@ test('"set to" sends the count the admin saw; if the member bought cycles meanwh
   const cookie = await adminWith('careful@x.com', ['members.run_cycles']);
   await post(cookie, member, { change: 3, reason: 'seed' });
 
-  // The admin opens the member (3 run cycles), meanwhile the member buys a membership (+30).
+  // The admin opens the member (3 run cycles), meanwhile the member buys a membership (+1).
   await buyMembership(t.db, { userId: member });
-  assert.equal(await cyclesOf(member), 33);
+  assert.equal(await cyclesOf(member), 4);
 
   // The admin's "set to 5" becomes +2 with expected = 3, and is refused.
   const stale = await post(cookie, member, { change: 2, expected: 3, reason: 'set to 5' });
   assert.equal(stale.statusCode, 409);
-  assert.match(stale.json().error, /now 33/);
-  assert.equal(await cyclesOf(member), 33);
+  assert.match(stale.json().error, /now 4/);
+  assert.equal(await cyclesOf(member), 4);
 
   // A plain "add 2" needs no expected count and does what was meant.
   assert.equal((await post(cookie, member, { change: 2, reason: 'add two' })).statusCode, 200);
-  assert.equal(await cyclesOf(member), 35);
+  assert.equal(await cyclesOf(member), 6);
   // And "set to" with the right count works.
-  assert.equal((await post(cookie, member, { change: -30, expected: 35, reason: 'set to 5' })).statusCode, 200);
+  assert.equal((await post(cookie, member, { change: -1, expected: 6, reason: 'set to 5' })).statusCode, 200);
   assert.equal(await cyclesOf(member), 5);
 });
 
