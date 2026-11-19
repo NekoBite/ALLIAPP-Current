@@ -42,6 +42,41 @@ live site and in the back office._
 | **Motion** | OS setting | `prefers-reduced-motion` | Respect both. Fruit and blossoms still show; the sway and the rain stop |
 | **Picking** | Touch | Touch and mouse | Same hit areas on fruit. A double-click on a fruit can't pick twice, thanks to the idempotency key |
 
+### Web tree spike: results (19 Nov 2026)
+
+The existing procedural Skia tree now draws on the web build (alli-app, `src/features/garden/scene/`).
+It was checked in a phone-sized Chromium against a local `scripts/build-web.sh` export served by this
+server's own `src/app.js`.
+
+| Check | Result |
+|---|---|
+| The tree scene draws, animates, and the pager swipes to the next tree (touch) | ✅ `/demo/garden`, scene on screen 1.4 s after opening the tab (local network) |
+| Tapping a sparkle collects it, by touch and by mouse | ✅ after a fix: react-native-web gives `onPress` no `locationX`, so taps were measured as missing everything (`scene/tapPoint.ts`) |
+| CanvasKit is served with no server change | ✅ Metro bundles the wasm as a hashed asset under `assets/node_modules/canvaskit-wasm/…`, served by the existing `/assets/` and `/demo/` routes as `application/wasm` |
+| Skia stays out of the main bundle | ✅ the scene is a separate 452 KB chunk, loaded only when the Garden opens |
+| A browser that cannot load CanvasKit | ✅ falls back to the scene in words; nothing crashes |
+| The live build, behind "Coming soon" | ✅ draws only an empty sky and **downloads no wasm** (`useInPreview()`), so members are not charged 8 MB for a blurred preview |
+| **Slow phone network** (4 Mbit/s, 60 ms) | ⚠️ **18 s** before the tree appears |
+
+**The cost is the download.** CanvasKit is 8.1 MB, and this server sends it uncompressed.
+
+| Runtime | Raw | gzip | Time at 4 Mbit/s |
+|---|---|---|---|
+| CanvasKit (Skia), as served today | 8.1 MB | n/a | ~18 s (measured) |
+| CanvasKit, if served gzipped | 8.1 MB | 3.2 MB | ~7 s (estimated) |
+| Rive `canvas-lite` 2.51 (for comparison) | 0.9 MB | 0.37 MB | ~1 s (estimated) |
+
+What follows from it:
+1. **Cheap fix, whichever runtime:** serve the wasm compressed.
+   - `build-web.sh` writes a `.br`/`.gz` next to each `.wasm`.
+   - The `/assets/` static routes turn on `preCompressed: true`.
+   - Or the reverse proxy in front of the site compresses `application/wasm`, if there is one.
+2. **Cache it once.** The file name carries a content hash, so `/assets/` could cache it as
+   `immutable` instead of for 7 days. A returning member then pays nothing.
+3. **Rive is about 9× smaller.** That is a strong argument for it as the long-term runtime, now that
+   the web is where members meet the Garden first. Skia remains a working fallback and placeholder
+   today.
+
 ## 3. Server: the money layer
 
 ### How "instant" and "hidden until picked" work together
