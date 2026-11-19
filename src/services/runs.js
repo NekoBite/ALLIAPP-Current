@@ -14,8 +14,8 @@ import { isActiveMember } from './users.js';
  * The app stops the run by itself when the member cannot earn more: no run cycles left, or the tier's daily star limit
  * reached. Finish pays at most that much whatever the app says, and keeps at most one reward's worth of steps less one.
  *
- * Steps are credited up to maxStepsPerMinute for the time the run really took on the server, so a faked step count
- * cannot pay more than a real run could. Running works with or without a membership; it is not money (no ledger entry,
+ * When maxStepsPerMinute is set (not 0), steps are credited up to that many per minute the run really took on the
+ * server, so a faked step count cannot pay more than a real run could. At 0 (the default) every counted step is paid. Running works with or without a membership; it is not money (no ledger entry,
  * no commission), and it never changes who earns commission.
  */
 
@@ -62,9 +62,10 @@ export function rewardFor({ carryStart, credited, stepsPerReward, starsPerReward
   };
 }
 
-/** Steps the run may be credited: what the device counted, never less than before, capped by the time it took. */
+/** Steps the run may be credited: what the device counted, never less than before, capped by the time it took if set. */
 function creditFor(run, reported, config) {
   const steps = Math.max(Number(run.steps), reported ?? 0);
+  if (!config.maxStepsPerMinute) return { steps, credited: Math.max(Number(run.steps_credited), steps) };
   const cap = Math.floor(((Number(run.elapsed) + GRACE_SECONDS) * config.maxStepsPerMinute) / 60);
   return { steps, credited: Math.max(Number(run.steps_credited), Math.min(steps, cap)) };
 }

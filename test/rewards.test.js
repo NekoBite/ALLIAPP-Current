@@ -110,6 +110,8 @@ test('Quests & Rewards settings: each tier is checked, only the settings permiss
   assert.throws(() => validateSettings(tiers({ dailyStarLimit: -1 })), /Leather: daily limit/);
   assert.throws(() => validateSettings({ ...config, shoeTiers: { ...config.shoeTiers, diamond: {} } }), /Unknown shoe tier/);
   assert.throws(() => validateSettings({ ...config, maxStepsPerMinute: 5000 }), /maxStepsPerMinute/);
+  assert.throws(() => validateSettings({ ...config, maxStepsPerMinute: 30 }), /maxStepsPerMinute/);
+  assert.equal(validateSettings({ ...config, maxStepsPerMinute: 0 }).maxStepsPerMinute, 0);
   assert.equal(validateSettings(tiers({ stepsPerReward: 6000, active: false })).shoeTiers.leather.active, false);
 
   await makeUser(t, { email: 'tier-comm@x.com' });
