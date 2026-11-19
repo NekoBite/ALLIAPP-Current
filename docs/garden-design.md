@@ -1,8 +1,9 @@
 # Garden v2 on the live web app (allirun.allicoin.io) and its server
 
-_Draft, 2026-11-19. Nothing here is built. This is the web-app and server half of the Garden v2 design. The
-product design is in **NekoBite/alli-app `docs/garden-staking-design.md`**: the trees, the rain pool,
-fruit as payouts, and the play layer. Read it first. This file says how that design lands here, on the
+_2026-11-19. Nothing here is built yet. This is the web-app and server half of the Garden v2 design.
+The product design is in **NekoBite/alli-app `docs/garden-staking-design.md`**: the trees, rain at every
+Run sale, hidden fruit that members pick, selling a tree back, and the play layer. Read it first,
+including the owner's decisions in its section 15. This file says how that design lands here, on the
 live site and in the back office._
 
 ## 1. One design, two surfaces, and the web goes first
@@ -10,15 +11,16 @@ live site and in the back office._
 - **The owner's rule is "anything in the app is also on the web".** The member site is the app's web
   build, committed under `web/app`. So the Garden screens are designed once, in alli-app, and reach
   members here through `scripts/build-web.sh`.
-- **The web is the first surface members will use.** The store apps wait for the DUNS number (mid-December).
-  - Phase 1 (Mango for investors) **ships on the web first.**
+- **The web is the first surface members will use.** The store apps wait for the DUNS number
+  (mid-December).
+  - The launch (Mango for investors, self-serve Cherry) **ships on the web first.**
   - Every Garden screen must work well in a phone browser, not only in the native app.
 - **This repo owns everything with money in it:**
-  - stakes
+  - trees (stakes)
   - pools
-  - distributions
-  - payouts
-  - withdrawals
+  - rain booked at each Run sale
+  - picks
+  - sell-backs
   - the back office
 - **alli-app owns the presentation:**
   - the screens and the tree scenes
@@ -26,40 +28,60 @@ live site and in the back office._
 - **`/classic` gets no Garden.** It shows one card, "The Garden is in the new app", that links to
   `/garden`. The old page is a fallback, not a second front end.
 - **The `/demo/` build gets a full sample orchard** (mock data, tagged DEMO). Investor pitches are what
-  `/demo/` is for, and a growing Mango with fruit is the best demo the product will have.
+  `/demo/` is for, and a growing Mango with fruit to pick is the best demo the product will have.
 
 ## 2. What the web needs that the app does not
 
 | Concern | App (native) | Web app | Design decision |
 |---|---|---|---|
-| **Drawing the trees** | Rive or Skia natively | Needs a wasm runtime (Rive's, or CanvasKit for Skia) | The `.wasm` and `.riv` files ship inside `web/app/assets/` (served with `maxAge 7d`) or `_expo/` (immutable). Load the runtime **only when the Garden opens**, so the rest of the site stays light |
-| **When the runtime fails** (old phone, wasm blocked) | n/a | Must not show words instead of trees, as `TreeStage.web.tsx` does today | The artist also exports a **still image per growth stage**. Fruit are drawn as small positioned images on top. A reduced but real garden |
-| **Harvest notification at 07:00** | Push notification | Push needs an installed PWA on iOS; in practice members will not have it | An **in-app harvest moment** on the first visit after 07:00 ("Your trees fruited overnight"). Plus an **optional daily email digest**, using the existing mailer, off by default |
+| **Drawing the trees** | Skia (or Rive) natively | Needs a wasm runtime (CanvasKit for Skia, or Rive's own) | The `.wasm` file ships inside the committed web build and is served by this server. Load it **only when the Garden opens**, so the rest of the site stays light. _The spike proves this first._ |
+| **When the runtime fails** (old phone, wasm blocked) | n/a | Must not show words instead of trees, as `TreeStage.web.tsx` does today | The artist also exports a **still image per growth stage**. Fruit are drawn as small positioned images on top, and picking still works. A reduced but real garden |
+| **"Your trees fruited"** | Push notification | Push needs an installed PWA on iOS; in practice members will not have it | An **in-app moment** on the next visit ("Your trees have 12 ripe fruit"). Plus an **optional daily email digest**, using the existing mailer, off by default |
 | **Wide screens** (investors on laptops) | n/a | The layout is phone-first | The scene stays phone-width and centred. The **Statement view** widens into a full table beside it |
-| **Statement export** | Share sheet | Browser download | CSV built in the browser from `GET /api/me/garden/payouts` |
+| **Statement export** | Share sheet | Browser download | CSV built in the browser from `GET /api/me/garden/picks` |
 | **Motion** | OS setting | `prefers-reduced-motion` | Respect both. Fruit and blossoms still show; the sway and the rain stop |
-| **Tapping fruit** | Touch | Touch and mouse | Same hit areas. Hover shows the amount on desktop |
-
-The **Rive-vs-Skia decision** in the product design (section 14) is mostly a **web** decision:
-- Skia on the web needs the CanvasKit work, which has never been done.
-- Rive brings its own small wasm runtime.
-
-Spike one tree in the **web build served by this server** (`scripts/build-web.sh`, then `npm start`)
-before choosing.
+| **Picking** | Touch | Touch and mouse | Same hit areas on fruit. A double-click on a fruit can't pick twice, thanks to the idempotency key |
 
 ## 3. Server: the money layer
+
+### How "instant" and "hidden until picked" work together
+
+1. **At each Run sale:**
+   - The purchase transaction already pays referral commission.
+   - It then works out the **profit**: price − commission actually paid.
+   - It books the **rain**: profit × the garden share, split between the pools.
+   - For each pool, it adds `rain ÷ total staked` to the pool's running number (`acc_per_unit`) and
+     writes one `garden_inflows` row.
+   - That is one pool row per pool per sale, no matter how many trees there are.
+2. **A tree's unpicked amount** is `principal × (acc_per_unit now − acc at its last pick)`. The server
+   works it out on read. Nothing is written per tree when rain falls.
+3. **Ripe fruit** are worked out from that tree's inflows since its last pick, grouped until each
+   reaches the minimum fruit value. The API returns **counts and a growth fraction only, never unpicked
+   amounts**.
+4. **A pick:**
+   - locks the member, then the pool (always in that order)
+   - takes the oldest ripe fruit (or bunch)
+   - credits it with `ledger.post` (kind `garden_reward`)
+   - moves the tree's "last picked" point forward
+   - returns the amount to reveal
+5. **A sell-back** (only after `lock_until`), in one transaction:
+   - picks every fruit, ripe and green
+   - returns the principal
+   - lowers the pool's `total_staked`
 
 ### Migrations (the next one is 014)
 
 | File | Adds |
 |---|---|
-| `014_garden_stakes.sql` | `garden_stakes` and `garden_stake_entries`. Also widens `ledger_entries.kind` with `garden_stake`, `garden_unstake` and `garden_reward`, and `alli_entries.kind` with `garden_reward` and `garden_unstake` |
-| `015_garden_pools.sql` | `garden_pool_inflows` (`UNIQUE purchase_id, pool`), `garden_distributions` (`UNIQUE pool, period_start`), `garden_payouts` (`UNIQUE distribution_id, stake_id`), and a reservoir balance per pool |
-| `016_garden_play.sql` | The play layer: `garden_activity_plays`, `garden_collectibles`, `garden_cosmetics`, `garden_layout`. No money columns |
-| `017_garden_settings.sql` | A new `config_versions` row built with `JSON_SET`, holding the garden keys below. Everything off by default |
+| `014_garden.sql` | `garden_pools`, `garden_stakes`, `garden_stake_entries`, `garden_inflows` (`UNIQUE purchase_id, pool`), `garden_picks`, `garden_sales`. Also widens `ledger_entries.kind` with `garden_stake`, `garden_sellback` and `garden_reward`, and `alli_entries.kind` with `garden_sellback` (if Mango is bought back in ALLI) |
+| `015_garden_settings.sql` | A new `config_versions` row built with `JSON_SET`, holding the garden keys below. Everything off and 0 by default |
+| `016_garden_play.sql` (Phase 2) | The play layer: `garden_activity_plays`, `garden_collectibles`, `garden_cosmetics`, `garden_layout`. No money columns |
 
-The columns are sketched in the product design, section 12. Amounts are DECIMAL base units read as
-bigint (`src/lib/money.js`), as everywhere else.
+- **Amounts** are DECIMAL base units read as bigint (`src/lib/money.js`), as everywhere else.
+- **`acc_per_unit` needs extra precision**, so that tiny rain on a large pool is not rounded to zero.
+  Store it scaled by 10^36 (`DECIMAL(65,0)`), and floor every tree's share.
+- **Rounding:** what the floors leave behind stays as **dust** in the pool. The conservation test
+  counts the dust.
 
 ### Settings (`src/services/settings.js`)
 
@@ -68,57 +90,54 @@ from `validateSettings` is silently dropped on the next back-office save.
 
 ```js
 gardenEnabled: false,              // the member Garden; off = "Coming soon" stays
-gardenRatio: '0',                  // % of Run revenue that becomes rain
-gardenRevenueBase: 'net',          // 'gross' | 'net' (after referral commission): owner to decide
+gardenShare: '0',                  // % of Run profit (price − commission paid) that becomes rain; 0–100
 gardenSplit: { mango: 60, cherry: 40 },
+gardenMinFruit: '0.10',            // USDT a fruit holds before it ripens; '0' = every sale is a fruit
 gardenPools: {
-  mango:  { active: false, payIn: 'ALLI', yieldCapPct: '0' },   // 0 = no cap
-  cherry: { active: false, payIn: 'USDT', yieldCapPct: '0', selfServe: false,
-            minStake: '10', lockDays: [30, 90, 180] },
+  mango:  { active: false, yieldCapPct: '0' },                          // 0 = no cap
+  cherry: { active: false, yieldCapPct: '0', minStake: '10', maxPerMember: '0', lockDays: [30, 90, 180] },
 },
-gardenEarlyWithdrawal: 'never',    // 'never' | 'penalty' (penalty % goes to the pool)
-gardenCooldownDays: 0,
+gardenSellBackFeePct: '0',         // owner to decide; 0 = the principal comes back in full
 gardenPlantApproval: true,         // maker-checker for staff-planted Mango
 ```
 
-- `validateSettings` must also extend the existing guard: **commission levels plus the garden share
-  must never exceed the price** of a membership or an extra-run purchase.
-- `gardenRatio` and `gardenSplit` move money, so they belong in `COMMISSION_KEYS` (permission
-  `commission.edit`).
+- `gardenShare` is a percentage of profit, so it can never push a sale's payouts above its price.
+  Validation only needs 0–100, and the split must add up to 100.
+- `gardenShare`, `gardenSplit` and `gardenSellBackFeePct` move money, so they belong in
+  `COMMISSION_KEYS` (permission `commission.edit`).
 
 ### Services
 
-- **`src/services/garden.js`:** stakes.
-  - Functions: `plantForMember`, `approvePlant` / `rejectPlant`, `stakeCherry`, `requestWithdraw`,
-    `completeWithdraw`, and `gardenView` (what `GET /api/me/garden` returns).
-  - Every change locks the member's row, writes the stake and its history row, and moves money
-    (`ledger.post` for USDT, `alli_entries` for ALLI) **in one transaction.**
 - **`src/services/gardenPool.js`:**
-  - **`addInflow(tx, purchase, settings)`** is called from `purchase.js` **inside the purchase's own
-    transaction.** The rain is booked together with the purchase, or not at all.
-  - **`distribute(pool, periodStart)`** is idempotent through its unique key:
-    - it weighs active stakes by amount × hours
-    - it applies the cap and the reservoir
-    - it writes one distribution, N payouts and N ledger or `alli_entries` rows
-    - it checks `paid + to_reservoir = inflow + from_reservoir` before committing
-- **`src/workers/garden.js`** (`npm run worker:garden`) is a separate process, like the deposit and
-  payout workers.
-  - At 00:00 UTC (07:00 Bangkok) it distributes yesterday for each active pool.
-  - On start it **catches up** any missed day, oldest first.
-  - Because of the unique keys, running it twice pays nobody twice.
-  - Distributing pays **custodial balances only.** Nothing is sent on-chain, so this worker holds no
-    keys.
+  - `addRain(tx, purchase, commissionPaid, settings)` is called from `purchase.js` **inside the
+    purchase's transaction**, after the commission:
+    - It locks the pool rows, raises `acc_per_unit`, and writes the inflows.
+    - With no trees in a pool, it books nothing for that pool. The rain stays with the platform until
+      the owner decides otherwise.
+  - `treeView(stake, pool)` returns the ripe count, a growth fraction, and the bunches. The unpicked
+    amount is computed for internal use only.
+- **`src/services/garden.js`:**
+  - `plantForMember` and `approvePlant` / `rejectPlant` (Mango)
+  - `plantCherry` (debit through `ledger.post`, then raise the pool's `total_staked`)
+  - `pick` (one fruit or bunch) and `pickAll`
+  - `sellBack`
+  - `gardenView` (what `GET /api/me/garden` returns)
+- **No worker is needed.** Rain is shared at the sale and fruit is worked out on read. Nothing runs at
+  midnight, and `deploy.sh` needs no new process.
+  - The only exception: if the owner turns a yield cap on, the reservoir has to be released on quiet
+    days. That is a small daily job, built only if the cap is wanted.
 
 ### Member API (`src/routes/me.js`)
 
 | Route | Purpose | Notes |
 |---|---|---|
-| `GET /api/me/garden` | Trees, plaques, the last 14 fruit per tree, basket totals, the rain indicator, layout | Read-only; one call draws the whole Garden |
-| `GET /api/me/garden/payouts?cursor=` | The Statement view and the CSV | Paginated |
-| `POST /api/me/garden/cherry` | Plant a Cherry `{ amount, lockDays }` | `Idempotency-Key` required; `perMember(10)` |
-| `POST /api/me/garden/stakes/:id/withdraw` | Withdraw a stake | `Idempotency-Key`; refused before the lock ends unless the settings allow it |
-| `POST /api/me/garden/activities/:id` | `{ result: 'win' \| 'lose' }` only | Play layer; one row per play; daily caps on the server |
-| `GET /api/me/garden/journal`, `PUT /api/me/garden/layout` | Collectibles, placing cosmetics | Play layer |
+| `GET /api/me/garden` | Trees, plaques, ripe-fruit counts and bunches, growth fraction, lock dates, the rain indicator, layout | **No unpicked amounts** |
+| `POST /api/me/garden/trees/:id/pick` | Pick the oldest ripe fruit or bunch; returns the amount revealed and the new balance | `Idempotency-Key` required; `perMember(60)`, because picking is tap-heavy |
+| `POST /api/me/garden/pick-all` | Pick every ripe fruit on every tree | `Idempotency-Key`; `perMember(10)` |
+| `GET /api/me/garden/picks?cursor=` | The Statement view and the CSV | Paginated |
+| `POST /api/me/garden/cherry` | Plant a Cherry `{ amount, lockDays }` | `Idempotency-Key`; `perMember(10)`; needs `gardenPools.cherry.active` |
+| `POST /api/me/garden/trees/:id/sell` | Sell the tree back after its lock | `Idempotency-Key`; `409` before `lock_until` |
+| `POST /api/me/garden/activities/:id`, `GET …/journal`, `PUT …/layout` | The play layer (Phase 2) | `{ result: 'win' \| 'lose' }` only, as today |
 
 ### Staff API (`src/routes/admin.js`) and the back office
 
@@ -127,46 +146,58 @@ gardenPlantApproval: true,         // maker-checker for staff-planted Mango
     - Planting takes `{ userId, amount, lockUntil, otcRef, reason, note? }`.
     - It is audited as `garden.plant`, `garden.approve` and `garden.reject`.
     - The approver must not be the staff member who planted.
-  - `GET /api/admin/garden/stakes`, `GET /api/admin/garden/pools`, and
-    `POST /api/admin/garden/distribute/dry-run` (shows what tomorrow would pay right now).
+  - `GET /api/admin/garden/trees`
+  - `GET /api/admin/garden/pools`: staked, `acc_per_unit`, today's rain, **unpicked owed**, dust and
+    reservoir
+  - `POST /api/admin/garden/dry-run`: what a sale of a given price would add right now
 - **Permissions:**
   - `garden.view`
   - `garden.plant`
   - `garden.approve`
   - Garden settings use `commission.edit`.
 - **`public/admin/index.html`:** a **Garden** entry in `PAGES` (group Operations), with four tabs:
-  - **Stakes:** search and filter; one row per tree, with its OTC reference.
+  - **Trees:** search and filter, the OTC reference, lock dates, and status.
   - **Approvals:** plantings waiting for a second staff member.
-  - **Pools:** today's rain, the reservoir, the last 30 distributions and the dry run.
+  - **Pools:** the numbers above, plus the last 50 inflows linked to their purchases.
   - **Settings:** a card per section with its own Save, like `pageQuests`.
-- **Member detail** gains a Garden card: their stakes, payouts and withdrawals.
-- **Dashboard:** revenue stays as it is. Add a **"Garden rain allocated"** line, so the staff see the
-  share of Run revenue that went to stakers.
+- **Member detail** gains a Garden card: their trees, picks, the unpicked total (shown to staff only)
+  and sell-backs.
+- **Dashboard:** revenue stays as it is. Add two lines:
+  - **"Garden rain"**, the share of Run profit given to tree owners
+  - **"Unpicked fruit owed"**
 
 ### Tests (`test/garden.test.js`, `test/gardenPool.test.js`)
 
-- **Planting:**
-  - Staff planting needs a different approver.
-  - A repeated idempotency key plants once.
-  - A Cherry stake debits the ledger, and "ledger matches balances" still holds.
 - **Rain:**
   - Booked in the purchase's transaction: a failed purchase books no rain.
-  - Never more than the price, together with commission.
-- **Distribution:**
-  - The pro-rata maths, with hours weighting.
-  - The cap and the reservoir conservation check.
-  - Running twice pays once, and catch-up after missed days works.
-  - A day with no rain makes no fruit and no error.
-- **Withdrawal:**
+  - Profit = price − commission actually paid; a lapsed sponsor's skipped share counts as profit.
+  - A share of 0 books nothing. A pool with no trees books nothing.
+- **Sharing:**
+  - Two trees of 1,000 and 3,000 receive 25% and 75% of a sale.
+  - A tree planted after a sale gets nothing from it.
+  - A tree sold back before a sale gets nothing from it.
+- **Fruit:**
+  - The ripe count grows with rain, and the minimum fruit value groups small sales.
+  - `GET /api/me/garden` contains no unpicked amount (assert on the JSON).
+- **Picks:**
+  - The amount equals the sales it took.
+  - A repeated idempotency key credits once.
+  - Picking with nothing ripe returns `409` and moves no money.
+  - Picking order does not change the total.
+- **Sell-back:**
   - Refused before the lock ends.
-  - The principal returns exactly.
-  - A withdrawn stake gets no fruit.
-- **Races** (5–10 parallel requests, as in `test/runs.test.js`): planting a Cherry, withdrawing, and
-  distributing while a member withdraws.
-- **The play layer never changes a balance:** run every activity route and compare every money table
-  before and after.
+  - Returns the principal, picks every fruit, and stops further rain.
+- **Conservation** for every pool: `rain booked = picked + unpicked owed + dust`. "Ledger matches
+  balances" still holds.
+- **Races** (5–10 parallel requests, as in `test/runs.test.js`):
+  - picking the same tree
+  - picking while a membership sale books rain
+  - selling while picking
+  - two Cherry plantings
+- **The play layer never changes a balance** (Phase 2): run every activity route and compare every
+  money table before and after.
 - **Web assets:** the existing test that every asset the app references is committed also covers the
-  `.wasm` and `.riv` files.
+  `.wasm` file.
 
 ## 4. alli-app side (for reference; built there)
 
@@ -174,26 +205,21 @@ gardenPlantApproval: true,         // maker-checker for staff-planted Mango
   `allirunGarden` adapter in `src/services/api/allirun.ts`, modelled on `allirunRun`.
 - **The `comingSoon` covers come off one screen at a time,** and only once the adapter for that screen
   is real.
-  - The Garden tab and the tree page come first, in read-only form, for Phase 1.
-  - The Cherry planting screen is uncovered only when `selfServe` is on.
 - The old seed shop, care meters and minigame-reward screens are retired or re-purposed, as in the
   product design, section 2.
 
 ## 5. Order of work and deploys
 
-1. **The owner answers the open questions** (product design, section 15). Ratio, revenue base, Mango
-   fruit currency and "instant" all change the tables above.
-2. **Run the web rendering spike** (section 2). It is independent of those answers.
-3. **This repo:** migrations 014–015 and 017, then the services, the worker, the routes, the back-office
-   Garden page and the tests. Phase 1 = Mango only, with `gardenEnabled` off until the client has
-   planted the first trees.
+1. **The web tree spike** (section 2), in progress. It is independent of the money questions.
+2. **The owner answers the remaining questions** (product design, section 15). The sell-back price and
+   the Mango sell-back currency matter most.
+3. **This repo:** migrations 014–015, `gardenPool.js` wired into `purchase.js`, `garden.js`, the routes,
+   the back-office Garden page and the tests. Keep `gardenEnabled` off.
 4. **alli-app:** the adapter and the screens. Commit and push, then `scripts/build-web.sh ../alli-app`
    here, then commit `web/`.
-5. **The owner deploys from `main`** (a draft PR is not deployed). The garden worker must be added in
-   three places:
-   - PM2 on the server, next to `allirun-payouts`
-   - `scripts/deploy.sh`'s `--workers` restart
-   - the change-detection line that suggests `--workers`, which should also match `services/garden*.js`
-6. **Staff plant the first Mangos.** A second staff member approves them. Check the dry run. Then switch
-   `gardenEnabled` on.
-7. **Phase 2:** migration 016 (the play layer), the activities and Cherry self-serve.
+5. **The owner deploys from `main`** (a draft PR is not deployed).
+6. **Turn it on in order:**
+   1. Staff plant the first Mangos, and a second staff member approves them.
+   2. Set the share and the split, and check the dry run.
+   3. Switch `gardenEnabled` on, then the Cherry pool.
+7. **Phase 2:** migration 016 (the play layer) and the activities.
