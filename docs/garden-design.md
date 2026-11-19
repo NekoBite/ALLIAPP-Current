@@ -1,6 +1,6 @@
 # Garden v2 on the live web app (allirun.allicoin.io) and its server
 
-_2026-11-19. Nothing here is built yet. This is the web-app and server half of the Garden v2 design.
+_2026-11-19, updated with the owner's second round of answers. Nothing here is built yet. This is the web-app and server half of the Garden v2 design.
 The product design is in **NekoBite/alli-app `docs/garden-staking-design.md`**: the trees, rain at every
 Run sale, hidden fruit that members pick, selling a tree back, and the play layer. Read it first,
 including the owner's decisions in its section 15. This file says how that design lands here, on the
@@ -85,11 +85,13 @@ What follows from it:
    - The purchase transaction already pays referral commission.
    - It then works out the **profit**: price − commission actually paid.
    - It books the **rain**: profit × the garden share, split between the pools.
-   - For each pool, it adds `rain ÷ total staked` to the pool's running number (`acc_per_unit`) and
-     writes one `garden_inflows` row.
+   - For each pool, it adds `rain ÷ total value` to the pool's running number (`acc_per_unit`) and
+     writes one `garden_inflows` row. The pool's total value is the sum of what every live tree in it
+     cost, in USDT.
    - That is one pool row per pool per sale, no matter how many trees there are.
-2. **A tree's unpicked amount** is `principal × (acc_per_unit now − acc at its last pick)`. The server
-   works it out on read. Nothing is written per tree when rain falls.
+2. **A grove's unpicked amount** is `value × (acc_per_unit now − acc at its last pick)`, where a grove
+   is one planting of N trees and `value` is what it cost (N × the tree price then). The server works
+   it out on read. Nothing is written per tree when rain falls.
 3. **Ripe fruit** are worked out from that tree's inflows since its last pick, grouped until each
    reaches the minimum fruit value. The API returns **counts and a growth fraction only, never unpicked
    amounts**.
@@ -101,14 +103,17 @@ What follows from it:
    - returns the amount to reveal
 5. **A sell-back** (only after `lock_until`), in one transaction:
    - picks every fruit, ripe and green
-   - returns the principal
-   - lowers the pool's `total_staked`
+   - pays **ALLI** to `users.alli_balance`, with an `alli_entries` row:
+     - **Mango:** exactly the ALLI the grove holds.
+     - **Cherry:** the USDT paid, divided by today's `alliPriceUsdt`. It is refused (`409`) while that
+       price is 0. The price used is stored on the sale.
+   - lowers the pool's total value
 
 ### Migrations (the next one is 014)
 
 | File | Adds |
 |---|---|
-| `014_garden.sql` | `garden_pools`, `garden_stakes`, `garden_stake_entries`, `garden_inflows` (`UNIQUE purchase_id, pool`), `garden_picks`, `garden_sales`. Also widens `ledger_entries.kind` with `garden_stake`, `garden_sellback` and `garden_reward`, and `alli_entries.kind` with `garden_sellback` (if Mango is bought back in ALLI) |
+| `014_garden.sql` | `garden_pools`, `garden_stakes`, `garden_stake_entries`, `garden_inflows` (`UNIQUE purchase_id, pool`), `garden_picks`, `garden_sales`. Also widens `ledger_entries.kind` with `garden_plant` (Cherry purchase) and `garden_reward` (picks), and `alli_entries.kind` with `garden_sellback`. Sell-backs pay ALLI only |
 | `015_garden_settings.sql` | A new `config_versions` row built with `JSON_SET`, holding the garden keys below. Everything off and 0 by default |
 | `016_garden_play.sql` (Phase 2) | The play layer: `garden_activity_plays`, `garden_collectibles`, `garden_cosmetics`, `garden_layout`. No money columns |
 
@@ -126,20 +131,24 @@ from `validateSettings` is silently dropped on the next back-office save.
 ```js
 gardenEnabled: false,              // the member Garden; off = "Coming soon" stays
 gardenShare: '0',                  // % of Run profit (price − commission paid) that becomes rain; 0–100
-gardenSplit: { mango: 60, cherry: 40 },
+gardenSplit: { mango: 60, cherry: 40 }, // starting values: to ask the client
+gardenTreePrices: { mango: '100', cherry: '100' }, // USDT per tree; a Mango is paid in ALLI at alliPriceUsdt
 gardenMinFruit: '0.10',            // USDT a fruit holds before it ripens; '0' = every sale is a fruit
 gardenPools: {
   mango:  { active: false, yieldCapPct: '0' },                          // 0 = no cap
-  cherry: { active: false, yieldCapPct: '0', minStake: '10', maxPerMember: '0', lockDays: [30, 90, 180] },
+  cherry: { active: false, yieldCapPct: '0', maxTreesPerMember: 0, lockDays: [30, 90, 180] }, // lock menu: to decide
 },
-gardenSellBackFeePct: '0',         // owner to decide; 0 = the principal comes back in full
 gardenPlantApproval: true,         // maker-checker for staff-planted Mango
 ```
 
 - `gardenShare` is a percentage of profit, so it can never push a sale's payouts above its price.
   Validation only needs 0–100, and the split must add up to 100.
-- `gardenShare`, `gardenSplit` and `gardenSellBackFeePct` move money, so they belong in
-  `COMMISSION_KEYS` (permission `commission.edit`).
+- `gardenShare`, `gardenSplit` and `gardenTreePrices` move money, so they belong in `COMMISSION_KEYS`
+  (permission `commission.edit`). The owner wants the payout ratio adjustable by staff at any time.
+- **A price change affects new trees only.** Every grove stores its own price, value, the ALLI it holds
+  and the ALLI price at planting.
+- **Planting a Mango** and **selling back a Cherry** both need `alliPriceUsdt` above 0. That is the
+  existing swap setting.
 
 ### Services
 
@@ -147,15 +156,16 @@ gardenPlantApproval: true,         // maker-checker for staff-planted Mango
   - `addRain(tx, purchase, commissionPaid, settings)` is called from `purchase.js` **inside the
     purchase's transaction**, after the commission:
     - It locks the pool rows, raises `acc_per_unit`, and writes the inflows.
-    - With no trees in a pool, it books nothing for that pool. The rain stays with the platform until
-      the owner decides otherwise.
+    - With no trees in a pool, it books nothing for that pool: the rain stays with the platform (the
+      owner's decision).
   - `treeView(stake, pool)` returns the ripe count, a growth fraction, and the bunches. The unpicked
     amount is computed for internal use only.
 - **`src/services/garden.js`:**
   - `plantForMember` and `approvePlant` / `rejectPlant` (Mango)
-  - `plantCherry` (debit through `ledger.post`, then raise the pool's `total_staked`)
+  - `plantCherries` (N trees × the Cherry price, debited through `ledger.post`, then raise the pool's
+    total value)
   - `pick` (one fruit or bunch) and `pickAll`
-  - `sellBack`
+  - `sellBack` (pays ALLI, as above)
   - `gardenView` (what `GET /api/me/garden` returns)
 - **No worker is needed.** Rain is shared at the sale and fruit is worked out on read. Nothing runs at
   midnight, and `deploy.sh` needs no new process.
@@ -170,19 +180,20 @@ gardenPlantApproval: true,         // maker-checker for staff-planted Mango
 | `POST /api/me/garden/trees/:id/pick` | Pick the oldest ripe fruit or bunch; returns the amount revealed and the new balance | `Idempotency-Key` required; `perMember(60)`, because picking is tap-heavy |
 | `POST /api/me/garden/pick-all` | Pick every ripe fruit on every tree | `Idempotency-Key`; `perMember(10)` |
 | `GET /api/me/garden/picks?cursor=` | The Statement view and the CSV | Paginated |
-| `POST /api/me/garden/cherry` | Plant a Cherry `{ amount, lockDays }` | `Idempotency-Key`; `perMember(10)`; needs `gardenPools.cherry.active` |
-| `POST /api/me/garden/trees/:id/sell` | Sell the tree back after its lock | `Idempotency-Key`; `409` before `lock_until` |
+| `POST /api/me/garden/cherry` | Plant Cherries `{ trees, lockDays }` | `Idempotency-Key`; `perMember(10)`; needs `gardenPools.cherry.active` |
+| `POST /api/me/garden/trees/:id/sell` | Sell a grove back after its lock; returns the ALLI paid and the price used | `Idempotency-Key`; `409` before `lock_until` |
 | `POST /api/me/garden/activities/:id`, `GET …/journal`, `PUT …/layout` | The play layer (Phase 2) | `{ result: 'win' \| 'lose' }` only, as today |
 
 ### Staff API (`src/routes/admin.js`) and the back office
 
 - **Routes:**
   - `POST /api/admin/garden/plant`, then `POST /api/admin/garden/plant/:id/approve | reject`
-    - Planting takes `{ userId, amount, lockUntil, otcRef, reason, note? }`.
+    - Planting takes `{ userId, trees, lockUntil, otcRef, reason, note? }`. The ALLI held is worked out
+      from the Mango price and `alliPriceUsdt` when it is **approved**, and shown on both screens.
     - It is audited as `garden.plant`, `garden.approve` and `garden.reject`.
     - The approver must not be the staff member who planted.
   - `GET /api/admin/garden/trees`
-  - `GET /api/admin/garden/pools`: staked, `acc_per_unit`, today's rain, **unpicked owed**, dust and
+  - `GET /api/admin/garden/pools`: total value and tree count, `acc_per_unit`, today's rain, **unpicked owed**, dust and
     reservoir
   - `POST /api/admin/garden/dry-run`: what a sale of a given price would add right now
 - **Permissions:**
@@ -208,7 +219,8 @@ gardenPlantApproval: true,         // maker-checker for staff-planted Mango
   - Profit = price − commission actually paid; a lapsed sponsor's skipped share counts as profit.
   - A share of 0 books nothing. A pool with no trees books nothing.
 - **Sharing:**
-  - Two trees of 1,000 and 3,000 receive 25% and 75% of a sale.
+  - Groves of 1 and 3 trees (at the same price) receive 25% and 75% of a sale. After a price change, a
+    tree bought at 200 USDT earns twice what a 100 USDT tree earns.
   - A tree planted after a sale gets nothing from it.
   - A tree sold back before a sale gets nothing from it.
 - **Fruit:**
@@ -221,7 +233,9 @@ gardenPlantApproval: true,         // maker-checker for staff-planted Mango
   - Picking order does not change the total.
 - **Sell-back:**
   - Refused before the lock ends.
-  - Returns the principal, picks every fruit, and stops further rain.
+  - Picks every fruit and stops further rain.
+  - A Mango returns exactly its ALLI. A Cherry returns USDT paid ÷ today's ALLI price.
+  - It is refused while the ALLI price is 0.
 - **Conservation** for every pool: `rain booked = picked + unpicked owed + dust`. "Ledger matches
   balances" still holds.
 - **Races** (5–10 parallel requests, as in `test/runs.test.js`):
@@ -245,9 +259,12 @@ gardenPlantApproval: true,         // maker-checker for staff-planted Mango
 
 ## 5. Order of work and deploys
 
-1. **The web tree spike** (section 2), in progress. It is independent of the money questions.
-2. **The owner answers the remaining questions** (product design, section 15). The sell-back price and
-   the Mango sell-back currency matter most.
+1. **The web tree spike** (section 2). Done, and merged in alli-app.
+2. **The remaining questions** (product design, section 15). The owner settled sell-back, tree prices
+   and empty pools on 19 Nov. Still needed:
+   - the starting payout ratio, from the client
+   - whether the Cherry sell-back price is taken on the day of the sale or the day of planting
+   - the Cherry lock menu
 3. **This repo:** migrations 014–015, `gardenPool.js` wired into `purchase.js`, `garden.js`, the routes,
    the back-office Garden page and the tests. Keep `gardenEnabled` off.
 4. **alli-app:** the adapter and the screens. Commit and push, then `scripts/build-web.sh ../alli-app`
