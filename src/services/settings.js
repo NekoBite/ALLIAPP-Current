@@ -40,7 +40,24 @@ export const SETTING_DEFAULTS = Object.freeze({
   // The "Start test run" button on the member site (for accounts without a membership). Off removes it and refuses web test
   // runs; the app's endpoint is unaffected.
   webTestRun: true,
+  // Step rewards, per shoe tier (the NFT shoe model): every `stepsPerReward` steps is one reward, which uses one run cycle
+  // and pays `starsPerReward` stars. `dailyStarLimit` caps the stars a member can earn per day (UTC); 0 = no limit.
+  // `runsPerRenewal` run cycles are added with every membership purchase or renewal. An inactive tier cannot start runs.
+  shoeTiers: {
+    leather: { stepsPerReward: 200, starsPerReward: 1, dailyStarLimit: 0, runsPerRenewal: 1, active: true },
+    silver: { stepsPerReward: 200, starsPerReward: 1, dailyStarLimit: 0, runsPerRenewal: 30, active: true },
+    gold: { stepsPerReward: 200, starsPerReward: 2, dailyStarLimit: 0, runsPerRenewal: 30, active: true },
+  },
+  // The most steps a run is credited per minute it lasted. The step counter itself counts at most 4 a second.
+  maxStepsPerMinute: 240,
+  // Star → ALLI swap. One star is worth `starValue` USDT of ALLI, at `alliPriceUsdt` USDT per ALLI.
+  // The swap stays closed until staff set the ALLI price and switch it on.
+  alliPriceUsdt: '0',
+  swapEnabled: false,
+  swapMinStars: 1,
 });
+export const SHOE_TIERS = Object.freeze(['leather', 'silver', 'gold']);
+export const SHOE_TIER_NAMES = Object.freeze({ leather: 'Leather', silver: 'Silver', gold: 'Gold' });
 export const WITHDRAWAL_DEFAULTS = SETTING_DEFAULTS;
 
 function parseJson(v) {
@@ -70,6 +87,31 @@ export function levelAmount(level, priceUnits) {
   if (level.type === 'fixed') return v;
   // price * pct / 100, with pct carried at 18 decimals.
   return (priceUnits * v) / (100n * 10n ** 18n);
+}
+
+function validateShoeTiers(tiers) {
+  if (!tiers || typeof tiers !== 'object' || Array.isArray(tiers)) throw new ValidationError('shoeTiers must be an object');
+  const extra = Object.keys(tiers).filter((k) => !SHOE_TIERS.includes(k));
+  if (extra.length) throw new ValidationError(`Unknown shoe tier: ${extra.join(', ')}`);
+  const out = {};
+  for (const key of SHOE_TIERS) {
+    const t = { ...SETTING_DEFAULTS.shoeTiers[key], ...(tiers[key] ?? {}) };
+    const name = SHOE_TIER_NAMES[key];
+    const whole = (field, label, min, max) => {
+      if (!Number.isInteger(t[field]) || t[field] < min || t[field] > max) {
+        throw new ValidationError(`${name}: ${label} must be a whole number from ${min} to ${max}`);
+      }
+      return t[field];
+    };
+    out[key] = {
+      stepsPerReward: whole('stepsPerReward', 'required steps', 10, 1000000),
+      starsPerReward: whole('starsPerReward', 'stars per reward', 1, 1000),
+      dailyStarLimit: whole('dailyStarLimit', 'daily limit', 0, 1000000),
+      runsPerRenewal: whole('runsPerRenewal', 'run cycles per renewal', 0, 3650),
+      active: t.active !== false,
+    };
+  }
+  return out;
 }
 
 /** Throws ValidationError unless cfg is a complete, safe settings object. Returns a normalised copy. */
@@ -150,6 +192,23 @@ export function validateSettings(cfg) {
   }
   out.maxStarAdjustment = w.maxStarAdjustment;
   out.webTestRun = w.webTestRun !== false;
+  out.shoeTiers = validateShoeTiers(w.shoeTiers);
+  if (!Number.isInteger(w.maxStepsPerMinute) || w.maxStepsPerMinute < 60 || w.maxStepsPerMinute > 1000) {
+    throw new ValidationError('maxStepsPerMinute must be a whole number from 60 to 1000');
+  }
+  out.maxStepsPerMinute = w.maxStepsPerMinute;
+  let alliPrice;
+  try { alliPrice = toUnits(w.alliPriceUsdt); } catch { throw new ValidationError('The ALLI price must be a number'); }
+  if (alliPrice < 0n || alliPrice > toUnits('1000000')) throw new ValidationError('The ALLI price must be between 0 and 1000000 USDT');
+  out.alliPriceUsdt = fromUnits(alliPrice);
+  out.swapEnabled = w.swapEnabled === true;
+  if (!Number.isInteger(w.swapMinStars) || w.swapMinStars < 1 || w.swapMinStars > 1000000) {
+    throw new ValidationError('The minimum swap must be a whole number of stars from 1 to 1000000');
+  }
+  out.swapMinStars = w.swapMinStars;
+  if (out.swapEnabled && (alliPrice === 0n || starValue === 0n)) {
+    throw new ValidationError('Set the ALLI price and the star value before switching the swap on');
+  }
   // Same guard as memberships: percent levels on extra runs must never total more than 100%.
   const percentTotal = out.commissionLevels.filter((l) => l.type === 'percent').reduce((a, l) => a + toUnits(l.value), 0n);
   if (out.extraRunCommission && percentTotal > toUnits('100')) {

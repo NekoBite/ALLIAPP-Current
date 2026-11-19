@@ -102,7 +102,9 @@ export async function buildApp(ctx, { logger = true } = {}) {
     return {
       membershipPrice: config.membershipPrice,
       membershipDays: config.membershipDays,
-      runCyclesPerMembership: config.runCyclesPerMembership,
+      // A new member starts on the leather shoe.
+      runCyclesPerMembership: config.shoeTiers.leather.runsPerRenewal,
+      stepsPerReward: config.shoeTiers.leather.stepsPerReward,
       signupRunCycles: config.signupRunCycles,
       starValue: config.starValue,
       commissionLevels: config.commissionLevels,

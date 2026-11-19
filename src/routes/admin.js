@@ -1,4 +1,4 @@
-import { currentSettings, saveSettings, ValidationError } from '../services/settings.js';
+import { currentSettings, saveSettings, ValidationError, SHOE_TIERS } from '../services/settings.js';
 import {
   currentTreasury, pendingTreasuryChanges, createTreasuryChallenge, requestTreasuryChange, cancelTreasuryChange,
 } from '../services/treasury.js';
@@ -143,7 +143,8 @@ export default async function adminRoutes(app) {
   app.get('/members/:id', need('members.view'), async (req) => {
     const id = Number(req.params.id);
     const [[u]] = await db.query(
-      `SELECT u.id, u.email, u.username, u.role, u.membership_expires_at, u.run_cycles, u.stars, u.created_at, u.deposit_address,
+      `SELECT u.id, u.email, u.username, u.role, u.membership_expires_at, u.run_cycles, u.stars, u.shoe_tier, u.step_carry, u.alli_balance,
+              u.created_at, u.deposit_address,
               u.suspended_at, u.suspended_reason, u.legacy, b.available AS balance
          FROM users u LEFT JOIN balances b ON b.user_id = u.id WHERE u.id = ?`, [id],
     );
@@ -228,6 +229,25 @@ export default async function adminRoutes(app) {
       userId: Number(req.params.id), change: b.change, reason: b.reason, note: b.note, expected: b.expected, ip: req.ip,
     });
     return { ok: true, ...r };
+  });
+
+  // The member's shoe tier (leather, silver or gold), which sets their step rewards and the run cycles a renewal adds.
+  // Reason required, audited. A run already under way keeps the rules it started with.
+  app.post('/members/:id/shoe-tier', need('members.manage'), async (req) => {
+    const id = Number(req.params.id);
+    const tier = req.body?.tier;
+    const reason = String(req.body?.reason ?? '').trim();
+    if (!SHOE_TIERS.includes(tier)) throw new ValidationError(`Choose a shoe tier: ${SHOE_TIERS.join(', ')}`);
+    if (!reason) throw new ValidationError('Give a reason for the change');
+    if (reason.length > 300) throw new ValidationError('Reason must be at most 300 characters');
+    const before = await withTx(db, async (conn) => {
+      const [[u]] = await conn.query('SELECT id, shoe_tier FROM users WHERE id = ? FOR UPDATE', [id]);
+      if (!u) throw Object.assign(new Error('Member not found'), { statusCode: 404 });
+      await conn.query('UPDATE users SET shoe_tier = ? WHERE id = ?', [tier, id]);
+      return u.shoe_tier;
+    });
+    await audit(db, { actorId: req.user.id, ip: req.ip, action: 'member.shoe_tier', details: { userId: id, before, after: tier, reason } });
+    return { ok: true, before, after: tier };
   });
 
   // ======================= Commissions =======================
