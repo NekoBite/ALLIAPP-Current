@@ -155,7 +155,19 @@ test('a checkpoint never lowers the steps, and a finish without steps uses the l
   assert.deepEqual([f.steps, f.rewards, f.carry], [420, 2, 20]);
 });
 
-test('steps are credited only as fast as a person can walk: a faked count pays no more than the time allows', async () => {
+test('no step limit by default: every counted step is paid, however fast', async () => {
+  const { config } = await currentSettings(t.db);
+  assert.equal(config.maxStepsPerMinute, 0);
+  const { id, cookie } = await runner('fast@x.com', { cycles: 30 });
+  const run = (await start(cookie)).json();
+  await age(run.runId, 60);
+  const f = (await finish(cookie, run.runId, 2000)).json();
+  assert.deepEqual([f.steps, f.stepsCredited, f.rewards, f.carry], [2000, 2000, 10, 0]);
+  assert.equal((await userRow(id)).run_cycles, 20);
+});
+
+test('with a step limit set, steps are credited only as fast as it allows: a faked count pays no more than the time allows', async () => {
+  await patch({ maxStepsPerMinute: 240 });
   const { id, cookie } = await runner('cheat@x.com', { cycles: 30 });
   const run = (await start(cookie)).json();
   await age(run.runId, 60); // one minute: at most 240 steps (+ a few seconds of grace)
@@ -165,8 +177,7 @@ test('steps are credited only as fast as a person can walk: a faked count pays n
   assert.equal(f.rewards, 1);
   assert.equal((await userRow(id)).run_cycles, 29);
 
-  const { config } = await currentSettings(t.db);
-  assert.equal(config.maxStepsPerMinute, 240);
+  await patch({ maxStepsPerMinute: 0 });
   const r2 = (await start(cookie)).json();
   assert.equal((await checkpoint(cookie, r2.runId, -5)).statusCode, 400);
   assert.equal((await checkpoint(cookie, r2.runId, 1.5)).statusCode, 400);

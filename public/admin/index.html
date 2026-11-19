@@ -803,8 +803,9 @@ async function pageQuests(el) {
         <div class="row" style="justify-content:flex-end;margin-top:12px">${saveBtn('q-save-swap')}</div>
       </div>
       <div class="card"><h3>Step counting</h3>
-        <p class="note">The most steps a run is credited per minute it lasted, so a faked step count cannot pay more than a real run. The app's counter itself stops at 4 steps a second (240 a minute).</p>
-        <label class="field">Most steps per minute<input id="q-spm" type="number" min="60" max="1000" value="${c.maxStepsPerMinute}" ${dis}></label>
+        <p class="note">Optional limit on the steps a run is credited per minute it lasted, against faked step counts. <b>0 = no limit</b>: every step the app counts is paid. If you set one, 240 matches the fastest the app counts (4 steps a second); allowed 60 to 1000.</p>
+        <p class="note">Currently: <b>${c.maxStepsPerMinute ? `${c.maxStepsPerMinute} steps a minute` : 'no limit'}</b></p>
+        <label class="field">Most steps per minute (0 = no limit)<input id="q-spm" type="number" min="0" max="1000" value="${c.maxStepsPerMinute}" ${dis}></label>
         <div class="row" style="justify-content:flex-end;margin-top:12px">${saveBtn('q-save-steps')}</div>
       </div>
     </div>`;
