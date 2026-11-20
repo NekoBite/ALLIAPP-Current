@@ -14,6 +14,9 @@ import { memberStarHistory } from '../services/stars.js';
 import { startRun, checkpointRun, finishRun, activeRun, starsEarnedToday } from '../services/runs.js';
 import { swapStars, swapInfo, alliHistory } from '../services/swap.js';
 import { SHOE_TIER_NAMES } from '../services/settings.js';
+import {
+  memberLegacyStatus, claimByEmail, createLegacyRequest, memberLegacyMessage, dismissLegacyPrompt, markLegacyRead,
+} from '../services/legacy.js';
 
 // Rate limits counted per signed-in member rather than per IP address: runners on one mobile network often share an IP,
 // and a run saves its steps every 30 seconds.
@@ -40,6 +43,9 @@ export default async function meRoutes(app) {
       walletAddress: u.wallet_address,
       // The "wallet is ready" screen is for members, once, after the first sign-in. Staff never see it.
       onboarded: !!u.onboarded_at || STAFF_ROLES.includes(u.role),
+      // The "Were you an AURA RUN member?" step, shown once (GET /api/me/legacy has the details).
+      legacyPrompt: !u.legacy_prompted_at && !u.legacy && !STAFF_ROLES.includes(u.role),
+      legacy: !!u.legacy,
       sponsor,
       balance: await balanceOf(ctx.db, u.id),
       depositAddress: u.deposit_address,
@@ -186,6 +192,20 @@ export default async function meRoutes(app) {
     const rows = await memberStarHistory(ctx.db, req.user.id, 100);
     return rows.map((r) => ({ id: r.id, kind: r.kind, amount: r.amount, balanceAfter: r.balance_after, note: r.note, createdAt: r.created_at }));
   });
+
+  // ---- Old AURA RUN account ----
+  // Status: whether to show the onboarding step, an old account with the member's own email (`match`), the one already
+  // moved (`claimed`), and their latest request with its conversation.
+  app.get('/legacy', async (req) => memberLegacyStatus(ctx.db, req.user));
+  // "That's my old account": the old account with the member's own email. Moves at once or goes to staff.
+  app.post('/legacy/claim', { config: perMember(10) }, async (req) => claimByEmail(ctx, req.user, { ip: req.ip }));
+  // A request for staff to find the old account: { oldEmail?, oldWallet?, oldSponsor?, contact, details? }.
+  app.post('/legacy/requests', { config: perMember(10) }, async (req) => createLegacyRequest(ctx, req.user, req.body, { ip: req.ip }));
+  app.post('/legacy/requests/:id/messages', { config: perMember(20) }, async (req) =>
+    memberLegacyMessage(ctx, req.user, Number(req.params.id), req.body?.body));
+  // "No, I'm new" (or "later"): the onboarding step is not shown again. The account screen still offers it.
+  app.post('/legacy/dismiss', async (req) => { await dismissLegacyPrompt(ctx.db, req.user.id); return { ok: true }; });
+  app.post('/legacy/read', async (req) => { await markLegacyRead(ctx.db, req.user.id); return { ok: true }; });
 
   app.get('/transactions', async (req) => {
     const [rows] = await ctx.db.query(

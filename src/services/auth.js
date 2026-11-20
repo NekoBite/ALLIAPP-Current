@@ -1,8 +1,9 @@
 import { hmac, sha256, randomToken, sixDigitCode, safeEqualHex } from '../lib/crypto.js';
 import { withTx } from '../db.js';
-import { createUser, findUserByEmail, findUserByUsername, normaliseEmail } from './users.js';
+import { createUser, findUserByEmail, normaliseEmail } from './users.js';
+import { sponsorForSignup } from './sponsor.js';
 import { grantSignupRunCycles } from './runcycles.js';
-import { ValidationError, currentSettings } from './settings.js';
+import { ValidationError } from './settings.js';
 import { hashPassword, passwordProblem, verifyAgainstNothing, verifyPassword } from '../lib/password.js';
 import { STAFF_ROLES } from './staff.js';
 
@@ -92,13 +93,14 @@ export async function verifyLoginCode(ctx, { email: rawEmail, code, ref }) {
     let user = await findUserByEmail(conn, email);
     let created = false;
     if (user?.suspended_at) return { suspended: true };
-    const sponsor = !user && ref ? await findUserByUsername(conn, String(ref)) : null;
-    // Checked before the code is used up, so the person can open their invite link and retry.
-    if (!user && !sponsor && (await currentSettings(conn)).config.referralRequired) return { needsReferral: true };
+    // No invite link: the default sponsor. Checked before the code is used up, so with invite-only sign-up on the
+    // person can open their invite link and retry.
+    const placement = user ? null : await sponsorForSignup(conn, ref);
+    if (placement?.needsReferral) return { needsReferral: true };
     await conn.query('UPDATE login_codes SET consumed_at = UTC_TIMESTAMP() WHERE id = ?', [row.id]);
 
     if (!user) {
-      const id = await createUser(conn, { email, sponsorId: sponsor?.id ?? null, xpub: cfg.depositXpub });
+      const id = await createUser(conn, { email, sponsorId: placement.sponsor?.id ?? null, sponsorSource: placement.source, xpub: cfg.depositXpub });
       await grantSignupRunCycles(conn, id); // free sign-up run cycle, in the same transaction as the account
       [[user]] = await conn.query('SELECT * FROM users WHERE id = ?', [id]);
       created = true;
@@ -138,9 +140,9 @@ export async function googleSignIn(ctx, { sub, email }, ref) {
       if (user.suspended_at) throw refuse('suspended');
       if (!user.google_sub) await conn.query('UPDATE users SET google_sub = ? WHERE id = ?', [sub, user.id]);
     } else {
-      const sponsor = ref ? await findUserByUsername(conn, String(ref)) : null;
-      if (!sponsor && (await currentSettings(conn)).config.referralRequired) throw refuse('invite');
-      const id = await createUser(conn, { email: normaliseEmail(email), sponsorId: sponsor?.id ?? null, xpub: cfg.depositXpub });
+      const placement = await sponsorForSignup(conn, ref);
+      if (placement.needsReferral) throw refuse('invite');
+      const id = await createUser(conn, { email: normaliseEmail(email), sponsorId: placement.sponsor?.id ?? null, sponsorSource: placement.source, xpub: cfg.depositXpub });
       await conn.query('UPDATE users SET google_sub = ? WHERE id = ?', [sub, id]);
       await grantSignupRunCycles(conn, id); // free sign-up run cycle, in the same transaction as the account
       [[user]] = await conn.query('SELECT * FROM users WHERE id = ?', [id]);

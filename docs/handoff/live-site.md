@@ -73,7 +73,10 @@ npm run make-superadmin -- you@example.com
   - It is also the template for planting Cherries and paying Garden commission.
 - **`src/services/ledger.js`:** `post()`, the only way USDT moves. Use bigint units from
   `src/lib/money.js`.
-- **`migrations/`:** numbered SQL files, applied once in order. The next one is **014**.
+- **`migrations/`:** numbered SQL files, applied once in order. The next one is **015** (014 is old AURA RUN
+  accounts and the default sponsor; Garden v2's plan below said 014–016, so shift it to 015–017).
+- **`src/services/legacy.js` / `src/services/sponsor.js`:** old AURA RUN accounts (archive import, members' requests,
+  moving an old account) and the default sponsor. README, "Old AURA RUN accounts" and "Default sponsor".
 - **`public/admin/index.html`:**
   - Plain JS helpers: `api`, `modal`, `toast`, `fail`, `can`, `isSuper`.
   - `PAGES` is the page registry with an `allow` rule per page.
@@ -107,6 +110,8 @@ npm run make-superadmin -- you@example.com
   dropped** on the next save from the back office.
 - **Setting changes in migrations are a new `config_versions` row with `JSON_SET`,** so they show
   in the settings history. Never use UPDATE on an old row.
+- **A sponsor changes only through `services/sponsor.js` `moveSponsor`**, which refuses loops and writes a
+  `sponsor_changes` row. Members who joined with an invite link (`sponsor_source = 'invite'`) are never moved.
 - **Staff actions are audited** with `audit()`, with a reason where a balance changes. Staff never
   see a member's password hash, and members never see a staff reason.
 - **The admin host serves only `/admin`, `/api/admin`, auth, health and the `adminAsset` allowlist.**
@@ -188,9 +193,9 @@ npm run make-superadmin -- you@example.com
 `docs/garden-design.md` is the plan. It replaces the earlier sketch in this file, which was for the v1
 star-paying game. In short:
 - **Migrations:**
-  - **014:** pools, groves, inflows, picks, sales, commissions.
-  - **015:** the settings row.
-  - **016:** Morning dew plays.
+  - **015:** pools, groves, inflows, picks, sales, commissions.
+  - **016:** the settings row.
+  - **017:** Morning dew plays.
 - **`gardenPool.addRain`** is called inside `purchase.js`'s transaction.
 - **`garden.js`:** plant, pick, sell back, and grow seeds.
 - **Routes** in `me.js` and `admin.js`, plus a back-office Garden page.

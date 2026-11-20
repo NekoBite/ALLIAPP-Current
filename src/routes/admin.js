@@ -10,6 +10,12 @@ import { post } from '../services/ledger.js';
 import { adjustRunCycles, bulkGiveRunCycles, MAX_BULK_MEMBERS, staffRunCycleHistory } from '../services/runcycles.js';
 import { adjustStars, staffStarHistory } from '../services/stars.js';
 import { withTx } from '../db.js';
+import {
+  importArchive, legacyOverview, searchArchive, archiveMember, listRequests, getRequest, staffLegacyMessage,
+  rejectRequest, previewApply, applyLegacy,
+} from '../services/legacy.js';
+import { sponsorOverview, placeUnsponsored } from '../services/sponsor.js';
+import { findUserByUsername } from '../services/users.js';
 import { toUnits, fromUnits } from '../lib/money.js';
 import {
   PERMISSIONS, STAFF_ROLES, permissionsOf, listStaff, addStaff, updateStaff, setSuspended,
@@ -145,7 +151,7 @@ export default async function adminRoutes(app) {
     const [[u]] = await db.query(
       `SELECT u.id, u.email, u.username, u.role, u.membership_expires_at, u.run_cycles, u.stars, u.shoe_tier, u.step_carry, u.alli_balance,
               u.created_at, u.deposit_address,
-              u.suspended_at, u.suspended_reason, u.legacy, b.available AS balance
+              u.suspended_at, u.suspended_reason, u.legacy, u.sponsor_source, b.available AS balance
          FROM users u LEFT JOIN balances b ON b.user_id = u.id WHERE u.id = ?`, [id],
     );
     if (!u) throw Object.assign(new Error('Member not found'), { statusCode: 404 });
@@ -165,7 +171,16 @@ export default async function adminRoutes(app) {
     );
     const runCycleEntries = await staffRunCycleHistory(db, id, 100);
     const starEntries = await staffStarHistory(db, id, 100);
-    return { member: u, upline: await upline(db, id, 4), generations, totals: sums, ledger, withdrawals, runCycleEntries, starEntries };
+    const [[legacy]] = await db.query('SELECT id, email, alli_balance, usdt_balance, tier, claimed_at FROM legacy_members WHERE claimed_user_id = ?', [id]);
+    const [sponsorChanges] = await db.query(
+      `SELECT c.id, c.source, c.reason, c.created_at, f.username AS from_sponsor, t.username AS to_sponsor, COALESCE(a.display_name, a.email) AS actor
+         FROM sponsor_changes c LEFT JOIN users f ON f.id = c.from_sponsor_id LEFT JOIN users t ON t.id = c.to_sponsor_id
+         LEFT JOIN users a ON a.id = c.actor_id WHERE c.user_id = ? ORDER BY c.id DESC LIMIT 20`, [id],
+    );
+    return {
+      member: u, upline: await upline(db, id, 4), generations, totals: sums, ledger, withdrawals, runCycleEntries, starEntries,
+      legacy: legacy ?? null, sponsorChanges,
+    };
   });
 
   app.post('/members/:id/suspend', need('members.manage'), async (req) => setSuspended(ctx, req.user, {
@@ -250,6 +265,51 @@ export default async function adminRoutes(app) {
     return { ok: true, before, after: tier };
   });
 
+  // ======================= Default sponsor =======================
+  app.get('/sponsor', need('members.view'), async () => sponsorOverview(db));
+  // Places every member who has no sponsor under the default sponsor. `dryRun: true` only counts. Superadmin: it
+  // changes who earns commission on those members' future purchases.
+  app.post('/sponsor/place-unsponsored', need('superadmin'), async (req) => placeUnsponsored(ctx, req.user, {
+    dryRun: req.body?.dryRun === true, ip: req.ip,
+  }));
+
+  // ======================= Old AURA RUN accounts =======================
+  const legacyPerm = need('members.legacy');
+  app.get('/legacy', legacyPerm, async () => legacyOverview(db));
+  // The archive file from the console script. Large (every profile's page text rides along), hence the body limit.
+  app.post('/legacy/import', { ...legacyPerm, bodyLimit: 200 * 1024 * 1024 }, async (req) => importArchive(ctx, req.user, req.body?.archive, {
+    fileName: req.body?.fileName, ip: req.ip,
+  }));
+  app.get('/legacy/archive', legacyPerm, async (req) => searchArchive(db, req.query));
+  app.get('/legacy/archive/:id', legacyPerm, async (req) => archiveMember(db, Number(req.params.id)));
+  app.get('/legacy/requests', legacyPerm, async (req) => listRequests(db, req.query));
+  app.get('/legacy/requests/:id', legacyPerm, async (req) => getRequest(db, Number(req.params.id)));
+  app.post('/legacy/requests/:id/messages', legacyPerm, async (req) => staffLegacyMessage(ctx, req.user, Number(req.params.id), {
+    body: req.body?.body, needsInfo: req.body?.needsInfo !== false, ip: req.ip,
+  }));
+  app.post('/legacy/requests/:id/reject', legacyPerm, async (req) => rejectRequest(ctx, req.user, Number(req.params.id), {
+    reason: req.body?.reason, ip: req.ip,
+  }));
+  // What moving an old account to a member would do. { userId, legacyId }.
+  app.post('/legacy/preview', legacyPerm, async (req) => previewApply(db, { userId: Number(req.body?.userId), legacyId: Number(req.body?.legacyId) }));
+  // Moves it: { userId, legacyId, requestId?, options: { balances, tier, sponsor, downline }, note }. Once per old
+  // account and once per member; a second click is refused (409).
+  app.post('/legacy/apply', legacyPerm, async (req) => {
+    const b = req.body ?? {};
+    const note = String(b.note ?? '').trim();
+    if (!note) throw new ValidationError('Write how you confirmed this member owns the old account (staff only)');
+    const opts = {};
+    for (const k of ['balances', 'tier', 'sponsor', 'downline']) if (b.options && k in b.options) opts[k] = b.options[k] !== false;
+    if (b.requestId) {
+      const [[r]] = await db.query('SELECT user_id, status FROM legacy_requests WHERE id = ?', [Number(b.requestId)]);
+      if (!r || Number(r.user_id) !== Number(b.userId)) throw new ValidationError('That request belongs to another member');
+      if (!['open', 'needs_info'].includes(r.status)) throw new ValidationError('That request is already closed');
+    }
+    return applyLegacy(ctx, req.user, {
+      userId: Number(b.userId), legacyId: Number(b.legacyId), requestId: b.requestId ? Number(b.requestId) : null, options: opts, note, ip: req.ip,
+    });
+  });
+
   // ======================= Commissions =======================
   app.get('/commissions', need('finance.view'), async (req) => {
     const r = dateRange(req.query);
@@ -327,6 +387,12 @@ export default async function adminRoutes(app) {
       throw Object.assign(new Error('You do not have permission to change system settings'), { statusCode: 403 });
     }
     if (!changed.length) return currentSettings(db);
+    // The default sponsor must be someone who exists, or sign-ups would quietly get no sponsor.
+    if (changed.includes('defaultSponsor') && String(merged.defaultSponsor ?? '').trim()) {
+      const s = await findUserByUsername(db, String(merged.defaultSponsor).trim());
+      if (!s) throw new ValidationError(`No member has the username ${String(merged.defaultSponsor).trim()}`);
+      if (s.suspended_at) throw new ValidationError('That member is suspended');
+    }
     return saveSettings(db, { config: merged, note: req.body?.note ?? null, actorId: req.user.id, ip: req.ip });
   });
 
