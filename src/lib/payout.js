@@ -6,8 +6,9 @@ const ERC20 = new Interface([
 ]);
 
 /**
- * Chain adapter for the payout worker: a hot wallet that holds a limited float of USDT + BNB.
- * Only the payout worker process loads PAYOUT_PRIVATE_KEY; the web server never does.
+ * Chain adapter for the treasury hot wallet, used by the payout worker only: it pays withdrawals in USDT and is the
+ * gas tank that sends BNB to deposit addresses before they are swept. Only the payout worker process loads
+ * PAYOUT_PRIVATE_KEY (the treasury's key); the web server never does.
  */
 export function createPayoutWallet({ rpcUrl, privateKey, usdtAddress, chainId = 56 }) {
   const provider = new JsonRpcProvider(rpcUrl, chainId, { staticNetwork: true });
@@ -39,6 +40,15 @@ export function createPayoutWallet({ rpcUrl, privateKey, usdtAddress, chainId = 
         nonce,
         gasLimit: (gas * 12n) / 10n, // 20% headroom
         gasPrice: fees.gasPrice,
+      });
+      return { raw, hash: Transaction.from(raw).hash };
+    },
+
+    /** BNB (gas) to a deposit address before it is swept. A plain transfer: 21,000 gas. */
+    async signNative({ to, value, nonce }) {
+      const fees = await provider.getFeeData();
+      const raw = await wallet.signTransaction({
+        type: 0, chainId: BigInt(chainId), to, value, nonce, gasLimit: 21000n, gasPrice: fees.gasPrice,
       });
       return { raw, hash: Transaction.from(raw).hash };
     },

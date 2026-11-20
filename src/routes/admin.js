@@ -1,7 +1,9 @@
 import { currentSettings, saveSettings, ValidationError, SHOE_TIERS } from '../services/settings.js';
 import {
   currentTreasury, pendingTreasuryChanges, createTreasuryChallenge, requestTreasuryChange, cancelTreasuryChange,
+  setInitialTreasuryFromAdmin,
 } from '../services/treasury.js';
+import { sweepOverview } from '../services/sweeps.js';
 import { audit } from '../services/audit.js';
 import { approveWithdrawals, rejectWithdrawal } from '../services/withdrawals.js';
 import { payoutStatus } from '../services/payouts.js';
@@ -415,6 +417,7 @@ export default async function adminRoutes(app) {
     );
     const [[deposits]] = await db.query('SELECT COALESCE(SUM(amount),0) AS unswept, COUNT(*) AS n FROM deposits WHERE swept_at IS NULL');
     return {
+      sweeps: await sweepOverview(db),
       payout: await payoutStatus(db), queue, unsweptDeposits: deposits,
       treasury: await currentTreasury(db), pendingTreasury: await pendingTreasuryChanges(db),
       treasuryDelayHours: cfg.treasuryChangeDelayHours, usdtAddress: cfg.chain.usdtAddress, chainId: cfg.chain.chainId,
@@ -433,6 +436,10 @@ export default async function adminRoutes(app) {
   });
   app.get('/treasury', need('wallet.view'), async () => ({
     current: await currentTreasury(db), pending: await pendingTreasuryChanges(db), delayHours: cfg.treasuryChangeDelayHours,
+  }));
+  // The first treasury address, when none is set yet: no signature, the address typed twice, a recent sign-in.
+  app.post('/treasury/initial', need('superadmin'), async (req) => ({
+    address: await setInitialTreasuryFromAdmin(ctx, req.user, { address: req.body?.address, confirm: req.body?.confirm, ip: req.ip }),
   }));
   app.post('/treasury/challenge', need('superadmin'), async (req) => createTreasuryChallenge(ctx, req.user, req.body?.address));
   app.post('/treasury/change', need('superadmin'), async (req) => requestTreasuryChange(ctx, req.user, {
