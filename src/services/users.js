@@ -41,11 +41,14 @@ export async function getUser(db, id) {
 }
 
 /**
- * Creates a user (with balance row and deposit address). The sponsor is fixed at creation
- * and never changes afterwards. Caller supplies a connection inside a transaction.
+ * Creates a user (with balance row and deposit address). The sponsor is set at creation; afterwards it changes only
+ * through services/sponsor.js (recorded in sponsor_changes). Caller supplies a connection inside a transaction.
  */
-export async function createUser(conn, { email, sponsorId = null, xpub }) {
-  const [res] = await conn.query('INSERT INTO users (email, sponsor_id) VALUES (?, ?)', [email, sponsorId]);
+export async function createUser(conn, { email, sponsorId = null, sponsorSource = null, xpub }) {
+  const [res] = await conn.query(
+    'INSERT INTO users (email, sponsor_id, sponsor_source) VALUES (?, ?, ?)',
+    [email, sponsorId, sponsorId ? sponsorSource ?? 'invite' : null],
+  );
   const id = Number(res.insertId);
   await conn.query('INSERT INTO balances (user_id) VALUES (?)', [id]);
   if (xpub) {

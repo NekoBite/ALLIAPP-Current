@@ -166,14 +166,15 @@ function toast(msg, isErr = false) {
 const fail = (err) => toast(err.message || String(err), true);
 
 /** Small modal form. fields: [{ name, label, type, placeholder, value, options }] → resolves values or null. */
-function modal({ title, text = '', fields = [], confirm = 'Confirm', danger = false }) {
+function modal({ title, text = '', fields = [], confirm = 'Confirm', danger = false, wide = false }) {
   return new Promise((resolve) => {
     const ov = $('#overlay');
-    ov.innerHTML = `<div class="modal-bg"></div><form class="modal">
+    ov.innerHTML = `<div class="modal-bg"></div><form class="modal"${wide ? ' style="width:min(640px,calc(100vw - 32px));max-height:90vh;overflow-y:auto"' : ''}>
       <h3>${esc(title)}</h3>${text ? `<p class="note" style="font-size:13px">${text}</p>` : ''}
       ${fields.map((f) => `<label class="field" style="margin-top:10px">${esc(f.label)}
         ${f.type === 'textarea' ? `<textarea name="${f.name}" rows="3" placeholder="${esc(f.placeholder || '')}">${esc(f.value || '')}</textarea>`
           : f.type === 'select' ? `<select name="${f.name}">${f.options.map((o) => `<option value="${esc(o[0])}">${esc(o[1])}</option>`).join('')}</select>`
+          : f.type === 'checkbox' ? `<span class="row" style="color:var(--text);font-size:13px"><input type="checkbox" name="${f.name}" ${f.value ? 'checked' : ''} ${f.disabled ? 'disabled' : ''}>${esc(f.hint || '')}</span>`
           : `<input name="${f.name}" type="${f.type || 'text'}" placeholder="${esc(f.placeholder || '')}" value="${esc(f.value || '')}">`}
       </label>`).join('')}
       <div class="actions"><button type="button" data-x>Cancel</button><button class="${danger ? 'primary' : 'primary'}">${esc(confirm)}</button></div>
@@ -218,6 +219,7 @@ const PAGES = [
   { id: 'members', label: 'Members', icon: '◉', allow: () => can('members.view'), render: pageMembers },
   { id: 'withdrawals', label: 'Withdrawals', icon: '⇪', allow: () => can('withdrawals.process') || can('finance.view'), render: pageWithdrawals },
   { id: 'commissions', label: 'Commissions', icon: '⑂', allow: () => can('finance.view'), render: pageCommissions },
+  { id: 'legacy', label: 'Old accounts', icon: '⟲', allow: () => can('members.legacy'), render: pageLegacy },
   { id: 'audit', label: 'Admin Logs', icon: '☰', allow: () => can('audit.view'), render: pageAudit },
   { group: 'Configuration' },
   { id: 'commission-config', label: 'Commission Config', icon: '%', allow: () => true, render: pageCommissionConfig },
@@ -229,6 +231,7 @@ const PAGES = [
 
 async function route() {
   const app = $('#app');
+  $('#overlay').innerHTML = ''; // a drawer or dialog belongs to the page it was opened on
   if (!state.me) {
     try { state.me = await api('/admin/me', { quiet: true }); } catch { state.me = null; }
   }
@@ -244,7 +247,7 @@ async function route() {
     <aside>
       <div class="brand"><img src="/logo.svg" alt="" width="28" height="28" style="border-radius:8px;vertical-align:middle;margin-right:8px">ALLI <span>RUN</span><small>BACK OFFICE</small></div>
       <nav>${PAGES.map((p) => (p.group ? `<h6>${p.group.toUpperCase()}</h6>`
-        : p.allow() ? `<a href="#/${p.id}" class="${p.id === page.id ? 'on' : ''}"><span>${p.icon}</span>${p.label}${p.id === 'withdrawals' ? '<span class="badge" id="w-badge" hidden></span>' : ''}</a>` : '')).join('')}</nav>
+        : p.allow() ? `<a href="#/${p.id}" class="${p.id === page.id ? 'on' : ''}"><span>${p.icon}</span>${p.label}${p.id === 'withdrawals' ? '<span class="badge" id="w-badge" hidden></span>' : p.id === 'legacy' ? '<span class="badge" id="l-badge" hidden></span>' : ''}</a>` : '')).join('')}</nav>
       <div class="me"><div class="who"><b>${esc(state.me.email)}</b><small>${esc(state.me.role)}</small></div>
         <button class="link" id="logout" title="Sign out">Sign out</button></div>
     </aside>
@@ -253,6 +256,9 @@ async function route() {
   $('#logout').onclick = async () => { await api('/auth/logout', { method: 'POST' }).catch(() => {}); state.me = null; location.hash = ''; route(); };
   if (can('withdrawals.process') || can('finance.view')) {
     api('/admin/withdrawals?status=pending_review').then((r) => { const b = $('#w-badge'); if (b && r.total) { b.hidden = false; b.textContent = r.total; } }).catch(() => {});
+  }
+  if (can('members.legacy')) {
+    api('/admin/legacy').then((r) => { const b = $('#l-badge'); const n = r.requests.open + r.requests.needsInfo; if (b && n) { b.hidden = false; b.textContent = n; } }).catch(() => {});
   }
   try { await page.render($('#page')); } catch (err) { $('#main').innerHTML = `<div class="card error">${esc(err.message)}</div>`; }
 }
@@ -473,7 +479,7 @@ async function drawMemberDrawer(id, refresh) {
   const d = await api(`/admin/members/${id}`).catch(fail);
   if (!d) return;
   const m = d.member, st = memberStatus(m);
-  const KIND = { deposit: 'Deposit', membership_purchase: 'Membership', extra_runs_purchase: 'Extra runs', commission: 'Commission', withdrawal: 'Withdrawal', withdrawal_reversal: 'Withdrawal refunded', adjustment: 'Adjustment' };
+  const KIND = { deposit: 'Deposit', membership_purchase: 'Membership', extra_runs_purchase: 'Extra runs', commission: 'Commission', withdrawal: 'Withdrawal', withdrawal_reversal: 'Withdrawal refunded', adjustment: 'Adjustment', legacy_import: 'Old AURA RUN balance' };
   ov.innerHTML = `<div class="drawer-bg"></div><div class="drawer">
     <div class="row" style="justify-content:space-between"><h2 style="margin:0">${esc(m.username || m.email)}</h2><button data-close>Close</button></div>
     <p>${pill(st)} ${m.legacy ? '<span class="pill p-grey">migrated</span>' : ''}</p>
@@ -488,9 +494,11 @@ async function drawMemberDrawer(id, refresh) {
       <dt>Email</dt><dd class="mono">${esc(m.email)}</dd><dt>Username</dt><dd>${esc(m.username || '— (not chosen yet)')}</dd>
       <dt>Membership until</dt><dd>${dt(m.membership_expires_at)} · ${d.totals.memberships} purchased · ${d.totals.extraRunsBought} extra runs bought</dd><dt>Run cycles</dt><dd>${m.run_cycles}</dd><dt>Alli stars</dt><dd>${m.stars}</dd>
       <dt>Shoe tier</dt><dd>${esc((TIERS.find((t) => t.key === m.shoe_tier) || TIERS[0]).name)} · ${num(m.step_carry, 0)} steps saved for the next run</dd>
-      <dt>ALLI (from stars)</dt><dd>${num(m.alli_balance, 6)}</dd>
+      <dt>ALLI held in ALLI Run</dt><dd>${num(m.alli_balance, 6)} <span class="note">(stars swapped, and any old AURA RUN balance)</span></dd>
       <dt>Deposit address</dt><dd>${addrLink(m.deposit_address)}</dd><dt>Registered</dt><dd>${dt(m.created_at)}</dd>
-      <dt>Upline</dt><dd>${d.upline.length ? d.upline.map((u) => `Gen ${u.generation}: ${esc(u.username || '(no username)')}`).join(' · ') : '— (no sponsor)'}</dd>
+      <dt>Upline</dt><dd>${d.upline.length ? d.upline.map((u) => `Gen ${u.generation}: ${esc(u.username || '(no username)')}`).join(' · ') : '— (no sponsor)'}${m.sponsor_source ? ` <span class="note">· ${({ invite: 'joined with an invite link', default: 'placed under the default sponsor', legacy: 'back under their old AURA RUN sponsor' })[m.sponsor_source]}</span>` : ''}</dd>
+      ${d.sponsorChanges?.length ? `<dt>Sponsor changes</dt><dd>${d.sponsorChanges.map((c) => `${day(c.created_at)}: ${esc(c.from_sponsor || 'none')} → <b>${esc(c.to_sponsor || '?')}</b> <span class="note">(${esc(c.reason || c.source)}${c.actor ? `, ${esc(c.actor)}` : ''})</span>`).join('<br>')}</dd>` : ''}
+      ${d.legacy ? `<dt>Old AURA RUN account</dt><dd class="mono">${esc(d.legacy.email)} <span class="note">moved ${dt(d.legacy.claimed_at)} · ${num(d.legacy.alli_balance, 4)} ALLI · ${usdt(d.legacy.usdt_balance)} USDT</span></dd>` : ''}
       <dt>Downline</dt><dd>${d.generations.length ? d.generations.map((g) => `Gen ${g.generation}: ${g.members}`).join(' · ') : 'none'}</dd>
       <dt>Rank</dt><dd>${rankCell(d.generations.reduce((n, g) => n + Number(g.members), 0))}</dd>
     </dl></div>
@@ -857,6 +865,10 @@ async function pageSettings(el) {
         <label class="field">Message shown to members<input id="s-msg" value="${esc(c.maintenanceMessage)}" ${editable ? '' : 'disabled'}></label></div>
       <div class="card"><div class="toggle"><div><h3 style="margin:0">Invite-only sign-up</h3><p class="note">When on, new accounts can only be created from a valid invite link. Existing members can always sign in.</p>
         <p class="note">Currently: <b>${c.referralRequired ? 'REQUIRED' : 'OPTIONAL'}</b></p></div>${sw('s-ref', c.referralRequired)}</div></div>
+      <div class="card"><h3 style="margin:0">Default sponsor</h3><p class="note">Everyone who signs up without an invite link is placed under this member (their username). Empty: they have no sponsor. Invite-only sign-up, when on, still refuses sign-ups without a link.</p>
+        <div class="row" style="align-items:flex-end"><label class="field" style="flex:1;min-width:200px">Username<input id="s-dsp" value="${esc(c.defaultSponsor || '')}" placeholder="e.g. khomsan" ${editable ? '' : 'disabled'}></label></div>
+        <p class="note" id="s-dsp-info"></p></div>
+      <div class="card"><div class="toggle"><div><h3 style="margin:0">Old AURA RUN accounts: members move their own</h3><p class="note">A member whose new email is an old AURA RUN account's email moves it over themselves, at once (the sign-in code proved the email). Off: staff review every one on <a href="#/legacy">Old accounts</a>. Old accounts the old panel did not mark Verified always wait for staff.</p></div>${sw('s-lauto', c.legacyAutoClaim)}</div></div>
       <div class="card"><div class="toggle"><div><h3 style="margin:0">Withdrawals</h3><p class="note">When off, members cannot request withdrawals. Already-approved ones still go out.</p></div>${sw('s-wd', c.withdrawalsEnabled)}</div>
         <div class="grid g4" style="margin-top:12px">
           <label class="field">Minimum (USDT)<input id="s-min" value="${esc(c.minWithdrawal)}" ${editable ? '' : 'disabled'}></label>
@@ -878,12 +890,282 @@ async function pageSettings(el) {
     dailyWithdrawalLimit: $('#s-limit', el).value.trim(), autoApproveBelow: $('#s-auto', el).value.trim(),
     maxRunCycleAdjustment: Number($('#s-maxrc', el).value), webTestRun: $('#s-testrun', el).checked,
     maxStarAdjustment: Number($('#s-maxstar', el).value),
+    defaultSponsor: $('#s-dsp', el).value.trim(), legacyAutoClaim: $('#s-lauto', el).checked,
   } } }).then(() => { toast('Settings saved'); pageSettings(el); }).catch(fail);
+  if (can('members.view')) {
+    api('/admin/sponsor').then((o) => {
+      const info = $('#s-dsp-info', el);
+      if (!info) return;
+      info.innerHTML = (o.defaultSponsor ? (o.sponsorFound ? `Now: <b>${esc(o.defaultSponsor)}</b> (${esc(o.sponsorEmail)}). ${num(o.placedUnderDefault, 0)} members placed under them so far.` : `<span class="warn">${esc(o.defaultSponsor)} does not exist or is suspended: sign-ups get no sponsor.</span>`) : 'No default sponsor: sign-ups without an invite link get no sponsor.')
+        + ` <b>${num(o.unsponsored, 0)}</b> member${o.unsponsored === 1 ? ' has' : 's have'} no sponsor now.`
+        + (isSuper() && o.sponsorFound && o.unsponsored ? ` <button class="link" id="s-place">Place them under ${esc(o.defaultSponsor)}…</button>` : '');
+      const b = $('#s-place', el);
+      if (b) b.onclick = async () => {
+        const pre = await api('/admin/sponsor/place-unsponsored', { method: 'POST', body: { dryRun: true } }).catch(fail);
+        if (!pre) return;
+        const v = await modal({ title: 'Place members under the default sponsor', text: `<b>${pre.count}</b> member${pre.count === 1 ? '' : 's'} with no sponsor will be placed under <b>${esc(pre.sponsor)}</b>. From now on their purchases pay commission up through ${esc(pre.sponsor)}. Commission already paid does not move. Each change is recorded on the member and in the audit log. Members who later move an old AURA RUN account over go back under their old sponsor.`, confirm: `Place ${pre.count} members` });
+        if (v) api('/admin/sponsor/place-unsponsored', { method: 'POST', body: {} }).then((r) => { toast(`${r.moved} members placed under ${r.sponsor}`); pageSettings(el); }).catch(fail);
+      };
+    }).catch(() => {});
+  }
   if (can('finance.view')) {
     const h = await api('/admin/settings/history').catch(() => []);
     $('#s-hist', el).innerHTML = `<div class="table-wrap"><table><thead><tr><th>Version</th><th>When</th><th>By</th><th>Note</th></tr></thead><tbody>
       ${h.map((v) => `<tr><td>#${v.id}</td><td>${dt(v.created_at)}</td><td class="mono">${esc(v.created_by || 'system')}</td><td>${esc(v.note || '')}</td></tr>`).join('')}</tbody></table></div>`;
   }
+}
+
+// ============================== Old AURA RUN accounts ==============================
+const REQ_STATUS = { open: ['Waiting for staff', 'p-amber'], needs_info: ['Waiting for the member', 'p-grey'], approved: ['Moved', 'p-green'], rejected: ['Rejected', 'p-red'] };
+const reqPill = (s) => `<span class="pill ${REQ_STATUS[s]?.[1] || 'p-grey'}">${esc(REQ_STATUS[s]?.[0] || s)}</span>`;
+const tierPill = (t) => (t ? `<span class="pill ${t === 'GOLD' ? 'p-amber' : t === 'SILVER' ? 'p-accent' : 'p-grey'}">${esc(t)}</span>` : '—');
+
+async function pageLegacy(el) {
+  const tab = (location.hash.split('?')[1] || '').replace('tab=', '') || 'requests';
+  const o = await api('/admin/legacy');
+  el.innerHTML = header('Old accounts', 'Members of the old AURA RUN site: the archive read from its admin panel, and requests to move old accounts over') + `
+    <div class="grid g4" style="margin-bottom:14px">
+      <div class="card stat"><div class="label">Old members in the archive</div><div class="value">${num(o.archive.members, 0)}</div><div class="sub">${num(o.archive.commissions, 0)} old commission rows</div></div>
+      <div class="card stat good"><div class="label">Moved to ALLI Run</div><div class="value">${num(o.archive.claimed, 0)}</div><div class="sub">${o.archive.members ? Math.round((100 * o.archive.claimed) / o.archive.members) : 0}% of the archive</div></div>
+      <div class="card stat ${o.requests.open ? 'bad' : ''}"><div class="label">Requests waiting for staff</div><div class="value">${num(o.requests.open, 0)}</div><div class="sub">${num(o.requests.needsInfo, 0)} waiting for the member</div></div>
+      <div class="card stat"><div class="label">ALLI / USDT in the archive</div><div class="value" style="font-size:20px">${num(o.archive.alli, 0)}</div><div class="sub">${usdt(o.archive.usdt)} USDT</div></div>
+    </div>
+    <div class="seg" id="lt">${[['requests', 'Requests'], ['archive', 'Archive'], ['import', 'Import archive']].map(([k, l]) => `<button data-t="${k}" class="${k === tab ? 'on' : ''}">${l}</button>`).join('')}</div>
+    <div id="lb" style="margin-top:14px"></div>`;
+  $('#lt', el).onclick = (e) => { const k = e.target.dataset?.t; if (k) { history.replaceState(null, '', `#/legacy?tab=${k}`); pageLegacy(el).catch(fail); } };
+  const body = $('#lb', el);
+  if (tab === 'archive') return legacyArchiveTab(body);
+  if (tab === 'import') return legacyImportTab(body, o, el);
+  return legacyRequestsTab(body);
+}
+
+async function legacyRequestsTab(el) {
+  const f = { status: 'active', q: '', page: 1 };
+  el.innerHTML = `<form class="filters" id="rf">
+      <label class="field">Show<select name="status"><option value="active">Open (staff or member to act)</option><option value="open">Waiting for staff</option><option value="needs_info">Waiting for the member</option><option value="approved">Moved</option><option value="rejected">Rejected</option><option value="all">All</option></select></label>
+      <label class="field" style="flex:1;min-width:220px">Search<input name="q" placeholder="new email, username, old email, wallet or phone/LINE"></label>
+      <button class="primary">Search</button></form><div id="rt"></div>`;
+  const draw = async () => {
+    const r = await api(`/admin/legacy/requests?${new URLSearchParams(f)}`);
+    const t = $('#rt', el);
+    t.innerHTML = `<div class="table-wrap"><table><thead><tr><th>Received</th><th>Member (new account)</th><th>Type</th><th>Old email / wallet</th><th>Contact</th><th>Status</th></tr></thead><tbody>
+      ${r.rows.map((x) => `<tr class="clickable" data-id="${x.id}"><td>${dt(x.created_at)}${x.staff_unread ? ' <span class="pill p-amber">new</span>' : ''}</td>
+        <td class="mono">${esc(x.email)}<br><span class="note">${esc(x.username || '')}</span></td>
+        <td>${x.kind === 'email_match' ? 'Same email' : 'Asked staff'}</td>
+        <td class="mono">${esc(x.legacy_email || x.old_email || '—')}${x.old_wallet ? `<br>${esc(short(x.old_wallet))}` : ''}</td>
+        <td>${esc(x.contact || '—')}</td><td>${reqPill(x.status)}<br><span class="note">updated ${dt(x.updated_at)}</span></td></tr>`).join('') || '<tr><td colspan="6" class="empty">No requests</td></tr>'}
+      </tbody></table></div>`;
+    t.appendChild(pager(r, (p) => { f.page = p; draw().catch(fail); }));
+    t.querySelectorAll('tr[data-id]').forEach((tr) => tr.onclick = () => legacyRequestDrawer(Number(tr.dataset.id), draw));
+  };
+  $('#rf', el).onsubmit = (e) => { e.preventDefault(); Object.assign(f, Object.fromEntries(new FormData(e.target)), { page: 1 }); draw().catch(fail); };
+  await draw();
+}
+
+/** The plan for moving an old account to a member, then the confirm dialog. Resolves true when moved. */
+async function legacyMove({ userId, legacyId, requestId = null }) {
+  const p = await api('/admin/legacy/preview', { method: 'POST', body: { userId, legacyId } }).catch(fail);
+  if (!p) return false;
+  if (p.blocked) { fail(new Error(p.blocked)); return false; }
+  const plan = p.plan;
+  const v = await modal({
+    title: 'Move old account',
+    wide: true,
+    text: `Old AURA RUN account <b class="mono">${esc(p.legacy.email)}</b> → ALLI Run member <b class="mono">${esc(p.member.email)}</b>${p.member.username ? ` (@${esc(p.member.username)})` : ''}. This happens once: the old account cannot be moved again, and this member cannot receive another.`,
+    fields: [
+      { name: 'balances', type: 'checkbox', label: 'Balances', value: true, hint: `Add ${num(plan.alli, 6)} ALLI (held in ALLI Run) and ${usdt(plan.usdt)} USDT (to their balance, in the ledger)` },
+      { name: 'tier', type: 'checkbox', label: 'Shoe tier', value: !!plan.tier, disabled: !plan.tier, hint: plan.tier ? `${plan.tier.from} → ${plan.tier.to}` : `No change (old tier ${p.legacy.tier || 'unknown'} is not higher)` },
+      { name: 'sponsor', type: 'checkbox', label: 'Sponsor', value: !!plan.sponsor, disabled: !plan.sponsor, hint: plan.sponsor ? `Move them under their old sponsor: ${plan.sponsor.username || plan.sponsor.email} (old ${plan.sponsor.oldEmail})` : plan.sponsorNote || 'No change' },
+      { name: 'downline', type: 'checkbox', label: 'Old team', value: plan.downline.length > 0, disabled: !plan.downline.length, hint: plan.downline.length ? `Bring ${plan.downline.length} of their old direct referrals back under them: ${plan.downline.map((d) => d.username || d.email).join(', ')}${plan.downlineSkipped.length ? `. Not moved: ${plan.downlineSkipped.map((d) => `${d.username || d.email} (${d.why})`).join(', ')}` : ''}` : `None to bring back${plan.downlineSkipped.length ? ` (${plan.downlineSkipped.length} joined with an invite link and stay where they are)` : ''}` },
+      { name: 'note', type: 'textarea', label: 'How you confirmed this member owns the old account (staff only, required)', placeholder: 'e.g. ID card on LINE matches; sponsor and join date match' },
+    ],
+    confirm: 'Move it',
+  });
+  if (!v) return false;
+  const r = await api('/admin/legacy/apply', { method: 'POST', body: {
+    userId, legacyId, requestId, note: v.note, options: { balances: !!v.balances, tier: !!v.tier, sponsor: !!v.sponsor, downline: !!v.downline },
+  } }).catch(fail);
+  if (!r) return false;
+  toast(`Moved: ${num(r.applied.alli, 4)} ALLI, ${usdt(r.applied.usdt)} USDT${r.applied.downline.length ? `, ${r.applied.downline.length} team members back` : ''}`);
+  return true;
+}
+
+async function legacyRequestDrawer(id, refresh) {
+  const ov = $('#overlay');
+  const d = await api(`/admin/legacy/requests/${id}`).catch(fail);
+  if (!d) return;
+  const r = d.request, m = d.member;
+  const open = ['open', 'needs_info'].includes(r.status);
+  ov.innerHTML = `<div class="drawer-bg"></div><div class="drawer">
+    <div class="row" style="justify-content:space-between"><h2 style="margin:0">Request #${r.id}</h2><button data-close>Close</button></div>
+    <p>${reqPill(r.status)} <span class="note">${r.kind === 'email_match' ? 'Same email as the old account (proved by the sign-in code)' : 'Asked staff to find their old account'} · received ${dt(r.created_at)}</span></p>
+    <div class="grid g2">
+      <div class="card"><h3>New ALLI Run account</h3><dl class="kv" style="grid-template-columns:110px 1fr">
+        <dt>Email</dt><dd class="mono">${esc(m.email)}</dd><dt>Username</dt><dd>${esc(m.username || '—')}</dd>
+        <dt>Joined</dt><dd>${dt(m.created_at)}</dd><dt>Sponsor</dt><dd>${esc(m.sponsor || '—')} <span class="note">${esc(m.sponsor_source || '')}</span></dd>
+        <dt>Now holds</dt><dd>${usdt(m.balance)} USDT · ${num(m.alli_balance, 4)} ALLI · ${esc(m.shoe_tier)}</dd></dl>
+        <p><button class="link" data-member="${m.id}">Open member</button></p></div>
+      <div class="card"><h3>What they told us</h3><dl class="kv" style="grid-template-columns:110px 1fr">
+        <dt>Old email</dt><dd class="mono">${esc(r.old_email || '—')}</dd><dt>Old wallet</dt><dd class="mono">${esc(r.old_wallet || '—')}</dd>
+        <dt>Old sponsor</dt><dd class="mono">${esc(r.old_sponsor || '—')}</dd><dt>Contact</dt><dd>${esc(r.contact || '—')}</dd>
+        <dt>Details</dt><dd>${esc(r.details || '—')}</dd></dl></div>
+    </div>
+    ${r.status === 'approved' && r.applied ? `<div class="card" style="margin-top:14px"><h3>Moved</h3><p>${num(r.applied.alli, 4)} ALLI · ${usdt(r.applied.usdt)} USDT${r.applied.tier ? ` · shoe ${esc(r.applied.tier.to)}` : ''}${r.applied.sponsor ? ` · under ${esc(r.applied.sponsor.username || r.applied.sponsor.oldEmail)}` : ''}${r.applied.downline.length ? ` · ${r.applied.downline.length} team members back` : ''}</p><p class="note">${esc(r.decision_note || '')} · ${dt(r.decided_at)}</p>${(r.applied.notes || []).map((n) => `<p class="note">${esc(n)}</p>`).join('')}</div>` : ''}
+    <div class="section-title">Conversation <small>the member sees these in the app; staff messages are also emailed to ${esc(m.email)}</small></div>
+    <div class="card" style="display:flex;flex-direction:column;gap:10px">
+      ${d.messages.map((x) => `<div style="align-self:${x.author === 'member' ? 'flex-start' : 'flex-end'};max-width:85%;background:${x.author === 'member' ? 'var(--panel-2)' : x.author === 'staff' ? 'var(--accent-soft)' : 'transparent'};border:1px solid var(--line);border-radius:10px;padding:8px 12px">
+        <div class="note">${x.author === 'member' ? 'Member' : x.author === 'staff' ? `Staff${x.staff ? ` · ${esc(x.staff)}` : ''}` : 'System'} · ${dt(x.created_at)}</div><div style="white-space:pre-wrap">${esc(x.body)}</div></div>`).join('') || '<p class="note">No messages yet.</p>'}
+      ${open ? `<form id="lm" style="display:flex;flex-direction:column;gap:8px;margin-top:6px">
+        <textarea name="body" rows="3" placeholder="e.g. Please send a photo of your ID card and a screenshot of your old AURA RUN profile to LINE @alliapp"></textarea>
+        <div class="row"><label class="row note"><input type="checkbox" name="needsInfo" checked> Wait for their answer</label><span style="flex:1"></span><button class="primary">Send to member</button></div></form>` : ''}
+    </div>
+    ${open ? `<div class="section-title">Old accounts that may be theirs <small>by their old email, new email, old wallet and the sponsor they named</small></div>
+    <div class="table-wrap"><table><thead><tr><th>Old email</th><th>Tier</th><th class="num">ALLI</th><th class="num">USDT</th><th>Sponsor</th><th>Joined</th><th></th></tr></thead><tbody>
+      ${d.candidates.map((c) => `<tr><td class="mono">${esc(c.email)}${c.wallet ? `<br><span class="note">${esc(short(c.wallet))}</span>` : ''}</td><td>${tierPill(c.tier)}${c.verified === false ? ' <span class="pill p-amber">unverified</span>' : ''}</td><td class="num">${num(c.alli, 4)}</td><td class="num">${usdt(c.usdt)}</td><td class="mono">${esc(c.sponsorEmail || '—')}</td><td>${day(c.registeredAt)}</td>
+        <td>${c.claimedUserId ? `<span class="note">moved to ${esc(c.claimedBy || '#' + c.claimedUserId)}</span>` : `<button class="link" data-view="${c.id}">View</button> · <button class="link" data-move="${c.id}">Move to this member…</button>`}</td></tr>`).join('') || '<tr><td colspan="7" class="empty">No obvious match. Search the archive below.</td></tr>'}
+    </tbody></table></div>
+    <form class="filters" id="ls" style="margin-top:12px"><label class="field" style="flex:1">Search the archive<input name="q" placeholder="old email, wallet, or sponsor email"></label><button>Search</button></form><div id="lsr"></div>
+    <div class="row" style="margin-top:18px"><button class="danger" data-reject>Reject request…</button></div>` : ''}
+  </div>`;
+  const close = () => { ov.innerHTML = ''; };
+  const reopen = async () => { await refresh?.(); legacyRequestDrawer(id, refresh); };
+  $('.drawer-bg', ov).onclick = close; $('[data-close]', ov).onclick = close;
+  $('[data-member]', ov).onclick = () => memberDrawer(m.id, refresh);
+  const wire = (root) => {
+    root.querySelectorAll('[data-move]').forEach((b) => b.onclick = async () => { await legacyMove({ userId: m.id, legacyId: Number(b.dataset.move), requestId: r.id }); reopen(); });
+    root.querySelectorAll('[data-view]').forEach((b) => b.onclick = () => archiveDrawer(Number(b.dataset.view), () => legacyRequestDrawer(id, refresh)));
+  };
+  wire(ov);
+  const form = $('#lm', ov);
+  if (form) form.onsubmit = (e) => {
+    e.preventDefault();
+    const fd = new FormData(form);
+    api(`/admin/legacy/requests/${id}/messages`, { method: 'POST', body: { body: fd.get('body'), needsInfo: fd.get('needsInfo') === 'on' } })
+      .then(() => { toast('Sent. The member is emailed too.'); reopen(); }).catch(fail);
+  };
+  const ls = $('#ls', ov);
+  if (ls) ls.onsubmit = async (e) => {
+    e.preventDefault();
+    const res = await api(`/admin/legacy/archive?${new URLSearchParams({ q: new FormData(ls).get('q'), claimed: 'no' })}`).catch(fail);
+    if (!res) return;
+    $('#lsr', ov).innerHTML = `<div class="table-wrap"><table><tbody>${res.rows.map((c) => `<tr><td class="mono">${esc(c.email)}</td><td>${tierPill(c.tier)}</td><td class="num">${num(c.alli, 4)} ALLI</td><td class="num">${usdt(c.usdt)} USDT</td><td class="mono">${esc(c.sponsorEmail || '—')}</td>
+      <td><button class="link" data-view="${c.id}">View</button> · <button class="link" data-move="${c.id}">Move to this member…</button></td></tr>`).join('') || '<tr><td class="empty">Nothing found (old accounts already moved are not listed)</td></tr>'}</tbody></table></div>`;
+    wire($('#lsr', ov));
+  };
+  const rej = $('[data-reject]', ov);
+  if (rej) rej.onclick = async () => {
+    const v = await modal({ title: 'Reject request', text: 'The member sees this reason in the app and by email, and can start a new request.', fields: [{ name: 'reason', label: 'Reason shown to the member', type: 'textarea' }], confirm: 'Reject' });
+    if (v) api(`/admin/legacy/requests/${id}/reject`, { method: 'POST', body: v }).then(() => { toast('Request rejected'); reopen(); }).catch(fail);
+    else reopen();
+  };
+}
+
+async function legacyArchiveTab(el) {
+  const f = { q: '', claimed: '', page: 1 };
+  el.innerHTML = `<form class="filters" id="af">
+      <label class="field" style="flex:1;min-width:220px">Search<input name="q" placeholder="old email, wallet, sponsor email or AURA id"></label>
+      <label class="field">Moved<select name="claimed"><option value="">All</option><option value="no">Not moved yet</option><option value="yes">Moved</option></select></label>
+      <button class="primary">Search</button></form><div id="at"></div>`;
+  const draw = async () => {
+    const r = await api(`/admin/legacy/archive?${new URLSearchParams(f)}`);
+    const t = $('#at', el);
+    t.innerHTML = `<div class="table-wrap"><table><thead><tr><th>Old email</th><th>Tier</th><th class="num">ALLI</th><th class="num">USDT</th><th class="num">Referral earned</th><th>Sponsor (old)</th><th class="num">Team</th><th>Joined</th><th>Moved to</th></tr></thead><tbody>
+      ${r.rows.map((c) => `<tr class="clickable" data-id="${c.id}"><td class="mono">${esc(c.email)}</td><td>${tierPill(c.tier)}</td><td class="num">${num(c.alli, 4)}</td><td class="num">${usdt(c.usdt)}</td><td class="num">${usdt(c.referralEarned)}</td>
+        <td class="mono">${esc(c.sponsorEmail || '—')}</td><td class="num">${c.directReferrals}</td><td>${day(c.registeredAt)}</td><td class="mono">${c.claimedUserId ? esc(c.claimedBy || `#${c.claimedUserId}`) : '<span class="note">not yet</span>'}</td></tr>`).join('') || '<tr><td colspan="9" class="empty">Nothing in the archive yet. Import the file from the console script.</td></tr>'}
+      </tbody></table></div>`;
+    t.appendChild(pager(r, (p) => { f.page = p; draw().catch(fail); }));
+    t.querySelectorAll('tr[data-id]').forEach((tr) => tr.onclick = () => archiveDrawer(Number(tr.dataset.id), null, draw));
+  };
+  $('#af', el).onsubmit = (e) => { e.preventDefault(); Object.assign(f, Object.fromEntries(new FormData(e.target)), { page: 1 }); draw().catch(fail); };
+  await draw();
+}
+
+/** One old member: the old profile page's figures and lists, their old team, and the commission they earned. */
+async function archiveDrawer(id, back = null, refresh = null) {
+  const ov = $('#overlay');
+  const d = await api(`/admin/legacy/archive/${id}`).catch(fail);
+  if (!d) return;
+  const c = d.member, p = d.profile || {};
+  const rows = (list, cols, empty = 'None') => `<div class="table-wrap"><table><tbody>${list.map((x) => `<tr>${cols.map((fn) => `<td>${fn(x)}</td>`).join('')}</tr>`).join('') || `<tr><td class="empty">${empty}</td></tr>`}</tbody></table></div>`;
+  ov.innerHTML = `<div class="drawer-bg"></div><div class="drawer">
+    <div class="row" style="justify-content:space-between"><h2 style="margin:0" class="mono">${esc(c.email)}</h2><div class="row">${back ? '<button data-back>Back</button>' : ''}<button data-close>Close</button></div></div>
+    <p>${tierPill(c.tier)} ${c.status ? pill(String(c.status).toLowerCase()) : ''} ${c.verified === false ? '<span class="pill p-amber">not verified on the old site</span>' : c.verified ? '<span class="pill p-green">verified on the old site</span>' : ''}
+      ${c.claimedUserId ? `<span class="pill p-green">moved to ${esc(c.claimedBy || '#' + c.claimedUserId)} · ${dt(c.claimedAt)}</span>` : ''}</p>
+    <div class="grid g4" style="margin:14px 0">
+      <div class="card stat"><div class="label">ALLI</div><div class="value" style="font-size:20px">${num(c.alli, 4)}</div></div>
+      <div class="card stat"><div class="label">USDT</div><div class="value">${usdt(c.usdt)}</div></div>
+      <div class="card stat"><div class="label">Referral earned</div><div class="value">${usdt(c.referralEarned)}</div><div class="sub">${num(c.commissionCount, 0)} commissions</div></div>
+      <div class="card stat"><div class="label">Quests done</div><div class="value">${num(c.questsDone, 0)}</div><div class="sub">${num(c.starsEarned, 0)} stars earned</div></div>
+    </div>
+    <div class="card"><dl class="kv">
+      <dt>Joined (old site time)</dt><dd>${esc(String(c.registeredAt || '—').replace('T', ' ').slice(0, 19))}</dd><dt>Old sponsor</dt><dd class="mono">${esc(c.sponsorEmail || '—')}</dd>
+      <dt>Old custodial wallet</dt><dd class="mono">${esc(c.wallet || '—')}</dd><dt>AURA id</dt><dd class="mono">${esc(c.auraId || '—')}</dd>
+    </dl></div>
+    ${!c.claimedUserId ? '<div class="row" style="margin:14px 0"><button class="primary" data-move>Move to a member…</button></div>' : ''}
+    <div class="section-title">Old team <small>members whose old sponsor was ${esc(c.email)}</small></div>
+    ${rows(d.team, [(x) => `<span class="mono">${esc(x.email)}</span>`, (x) => tierPill(x.tier), (x) => `${num(x.alli, 4)} ALLI`, (x) => (x.moved ? '<span class="pill p-green">moved</span>' : '<span class="note">not yet</span>')])}
+    <div class="section-title">Commission earned <small>from the old Commissions ledger</small></div>
+    ${rows(d.commissionsEarned, [(x) => esc(String(x.at || '').replace('T', ' ').slice(0, 19)), (x) => `<span class="mono">${esc(x.source_email)}</span>`, (x) => `Gen ${x.generation ?? '?'}`, (x) => `${num(x.percent, 2)}%`, (x) => `${usdt(x.amount)} USDT`, (x) => esc(x.status || '')])}
+    <div class="section-title">Withdrawals <small>as the old profile showed them (the panel listed at most 10)</small></div>
+    ${rows(p.withdrawals || [], [(x) => `${num(x.amount, 4)} ${esc(x.symbol || '')}`, (x) => esc(x.status || '')])}
+    <div class="section-title">Upgrades</div>
+    ${rows(p.upgrades || [], [(x) => `${num(x.amount, 4)} ${esc(x.symbol || '')}`, (x) => esc(x.status || ''), (x) => esc(String(x.at || '').replace('T', ' '))])}
+    <div class="section-title">Recent transactions <small>the old panel showed at most 15</small></div>
+    ${rows(p.transactions || [], [(x) => esc(String(x.at || '').replace('T', ' ')), (x) => esc(x.type || ''), (x) => esc(x.currency || ''), (x) => num(x.amount, 4), (x) => `<span class="note">after: ${num(x.balance, 4)}</span>`])}
+  </div>`;
+  const close = () => { ov.innerHTML = ''; };
+  $('.drawer-bg', ov).onclick = close; $('[data-close]', ov).onclick = close;
+  const b = $('[data-back]', ov); if (b) b.onclick = back;
+  const mv = $('[data-move]', ov);
+  if (mv) mv.onclick = async () => {
+    const v = await modal({ title: 'Move to which member?', text: 'The member must have signed up on ALLI Run. Enter their email or username.', fields: [{ name: 'who', label: 'Email or username' }], confirm: 'Next' });
+    if (!v) return archiveDrawer(id, back, refresh);
+    const found = await api(`/admin/members?q=${encodeURIComponent(v.who.trim())}`).catch(fail);
+    const exact = found?.rows.find((r) => r.email === v.who.trim().toLowerCase() || (r.username || '').toLowerCase() === v.who.trim().toLowerCase()) || (found?.rows.length === 1 ? found.rows[0] : null);
+    if (!exact) { fail(new Error(found?.rows.length ? 'More than one member matches; type the full email' : 'No member found')); return archiveDrawer(id, back, refresh); }
+    await legacyMove({ userId: exact.id, legacyId: id });
+    await refresh?.();
+    archiveDrawer(id, back, refresh);
+  };
+}
+
+function legacyImportTab(el, o, pageEl) {
+  el.innerHTML = `<div class="grid g2">
+    <div class="card"><h3>Import the archive file</h3>
+      <p class="note">The file the browser-console script downloads from the old admin panel: <span class="mono">aura-archive-&lt;date&gt;.json</span>. The script and how to run it are in the alli-app repository, <span class="mono">tools/aura-migration/console-archive.js</span>.</p>
+      <p class="note">Importing again with a newer file updates each old member's figures. Old accounts already moved keep the figures they were moved with. Nothing moves to anyone by importing.</p>
+      <div class="row" style="margin-top:12px"><input type="file" id="lf" accept=".json,application/json"><button class="primary" id="li" disabled>Import</button></div>
+      <p class="note" id="lp"></p><div id="lr"></div></div>
+    <div class="card"><h3>Earlier imports</h3>
+      ${o.imports.length ? `<div class="table-wrap"><table><thead><tr><th>When</th><th>File</th><th class="num">Members</th><th class="num">New</th><th class="num">Commissions</th><th>By</th></tr></thead><tbody>
+        ${o.imports.map((i) => `<tr><td>${dt(i.created_at)}</td><td class="mono">${esc(i.file_name || '—')}<br><span class="note">read ${dt(i.captured_at)}</span></td><td class="num">${num(i.counts?.members, 0)}</td><td class="num">${num(i.counts?.added, 0)}</td><td class="num">${num(i.counts?.commissionsAdded, 0)} new</td><td class="mono">${esc(i.created_by || '')}</td></tr>`).join('')}
+      </tbody></table></div>` : '<p class="note">None yet.</p>'}</div></div>`;
+  let parsed = null, name = null;
+  $('#lf', el).onchange = async (e) => {
+    const file = e.target.files[0];
+    parsed = null; $('#li', el).disabled = true; $('#lr', el).innerHTML = '';
+    if (!file) return;
+    name = file.name;
+    try {
+      parsed = JSON.parse(await file.text());
+      if (parsed.format !== 'aura-archive') throw new Error('This is not an aura-archive file');
+      const k = parsed.counts || {};
+      $('#lp', el).innerHTML = `${esc(file.name)}: <b>${num(parsed.members?.length, 0)}</b> members (${num(k.profilesRead, 0)} profiles read), <b>${num(parsed.commissions?.length, 0)}</b> commission rows, read ${dt(parsed.capturedAt)} from ${esc(parsed.source || '?')}.`
+        + (k.membersClaimed && k.membersInList < k.membersClaimed ? ` <span class="warn">The old panel said ${num(k.membersClaimed, 0)} members; the file has ${num(k.membersInList, 0)} from the list.</span>` : '')
+        + (parsed.checks?.noProfile?.length ? ` <span class="warn">${parsed.checks.noProfile.length} without a profile.</span>` : '');
+      $('#li', el).disabled = false;
+    } catch (err) { $('#lp', el).innerHTML = `<span class="error">${esc(err.message)}</span>`; }
+  };
+  $('#li', el).onclick = async () => {
+    $('#li', el).disabled = true; $('#lp', el).textContent = 'Importing…';
+    // The page text of every profile rides along in `raw`; the server does not need it.
+    const { raw, ...archive } = parsed;
+    const r = await api('/admin/legacy/import', { method: 'POST', body: { archive, fileName: name } }).catch(fail);
+    if (!r) { $('#li', el).disabled = false; $('#lp', el).textContent = ''; return; }
+    toast(`Imported ${r.members} old members`);
+    $('#lp', el).innerHTML = `Done. <b>${num(r.added, 0)}</b> new, <b>${num(r.updated, 0)}</b> updated, ${num(r.keptClaimed, 0)} already moved (kept), ${num(r.skipped, 0)} without a usable email. Commission rows: ${num(r.commissionsAdded, 0)} new of ${num(r.commissions, 0)}.`;
+    setTimeout(() => pageLegacy(pageEl).catch(fail), 1500);
+  };
 }
 
 // ============================== Wallet & treasury ==============================

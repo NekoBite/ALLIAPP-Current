@@ -110,7 +110,11 @@ What follows from it:
      - Today's ALLI price plays no part.
    - lowers the pool's total value
 
-### Migrations (the next one is 014)
+### Migrations (the next one is 015)
+
+> **014 is taken** by old AURA RUN accounts and the default sponsor (`014_legacy_accounts.sql`). Number the files
+> below 015–017. 014 also widened `ledger_entries.kind` and `alli_entries.kind` with `legacy_import`: keep it in the
+> ENUM lists when Garden widens them again, or MariaDB refuses the ALTER (rows already use it).
 
 | File | Adds |
 |---|---|

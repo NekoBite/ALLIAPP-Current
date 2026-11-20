@@ -15,7 +15,7 @@ Admin settings are versioned and audited. The treasury address is protected.
 | Area | Status |
 |---|---|
 | Onboarding and sign-in (design: Figma "01 Onboarding & Sign In"). One email field decides the road: a member with a password goes to the password screen, everyone else is emailed a 6-digit code (six boxes, paste fills all six, "Resend in 0:42" countdown). After a code: choose a password (**Skip** allowed; it is offered again at the next code sign-in, and can be set in Profile), then a username, then the **"Your wallet is ready"** screen, shown once. "Forget Password?" emails a code and then asks for a new password. No password rules and no limit on wrong passwords in this phase. **Continue with Google** (see below). Member profile page (account details, wallet, change password) | Done |
-| Referral links `/r/<username>`; sponsor fixed at sign-up | Done |
+| Referral links `/r/<username>`; sponsor set at sign-up. **No invite link: the default sponsor** (Settings → Default sponsor, e.g. Khomsan) | Done |
 | Team tree for members: `GET /api/me/downline` gives each member an opaque `key` and the `parent` key of the member they joined under (`null` = under you), for the app's genealogy chart. No internal ids or emails | Done |
 | Usernames: self-chosen, unique ignoring case, set once | Done |
 | Per-user deposit address (HD-derived from an xpub; no keys on the server) | Done |
@@ -36,7 +36,7 @@ Admin settings are versioned and audited. The treasury address is protected.
 | Step rewards: 1 star per 200 steps (per shoe tier), one run cycle per reward, leftover steps saved, auto-stop when cycles or the daily star limit run out (see **Runs and step rewards**) | Done |
 | Alli stars: earned by runs, changed by staff with the `members.stars` permission, swapped for ALLI held in ALLI Run at a staff-set rate (see **Alli stars and the ALLI swap**) | Done |
 | **Sending ALLI on-chain to members' wallets, buying NFT shoes, Gold position, quests, tournaments, the Garden** | **Not built** (ALLI payout needs the token contract and a funded payout wallet) |
-| **Legacy user import** (emails, sponsor tree) | **Waiting for an export sample** |
+| **Old AURA RUN accounts**: archive read from the old admin panel (browser-console script), imported in the back office; members move their own (same email) or ask staff (made-up email); staff talk to them, check who they are and move the old account: ALLI, USDT, shoe, sponsor and team (see **Old AURA RUN accounts**) | Done |
 
 ## How the money works
 
@@ -62,6 +62,62 @@ Admin settings are versioned and audited. The treasury address is protected.
   price.
 - **Every balance update casts amounts to an exact decimal in SQL.** MariaDB would otherwise do
   the arithmetic in floating point. A test checks this with amounts like 0.1, 0.2 and 50.01.
+
+## Old AURA RUN accounts
+
+AURA RUN was the site before this one. Its vendor is gone; the only way to its data is its admin panel.
+
+**1. Read the old panel (once, or again later for fresher figures).** In the alli-app repo,
+`tools/aura-migration/console-archive.js` is pasted into the browser console of the old admin panel while signed in.
+It reads every Members page, the whole Commissions ledger and every member's profile (sponsor, direct referrals,
+balances, wallet, withdrawals, upgrades, transactions), resumes after a logout, and downloads
+`aura-archive-<date>.json`. Steps are in that folder's README. The file holds personal data: keep it off chat and git.
+
+**2. Import it.** Back office → **Old accounts** → **Import archive** (permission `members.legacy`). It fills
+`legacy_members` (one row per old email) and `legacy_commissions` (the old ledger, history only). Importing again
+updates the figures; an old account already moved keeps the figures it was moved with. Nothing moves by importing.
+
+**3. Members bring their old account over.** After sign-up (and once for members already signed in), the app asks
+"Were you an AURA RUN member?":
+- **Same email.** The sign-in code proved the email, so the member presses **Move it to this account** and it moves
+  at once (`legacyAutoClaim`, Settings). It waits for staff instead when the old panel did not mark that account
+  Verified, or with the setting off.
+- **Another email** (the old site took made-up addresses with no inbox). The member sends what they remember: the old
+  email, the old wallet, who invited them, a phone or LINE ID. Account → Old AURA RUN account has the same form later.
+
+**4. Staff answer requests.** Old accounts → **Requests**: each request shows the new account, what the member said,
+the conversation, and the old accounts that may be theirs (by old email, new email, old wallet, the sponsor they
+named), with a search of the archive. **Send to member** asks for more (an ID photo on LINE, the join date): the
+member sees it in the app and gets it by email at their new, real address, and the request waits for their answer.
+**Move to this member…** shows exactly what will happen and needs a note on how ownership was confirmed. **Reject**
+tells the member why. An old account can also be moved from the Archive tab without a request.
+
+**What moving does** (`src/services/legacy.js`, one transaction, once per old account and once per member):
+- ALLI balance → `users.alli_balance` (an `alli_entries` row, kind `legacy_import`). Held in ALLI Run, like swapped stars.
+- USDT balance → the ledger (kind `legacy_import`). It includes the commission the old site paid.
+- Shoe tier, if the old one was higher.
+- **Sponsor:** the member goes back under their old sponsor's ALLI account, if that person is here.
+- **Team:** their old direct referrals who are already here come back under them.
+- Sponsor and team changes touch only members with **no sponsor or the default sponsor**: a sponsor someone chose
+  with their invite link is never replaced. A change that would make a loop is skipped. Each change is a
+  `sponsor_changes` row, shown on the member in the back office.
+- Commission already paid stays where it was paid; later purchases follow the new tree. Old commissions are not paid again.
+
+Staff can untick any part in the dialog. Every move, message, import and rejection is in the audit log.
+
+## Default sponsor
+
+Everyone who signs up without an invite link (or with a link to a username that does not exist) is placed under the
+**default sponsor**: Settings → **Default sponsor** (a username). Invite-only sign-up, when on, still refuses them.
+Members who already have no sponsor are placed under it with **Place them under …** on the same card (superadmin),
+or on the server:
+
+```bash
+npm run set-default-sponsor -- khomsan --place-existing   # the username, as chosen in the app
+npm run set-default-sponsor -- --show
+```
+
+`users.sponsor_source` says how each sponsor was set (`invite`, `default`, `legacy`); staff are never placed in the tree.
 
 ## Member pages never fail silently
 

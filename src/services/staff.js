@@ -9,6 +9,7 @@ export const PERMISSIONS = Object.freeze({
   'members.manage': 'Manage members (suspend / restore)',
   'members.run_cycles': 'Add or remove member run cycles',
   'members.stars': 'Add or remove member stars',
+  'members.legacy': 'Old AURA RUN accounts: import the archive, answer requests, move old accounts',
   'withdrawals.process': 'Approve and reject withdrawals',
   'finance.view': 'View finance, commissions and reports',
   'commission.edit': 'Edit membership price and commission rates',

@@ -17,6 +17,11 @@ export const SETTING_DEFAULTS = Object.freeze({
   maintenanceMessage: 'ALLI Run is being upgraded. Please check back soon.',
   // When on, new accounts can only be created through a valid invite link.
   referralRequired: false,
+  // Username of the member every sign-up without an invite link is placed under. '' = none.
+  defaultSponsor: '',
+  // A member whose new email is an old AURA RUN account's email moves that account over themselves, at once.
+  // Off: staff review every one. Old accounts the old panel did not mark Verified always wait for staff.
+  legacyAutoClaim: true,
   withdrawalsEnabled: false,
   minWithdrawal: '10',
   withdrawalFee: '0',
@@ -159,6 +164,10 @@ export function validateSettings(cfg) {
   out.maintenanceMode = w.maintenanceMode === true;
   out.maintenanceMessage = String(w.maintenanceMessage ?? '').trim().slice(0, 300) || SETTING_DEFAULTS.maintenanceMessage;
   out.referralRequired = w.referralRequired === true;
+  const sponsor = String(w.defaultSponsor ?? '').trim();
+  if (sponsor && !/^[A-Za-z0-9_]{3,20}$/.test(sponsor)) throw new ValidationError('The default sponsor must be a username (3–20 letters, numbers and _) or empty');
+  out.defaultSponsor = sponsor;
+  out.legacyAutoClaim = w.legacyAutoClaim !== false;
   out.withdrawalsEnabled = w.withdrawalsEnabled === true;
   for (const key of ['minWithdrawal', 'withdrawalFee', 'dailyWithdrawalLimit', 'autoApproveBelow']) {
     let v;

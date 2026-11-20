@@ -1,0 +1,650 @@
+import { createHash } from 'node:crypto';
+import { isAddress } from 'ethers';
+import { withTx } from '../db.js';
+import { toUnits, fromUnits } from '../lib/money.js';
+import { post } from './ledger.js';
+import { audit } from './audit.js';
+import { currentSettings, ValidationError, SHOE_TIERS } from './settings.js';
+import { STAFF_ROLES } from './staff.js';
+import { moveSponsor } from './sponsor.js';
+
+/**
+ * Old AURA RUN accounts.
+ *
+ * The archive (legacy_members, legacy_commissions) is what the browser-console script read from the old admin panel,
+ * uploaded by staff. A member brings their old account over in one of two ways:
+ *   - their new email IS the old account's email (they proved it with the sign-in code): they confirm in the app, and
+ *     it moves at once when `legacyAutoClaim` is on and the old panel marked the account Verified; otherwise staff review;
+ *   - they used another email on the old site, often one with no inbox: they send a request with what they remember,
+ *     staff talk to them in the request's conversation (and by email to their new, verified address), find the old
+ *     account in the archive and move it.
+ * Moving (`applyLegacy`) happens once per old account and once per new account, in one transaction:
+ *   ALLI balance → users.alli_balance (an alli_entries row), USDT balance → the ledger (kind legacy_import), the shoe
+ *   tier if the old one was higher, and the sponsor tree (services/sponsor.js): the member goes back under their old
+ *   sponsor's new account, and their old direct referrals already here come back under them, but only members placed
+ *   under the default sponsor or under nobody: a sponsor chosen with an invite link is never replaced.
+ * Commission the old system paid is history only (legacy_commissions): it is already inside the USDT balance.
+ */
+
+const refuse = (statusCode, message) => Object.assign(new Error(message), { statusCode });
+const TIER_RANK = { leather: 0, silver: 1, gold: 2 };
+const MAX_LIST = 200;
+const CHUNK = 200;
+
+// ── reading the archive file ─────────────────────────────────────────────────────────────────
+
+const cleanEmail = (v) => {
+  const e = String(v ?? '').trim().toLowerCase();
+  return e.length >= 3 && e.length <= 254 && /^[^\s@]+@[^\s@]+$/.test(e) ? e : null;
+};
+
+/** A number (or numeric string) from the archive → a DECIMAL string, or null. Negative balances are refused (null). */
+export function decimalOrNull(v, { allowNegative = false } = {}) {
+  if (v === null || v === undefined || v === '') return null;
+  let s = typeof v === 'number' ? (Number.isFinite(v) ? String(v) : '') : String(v).replace(/,/g, '').trim();
+  if (/e/i.test(s)) s = Number(s).toFixed(18);
+  try {
+    const u = toUnits(s);
+    if (u < 0n && !allowNegative) return null;
+    return fromUnits(u);
+  } catch {
+    return null;
+  }
+}
+
+const intOrNull = (v) => (Number.isInteger(v) && v >= 0 ? v : Number.isFinite(Number(v)) && Number(v) >= 0 && v !== null && v !== '' ? Math.floor(Number(v)) : null);
+
+/** "2026-06-11T13:54:27" (the old panel's wall-clock time) → "2026-06-11 13:54:27", or null. */
+const dateOrNull = (v) => {
+  const m = /^(\d{4})-(\d{2})-(\d{2})(?:[T ](\d{2}):(\d{2})(?::(\d{2}))?)?/.exec(String(v ?? ''));
+  return m ? `${m[1]}-${m[2]}-${m[3]} ${m[4] ?? '00'}:${m[5] ?? '00'}:${m[6] ?? '00'}` : null;
+};
+
+const short = (v, n) => (v === null || v === undefined ? null : String(v).slice(0, n));
+const list = (v) => (Array.isArray(v) ? v.slice(0, MAX_LIST) : []);
+
+function memberRow(m) {
+  const email = cleanEmail(m?.email);
+  if (!email) return null;
+  return {
+    email,
+    aura_id: short(m.id, 40),
+    tier: short(m.tier ? String(m.tier).toUpperCase() : null, 16),
+    status: short(m.status ? String(m.status).toUpperCase() : null, 16),
+    verified: m.verified === true ? 1 : m.verified === false ? 0 : null,
+    registered_at: dateOrNull(m.registered),
+    alli_balance: decimalOrNull(m.alli),
+    usdt_balance: decimalOrNull(m.usdt),
+    referral_earned: decimalOrNull(m.referralEarned),
+    commission_count: intOrNull(m.commissionCount),
+    quests_done: intOrNull(m.questsDone),
+    stars_earned: intOrNull(m.starsEarned),
+    wallet: short(m.wallet, 64),
+    sponsor_email: cleanEmail(m.sponsorEmail),
+    direct_referrals: list(m.directReferrals).length,
+    profile: JSON.stringify({
+      directReferrals: list(m.directReferrals).map((r) => ({ email: cleanEmail(r?.email), tier: short(r?.tier, 16), commission: short(r?.commission, 8) })),
+      commissionsEarned: list(m.commissionsEarned),
+      withdrawals: list(m.withdrawals),
+      upgrades: list(m.upgrades),
+      transactions: list(m.transactions),
+      truncated: m.truncated ?? null,
+      warnings: list(m.profileWarnings),
+      profileRead: m.profileRead !== false,
+    }),
+  };
+}
+
+function commissionRow(c) {
+  const ben = cleanEmail(c?.beneficiary);
+  const src = cleanEmail(c?.source);
+  if (!ben || !src) return null;
+  const at = dateOrNull(c.at);
+  const generation = intOrNull(c.generation);
+  const percent = decimalOrNull(c.percent);
+  const amount = decimalOrNull(c.amount);
+  const status = short(c.status ? String(c.status).toUpperCase() : null, 16);
+  const row_hash = createHash('sha256').update([at, ben, src, generation, percent, amount, c.atRaw ?? ''].join('|')).digest('hex');
+  return { at, beneficiary_email: ben, source_email: src, generation: generation !== null && generation <= 255 ? generation : null, percent: percent !== null && toUnits(percent) < toUnits('100000') ? percent : null, amount, status, row_hash };
+}
+
+/**
+ * Adds an archive file (the JSON the console script downloads) to the archive. Re-importing a newer file updates each
+ * member's snapshot; commission rows already there are kept once. Old accounts already moved keep their snapshot too,
+ * so what a member was given stays explainable. Returns the counts.
+ */
+export async function importArchive(ctx, actor, archive, { fileName = null, ip = null } = {}) {
+  if (!archive || typeof archive !== 'object' || archive.format !== 'aura-archive') {
+    throw new ValidationError('That is not an AURA archive file (aura-archive-<date>.json from the console script)');
+  }
+  if (archive.version !== 1) throw new ValidationError(`This archive is version ${archive.version}; only version 1 is understood`);
+  if (!Array.isArray(archive.members)) throw new ValidationError('The archive has no members list');
+
+  const rows = [];
+  const skipped = [];
+  const seen = new Set();
+  for (const m of archive.members) {
+    const r = memberRow(m);
+    if (!r) { skipped.push(String(m?.email ?? '(no email)').slice(0, 80)); continue; }
+    if (seen.has(r.email)) continue;
+    seen.add(r.email);
+    rows.push(r);
+  }
+  const commissions = (Array.isArray(archive.commissions) ? archive.commissions : []).map(commissionRow).filter(Boolean);
+
+  const counts = await withTx(ctx.db, async (conn) => {
+    const [imp] = await conn.query(
+      'INSERT INTO legacy_imports (created_by, file_name, source, captured_at) VALUES (?, ?, ?, ?)',
+      [actor?.id ?? null, short(fileName, 200), short(archive.source, 200), dateOrNull(archive.capturedAt)],
+    );
+    const importId = imp.insertId;
+    let added = 0;
+    let updated = 0;
+    let keptClaimed = 0;
+    for (let i = 0; i < rows.length; i += CHUNK) {
+      const chunk = rows.slice(i, i + CHUNK);
+      const [existing] = await conn.query('SELECT email, claimed_user_id FROM legacy_members WHERE email IN (?)', [chunk.map((r) => r.email)]);
+      const known = new Map(existing.map((e) => [e.email.toLowerCase(), e]));
+      const fresh = chunk.filter((r) => !known.has(r.email) || !known.get(r.email).claimed_user_id);
+      keptClaimed += chunk.length - fresh.length;
+      added += fresh.filter((r) => !known.has(r.email)).length;
+      updated += fresh.filter((r) => known.has(r.email)).length;
+      if (!fresh.length) continue;
+      const cols = Object.keys(fresh[0]);
+      await conn.query(
+        `INSERT INTO legacy_members (${cols.join(', ')}, import_id) VALUES ?
+         ON DUPLICATE KEY UPDATE ${cols.filter((c) => c !== 'email').map((c) => `${c} = VALUES(${c})`).join(', ')}, import_id = VALUES(import_id)`,
+        [fresh.map((r) => [...cols.map((c) => r[c]), importId])],
+      );
+    }
+    let commissionsAdded = 0;
+    for (let i = 0; i < commissions.length; i += CHUNK) {
+      const chunk = commissions.slice(i, i + CHUNK);
+      const cols = Object.keys(chunk[0]);
+      const [res] = await conn.query(
+        `INSERT IGNORE INTO legacy_commissions (${cols.join(', ')}, import_id) VALUES ?`,
+        [chunk.map((r) => [...cols.map((c) => r[c]), importId])],
+      );
+      commissionsAdded += res.affectedRows;
+    }
+    const result = {
+      importId, members: rows.length, added, updated, keptClaimed, skipped: skipped.length, skippedEmails: skipped.slice(0, 50),
+      commissions: commissions.length, commissionsAdded, fileCounts: archive.counts ?? null,
+      fileChecks: archive.checks ? { noProfile: list(archive.checks.noProfile).length, sponsorMismatch: list(archive.checks.sponsorNotInSponsorsReferralList).length, problems: list(archive.checks.problems).length } : null,
+    };
+    await conn.query('UPDATE legacy_imports SET counts = ? WHERE id = ?', [JSON.stringify(result), importId]);
+    return result;
+  });
+  await audit(ctx.db, { actorId: actor?.id ?? null, ip, action: 'legacy.import', details: { ...counts, skippedEmails: undefined, fileName } });
+  return counts;
+}
+
+// ── shapes ────────────────────────────────────────────────────────────────────────────────────
+
+const num = (v) => (v === null || v === undefined ? null : fromUnits(toUnits(v)));
+const parseJson = (v) => (typeof v === 'string' ? JSON.parse(v) : v);
+
+/** What a member is shown about an old account (their own, by email): no ids, no other members' emails. */
+function memberView(l) {
+  return {
+    email: l.email,
+    tier: l.tier,
+    registeredAt: l.registered_at,
+    alli: num(l.alli_balance) ?? '0',
+    usdt: num(l.usdt_balance) ?? '0',
+    referralEarned: num(l.referral_earned),
+    questsDone: l.quests_done,
+    directReferrals: l.direct_referrals,
+  };
+}
+
+function staffView(l) {
+  return {
+    id: l.id, email: l.email, auraId: l.aura_id, tier: l.tier, status: l.status, verified: l.verified === null ? null : !!l.verified,
+    registeredAt: l.registered_at, alli: num(l.alli_balance), usdt: num(l.usdt_balance), referralEarned: num(l.referral_earned),
+    commissionCount: l.commission_count, questsDone: l.quests_done, starsEarned: l.stars_earned, wallet: l.wallet,
+    sponsorEmail: l.sponsor_email, directReferrals: l.direct_referrals, claimedUserId: l.claimed_user_id, claimedAt: l.claimed_at,
+    claimedBy: l.claimed_email ?? null,
+  };
+}
+
+// ── what moving an old account would do ───────────────────────────────────────────────────────
+
+/** The new account of the person who had old account `email`: the one it was moved to, or the one with the same email. */
+async function newAccountFor(conn, email) {
+  const [[byClaim]] = await conn.query(
+    'SELECT u.id, u.username, u.email, u.role, u.sponsor_id, u.sponsor_source FROM legacy_members l JOIN users u ON u.id = l.claimed_user_id WHERE l.email = ?',
+    [email],
+  );
+  if (byClaim) return byClaim;
+  const [[byEmail]] = await conn.query('SELECT id, username, email, role, sponsor_id, sponsor_source FROM users WHERE email = ?', [email]);
+  return byEmail ?? null;
+}
+
+/** Whether a member's sponsor may be replaced by their old one: only no sponsor, or the default sponsor's placement. */
+const movable = (u) => !STAFF_ROLES.includes(u.role) && (!u.sponsor_id || u.sponsor_source === 'default');
+
+/**
+ * The plan for moving old account `legacy` to member `user`: balances, tier, sponsor, downline. Read-only.
+ */
+export async function planApply(conn, user, legacy) {
+  const plan = {
+    alli: num(legacy.alli_balance) ?? '0',
+    usdt: num(legacy.usdt_balance) ?? '0',
+    tier: null,
+    sponsor: null,
+    sponsorNote: null,
+    downline: [],
+    downlineSkipped: [],
+  };
+  const oldTier = String(legacy.tier ?? '').toLowerCase();
+  if (SHOE_TIERS.includes(oldTier) && TIER_RANK[oldTier] > TIER_RANK[user.shoe_tier ?? 'leather']) plan.tier = { from: user.shoe_tier, to: oldTier };
+
+  if (legacy.sponsor_email) {
+    const s = await newAccountFor(conn, legacy.sponsor_email);
+    if (!s) plan.sponsorNote = `Their old sponsor (${legacy.sponsor_email}) has no ALLI account yet. When that person moves their old account over, this member comes back under them.`;
+    else if (Number(s.id) === Number(user.sponsor_id)) plan.sponsorNote = 'Already under their old sponsor.';
+    else if (!movable(user)) plan.sponsorNote = 'They joined with an invite link, so their sponsor stays as it is.';
+    else plan.sponsor = { id: s.id, username: s.username, email: s.email, oldEmail: legacy.sponsor_email };
+  } else {
+    plan.sponsorNote = 'The old account had no sponsor.';
+  }
+
+  const profile = parseJson(legacy.profile) ?? {};
+  const [kids] = await conn.query('SELECT email FROM legacy_members WHERE sponsor_email = ?', [legacy.email]);
+  const childEmails = new Set([...kids.map((k) => k.email.toLowerCase()), ...(profile.directReferrals ?? []).map((r) => r.email).filter(Boolean)]);
+  for (const email of childEmails) {
+    const c = await newAccountFor(conn, email);
+    if (!c || Number(c.id) === Number(user.id)) continue;
+    const item = { id: c.id, username: c.username, email: c.email, oldEmail: email };
+    if (Number(c.sponsor_id) === Number(user.id)) continue;
+    if (movable(c)) plan.downline.push(item);
+    else plan.downlineSkipped.push({ ...item, why: STAFF_ROLES.includes(c.role) ? 'staff' : 'joined with an invite link' });
+  }
+  return plan;
+}
+
+/**
+ * Moves old account `legacyId` to member `userId`, once. `options` turn parts off: { balances, tier, sponsor, downline }
+ * (all on by default). `actor` is the staff member, or null when the member moved their own (verified email match).
+ * Returns { applied, legacy }.
+ */
+export async function applyLegacy(ctx, actor, { userId, legacyId, requestId = null, options = {}, note = null, ip = null }) {
+  const want = { balances: true, tier: true, sponsor: true, downline: true, ...options };
+  const result = await withTx(ctx.db, async (conn) => {
+    const [[user]] = await conn.query('SELECT * FROM users WHERE id = ? FOR UPDATE', [userId]);
+    if (!user) throw refuse(404, 'Member not found');
+    if (STAFF_ROLES.includes(user.role)) throw new ValidationError('Old accounts move to member accounts, not staff accounts');
+    const [[legacy]] = await conn.query('SELECT * FROM legacy_members WHERE id = ? FOR UPDATE', [legacyId]);
+    if (!legacy) throw refuse(404, 'That old account is not in the archive');
+    if (legacy.claimed_user_id) {
+      throw refuse(409, Number(legacy.claimed_user_id) === Number(userId) ? 'This old account was already moved to this member' : 'This old account was already moved to another member');
+    }
+    const [[already]] = await conn.query('SELECT email FROM legacy_members WHERE claimed_user_id = ?', [userId]);
+    if (already) throw refuse(409, `This member already has an old account (${already.email}) moved over`);
+
+    const plan = await planApply(conn, user, legacy);
+    const applied = { legacyEmail: legacy.email, alli: '0', usdt: '0', tier: null, sponsor: null, downline: [], notes: [] };
+    const reason = `Old AURA RUN account ${legacy.email}`;
+
+    if (want.balances) {
+      const alli = toUnits(plan.alli);
+      if (alli > 0n) {
+        const after = toUnits(user.alli_balance) + alli;
+        await conn.query('UPDATE users SET alli_balance = ? WHERE id = ?', [fromUnits(after), userId]);
+        await conn.query(
+          "INSERT INTO alli_entries (user_id, kind, amount, balance_after, idempotency_key) VALUES (?, 'legacy_import', ?, ?, ?)",
+          [userId, fromUnits(alli), fromUnits(after), `legacy:${legacy.id}`],
+        );
+        applied.alli = fromUnits(alli);
+      }
+      const usdt = toUnits(plan.usdt);
+      if (usdt > 0n) {
+        await post(conn, { userId, amount: usdt, kind: 'legacy_import', refType: 'legacy_member', refId: legacy.id });
+        applied.usdt = fromUnits(usdt);
+      }
+    }
+    if (want.tier && plan.tier) {
+      await conn.query('UPDATE users SET shoe_tier = ? WHERE id = ?', [plan.tier.to, userId]);
+      applied.tier = plan.tier;
+    }
+    if (want.sponsor && plan.sponsor) {
+      const moved = await moveSponsor(conn, { userId, toSponsorId: plan.sponsor.id, source: 'legacy', reason, actorId: actor?.id ?? null, legacyMemberId: legacy.id });
+      if (moved) applied.sponsor = { username: plan.sponsor.username, oldEmail: plan.sponsor.oldEmail };
+      else applied.notes.push('Sponsor not changed: it would have made a loop in the tree.');
+    } else if (plan.sponsorNote) {
+      applied.notes.push(plan.sponsorNote);
+    }
+    if (want.downline) {
+      for (const c of plan.downline) {
+        const moved = await moveSponsor(conn, { userId: c.id, toSponsorId: userId, source: 'legacy', reason: `Old AURA RUN sponsor ${legacy.email}`, actorId: actor?.id ?? null, legacyMemberId: legacy.id });
+        if (moved) applied.downline.push({ username: c.username, oldEmail: c.oldEmail });
+      }
+    }
+
+    await conn.query(
+      'UPDATE legacy_members SET claimed_user_id = ?, claimed_at = UTC_TIMESTAMP(), claim_request_id = ? WHERE id = ?',
+      [userId, requestId, legacy.id],
+    );
+    await conn.query('UPDATE users SET legacy = 1, legacy_prompted_at = COALESCE(legacy_prompted_at, UTC_TIMESTAMP()) WHERE id = ?', [userId]);
+    if (requestId) {
+      await conn.query(
+        `UPDATE legacy_requests SET status = 'approved', legacy_member_id = ?, applied = ?, decided_by = ?, decided_at = UTC_TIMESTAMP(),
+                decision_note = ?, member_unread = 1, staff_unread = 0 WHERE id = ?`,
+        [legacy.id, JSON.stringify(applied), actor?.id ?? null, short(note, 500), requestId],
+      );
+      await conn.query("INSERT INTO legacy_request_messages (request_id, author, body) VALUES (?, 'system', ?)", [requestId, describeApplied(applied)]);
+    }
+    await audit(conn, {
+      actorId: actor?.id ?? userId, ip, action: 'legacy.apply',
+      details: { userId, legacyId: legacy.id, legacyEmail: legacy.email, requestId, self: !actor, options: want, applied, note },
+    });
+    return { applied, legacy };
+  });
+  const [[u]] = await ctx.db.query('SELECT email FROM users WHERE id = ?', [userId]);
+  await notify(ctx, u?.email, 'Your AURA RUN progress is in ALLI Run', `${describeApplied(result.applied)}\n\nOpen ALLI Run to see it.`);
+  return { applied: result.applied, legacyId: result.legacy.id };
+}
+
+function describeApplied(a) {
+  const parts = [];
+  if (toUnits(a.alli) > 0n) parts.push(`${Number(a.alli).toLocaleString('en-US', { maximumFractionDigits: 8 })} ALLI`);
+  if (toUnits(a.usdt) > 0n) parts.push(`${Number(a.usdt).toLocaleString('en-US', { maximumFractionDigits: 8 })} USDT`);
+  const lines = [`Your old AURA RUN account (${a.legacyEmail}) has been moved to this account.`];
+  lines.push(parts.length ? `Added: ${parts.join(' and ')}.` : 'It had no balance to add.');
+  if (a.tier) lines.push(`Shoe: ${a.tier.to[0].toUpperCase()}${a.tier.to.slice(1)}.`);
+  if (a.sponsor) lines.push(`You are back under your old sponsor${a.sponsor.username ? ` @${a.sponsor.username}` : ''}.`);
+  if (a.downline.length) lines.push(`${a.downline.length} member${a.downline.length === 1 ? '' : 's'} from your old team ${a.downline.length === 1 ? 'is' : 'are'} back in your team.`);
+  return lines.join('\n');
+}
+
+async function notify(ctx, to, subject, text) {
+  if (!to) return;
+  try {
+    await ctx.mailer.send({ to, subject, text });
+  } catch (err) {
+    ctx.log?.warn({ err: err.message }, 'legacy notice email failed');
+  }
+}
+
+// ── the member's side ─────────────────────────────────────────────────────────────────────────
+
+async function requestView(db, r) {
+  const [msgs] = await db.query('SELECT id, author, body, created_at FROM legacy_request_messages WHERE request_id = ? ORDER BY id', [r.id]);
+  return {
+    id: r.id, kind: r.kind, status: r.status, oldEmail: r.old_email, oldWallet: r.old_wallet, oldSponsor: r.old_sponsor,
+    contact: r.contact, details: r.details, createdAt: r.created_at, updatedAt: r.updated_at, decisionNote: r.decision_note,
+    unread: !!r.member_unread, applied: parseJson(r.applied),
+    messages: msgs.map((m) => ({ id: m.id, author: m.author, body: m.body, createdAt: m.created_at })),
+  };
+}
+
+/** Everything the app needs for the onboarding step and the account screen. */
+export async function memberLegacyStatus(db, user) {
+  const { config } = await currentSettings(db);
+  const [[claimed]] = await db.query('SELECT * FROM legacy_members WHERE claimed_user_id = ?', [user.id]);
+  const [[match]] = claimed ? [[null]] : await db.query('SELECT * FROM legacy_members WHERE email = ? AND claimed_user_id IS NULL', [user.email]);
+  const [[req]] = await db.query('SELECT * FROM legacy_requests WHERE user_id = ? ORDER BY id DESC LIMIT 1', [user.id]);
+  return {
+    prompt: !user.legacy_prompted_at && !STAFF_ROLES.includes(user.role) && !claimed,
+    match: match ? { ...memberView(match), movesNow: config.legacyAutoClaim && match.verified !== 0 } : null,
+    claimed: claimed ? { ...memberView(claimed), movedAt: claimed.claimed_at } : null,
+    request: req ? await requestView(db, req) : null,
+  };
+}
+
+export async function dismissLegacyPrompt(db, userId) {
+  await db.query('UPDATE users SET legacy_prompted_at = COALESCE(legacy_prompted_at, UTC_TIMESTAMP()) WHERE id = ?', [userId]);
+}
+
+/**
+ * The member confirms the old account with their own (verified) email is theirs. Moves it at once when allowed,
+ * otherwise opens a request for staff. Returns the member's status.
+ */
+export async function claimByEmail(ctx, user, { ip = null } = {}) {
+  const { config } = await currentSettings(ctx.db);
+  const opened = await withTx(ctx.db, async (conn) => {
+    await conn.query('SELECT id FROM users WHERE id = ? FOR UPDATE', [user.id]);
+    const [[legacy]] = await conn.query('SELECT * FROM legacy_members WHERE email = ? AND claimed_user_id IS NULL FOR UPDATE', [user.email]);
+    if (!legacy) throw refuse(404, 'There is no old AURA RUN account with your email to move');
+    const [[open]] = await conn.query("SELECT id FROM legacy_requests WHERE user_id = ? AND status IN ('open','needs_info') FOR UPDATE", [user.id]);
+    if (open) return { requestId: open.id, legacyId: legacy.id, verified: legacy.verified, existing: true };
+    const [res] = await conn.query(
+      "INSERT INTO legacy_requests (user_id, kind, old_email, legacy_member_id) VALUES (?, 'email_match', ?, ?)",
+      [user.id, legacy.email, legacy.id],
+    );
+    await conn.query('UPDATE users SET legacy_prompted_at = COALESCE(legacy_prompted_at, UTC_TIMESTAMP()) WHERE id = ?', [user.id]);
+    return { requestId: res.insertId, legacyId: legacy.id, verified: legacy.verified, existing: false };
+  });
+  if (config.legacyAutoClaim && opened.verified !== 0) {
+    await applyLegacy(ctx, null, { userId: user.id, legacyId: opened.legacyId, requestId: opened.requestId, note: 'Moved by the member: same email', ip });
+  } else if (!opened.existing) {
+    await ctx.db.query(
+      "INSERT INTO legacy_request_messages (request_id, author, body) VALUES (?, 'system', ?)",
+      [opened.requestId, 'Thank you. Our team will check your old account and move it over. We will write here and to your email.'],
+    );
+    await audit(ctx.db, { actorId: user.id, ip, action: 'legacy.request', details: { requestId: opened.requestId, kind: 'email_match' } });
+  }
+  const [[fresh]] = await ctx.db.query('SELECT * FROM users WHERE id = ?', [user.id]);
+  return memberLegacyStatus(ctx.db, fresh);
+}
+
+const field = (v, max, label) => {
+  const s = String(v ?? '').trim();
+  if (s.length > max) throw new ValidationError(`${label} must be at most ${max} characters`);
+  return s || null;
+};
+
+/** A member asks staff to find and move their old account (usually: they used another email on the old site). */
+export async function createLegacyRequest(ctx, user, body, { ip = null } = {}) {
+  const oldEmail = field(body?.oldEmail, 254, 'The old email');
+  const oldWallet = field(body?.oldWallet, 64, 'The old wallet');
+  const oldSponsor = field(body?.oldSponsor, 254, 'The sponsor');
+  const contact = field(body?.contact, 200, 'The contact');
+  const details = field(body?.details, 2000, 'The details');
+  if (!oldEmail && !oldWallet) throw new ValidationError('Give the email you used on AURA RUN, or your old wallet address');
+  if (oldEmail && !/^[^\s@]+@[^\s@]+$/.test(oldEmail)) throw new ValidationError('That old email does not look like an email address');
+  if (oldWallet && !isAddress(oldWallet)) throw new ValidationError('That is not a wallet address (0x… 42 characters)');
+  if (!contact) throw new ValidationError('Give a phone number or LINE ID so our team can reach you');
+
+  const id = await withTx(ctx.db, async (conn) => {
+    await conn.query('SELECT id FROM users WHERE id = ? FOR UPDATE', [user.id]);
+    const [[claimed]] = await conn.query('SELECT email FROM legacy_members WHERE claimed_user_id = ?', [user.id]);
+    if (claimed) throw refuse(409, 'Your old AURA RUN account has already been moved to this account');
+    const [[open]] = await conn.query("SELECT id FROM legacy_requests WHERE user_id = ? AND status IN ('open','needs_info')", [user.id]);
+    if (open) throw refuse(409, 'You already have a request open. Add to it below.');
+    const [res] = await conn.query(
+      `INSERT INTO legacy_requests (user_id, kind, old_email, old_wallet, old_sponsor, contact, details)
+       VALUES (?, 'manual', ?, ?, ?, ?, ?)`,
+      [user.id, oldEmail?.toLowerCase() ?? null, oldWallet, oldSponsor?.toLowerCase() ?? null, contact, details],
+    );
+    await conn.query(
+      "INSERT INTO legacy_request_messages (request_id, author, body) VALUES (?, 'system', ?)",
+      [res.insertId, 'Thank you. Our team will look for your old account and may ask you a few questions here to confirm it is yours. We will also email you.'],
+    );
+    await conn.query('UPDATE users SET legacy_prompted_at = COALESCE(legacy_prompted_at, UTC_TIMESTAMP()) WHERE id = ?', [user.id]);
+    return res.insertId;
+  });
+  await audit(ctx.db, { actorId: user.id, ip, action: 'legacy.request', details: { requestId: id, kind: 'manual' } });
+  const [[fresh]] = await ctx.db.query('SELECT * FROM users WHERE id = ?', [user.id]);
+  return memberLegacyStatus(ctx.db, fresh);
+}
+
+/** The member answers in their request's conversation. A request waiting for them goes back to staff. */
+export async function memberLegacyMessage(ctx, user, requestId, body) {
+  const text = field(body, 2000, 'The message');
+  if (!text) throw new ValidationError('Write a message');
+  await withTx(ctx.db, async (conn) => {
+    const [[r]] = await conn.query('SELECT id, status FROM legacy_requests WHERE id = ? AND user_id = ? FOR UPDATE', [requestId, user.id]);
+    if (!r) throw refuse(404, 'Request not found');
+    if (!['open', 'needs_info'].includes(r.status)) throw new ValidationError('This request is closed. Start a new one if you need to.');
+    await conn.query("INSERT INTO legacy_request_messages (request_id, author, body) VALUES (?, 'member', ?)", [r.id, text]);
+    await conn.query("UPDATE legacy_requests SET status = 'open', staff_unread = 1, member_unread = 0 WHERE id = ?", [r.id]);
+  });
+  return memberLegacyStatus(ctx.db, user);
+}
+
+export async function markLegacyRead(db, userId) {
+  await db.query('UPDATE legacy_requests SET member_unread = 0 WHERE user_id = ?', [userId]);
+}
+
+// ── the back office ───────────────────────────────────────────────────────────────────────────
+
+const like = (s) => `%${String(s).replace(/[%_\\]/g, '\\$&')}%`;
+const PAGE = 50;
+
+export async function legacyOverview(db) {
+  const [[a]] = await db.query(
+    `SELECT COUNT(*) AS members, SUM(claimed_user_id IS NOT NULL) AS claimed, COALESCE(SUM(alli_balance),0) AS alli,
+            COALESCE(SUM(usdt_balance),0) AS usdt FROM legacy_members`,
+  );
+  const [[c]] = await db.query('SELECT COUNT(*) AS commissions FROM legacy_commissions');
+  const [[r]] = await db.query(
+    `SELECT SUM(status = 'open') AS open, SUM(status = 'needs_info') AS needsInfo, SUM(status IN ('open','needs_info') AND staff_unread = 1) AS unread
+       FROM legacy_requests`,
+  );
+  const [imports] = await db.query(
+    'SELECT i.id, i.file_name, i.source, i.captured_at, i.counts, i.created_at, u.email AS created_by FROM legacy_imports i LEFT JOIN users u ON u.id = i.created_by ORDER BY i.id DESC LIMIT 10',
+  );
+  return {
+    archive: { members: Number(a.members), claimed: Number(a.claimed ?? 0), alli: num(a.alli), usdt: num(a.usdt), commissions: Number(c.commissions) },
+    requests: { open: Number(r.open ?? 0), needsInfo: Number(r.needsInfo ?? 0), unread: Number(r.unread ?? 0) },
+    imports: imports.map((i) => ({ ...i, counts: parseJson(i.counts) })),
+  };
+}
+
+export async function searchArchive(db, { q = '', claimed = '', page = 1 } = {}) {
+  const where = ['1=1'];
+  const args = [];
+  const s = String(q).trim();
+  if (s) {
+    where.push('(l.email LIKE ? OR l.wallet LIKE ? OR l.sponsor_email LIKE ? OR l.aura_id = ?)');
+    args.push(like(s), like(s), like(s), s);
+  }
+  if (claimed === 'yes') where.push('l.claimed_user_id IS NOT NULL');
+  if (claimed === 'no') where.push('l.claimed_user_id IS NULL');
+  const p = Math.max(1, Number.parseInt(page, 10) || 1);
+  const [[{ total }]] = await db.query(`SELECT COUNT(*) AS total FROM legacy_members l WHERE ${where.join(' AND ')}`, args);
+  const [rows] = await db.query(
+    `SELECT l.*, u.email AS claimed_email FROM legacy_members l LEFT JOIN users u ON u.id = l.claimed_user_id
+      WHERE ${where.join(' AND ')} ORDER BY l.alli_balance IS NULL, l.alli_balance DESC, l.id LIMIT ? OFFSET ?`,
+    [...args, PAGE, (p - 1) * PAGE],
+  );
+  return { rows: rows.map(staffView), total: Number(total), page: p, pageSize: PAGE };
+}
+
+export async function archiveMember(db, id) {
+  const [[l]] = await db.query('SELECT l.*, u.email AS claimed_email FROM legacy_members l LEFT JOIN users u ON u.id = l.claimed_user_id WHERE l.id = ?', [id]);
+  if (!l) throw refuse(404, 'Not in the archive');
+  const [earned] = await db.query('SELECT at, source_email, generation, percent, amount, status FROM legacy_commissions WHERE beneficiary_email = ? ORDER BY at DESC LIMIT 500', [l.email]);
+  const [paid] = await db.query('SELECT at, beneficiary_email, generation, percent, amount, status FROM legacy_commissions WHERE source_email = ? ORDER BY at DESC LIMIT 100', [l.email]);
+  const [team] = await db.query('SELECT id, email, tier, alli_balance, claimed_user_id FROM legacy_members WHERE sponsor_email = ? ORDER BY id', [l.email]);
+  return {
+    member: staffView(l),
+    profile: parseJson(l.profile),
+    commissionsEarned: earned,
+    commissionsFromThem: paid,
+    team: team.map((t) => ({ id: t.id, email: t.email, tier: t.tier, alli: num(t.alli_balance), moved: !!t.claimed_user_id })),
+  };
+}
+
+export async function listRequests(db, { status = 'active', q = '', page = 1 } = {}) {
+  const where = [];
+  const args = [];
+  if (status === 'active') where.push("r.status IN ('open','needs_info')");
+  else if (['open', 'needs_info', 'approved', 'rejected'].includes(status)) { where.push('r.status = ?'); args.push(status); }
+  const s = String(q).trim();
+  if (s) { where.push('(u.email LIKE ? OR u.username LIKE ? OR r.old_email LIKE ? OR r.old_wallet LIKE ? OR r.contact LIKE ?)'); args.push(like(s), like(s), like(s), like(s), like(s)); }
+  const w = where.length ? `WHERE ${where.join(' AND ')}` : '';
+  const p = Math.max(1, Number.parseInt(page, 10) || 1);
+  const [[{ total }]] = await db.query(`SELECT COUNT(*) AS total FROM legacy_requests r JOIN users u ON u.id = r.user_id ${w}`, args);
+  const [rows] = await db.query(
+    `SELECT r.id, r.kind, r.status, r.old_email, r.old_wallet, r.contact, r.staff_unread, r.created_at, r.updated_at,
+            u.id AS user_id, u.email, u.username, l.email AS legacy_email
+       FROM legacy_requests r JOIN users u ON u.id = r.user_id LEFT JOIN legacy_members l ON l.id = r.legacy_member_id
+       ${w} ORDER BY r.staff_unread DESC, r.updated_at DESC LIMIT ? OFFSET ?`,
+    [...args, PAGE, (p - 1) * PAGE],
+  );
+  return { rows, total: Number(total), page: p, pageSize: PAGE };
+}
+
+/** One request with the member, the conversation, and the old accounts that might be theirs. */
+export async function getRequest(db, id) {
+  const [[r]] = await db.query('SELECT * FROM legacy_requests WHERE id = ?', [id]);
+  if (!r) throw refuse(404, 'Request not found');
+  await db.query('UPDATE legacy_requests SET staff_unread = 0 WHERE id = ?', [id]);
+  const [[u]] = await db.query(
+    `SELECT u.id, u.email, u.username, u.created_at, u.shoe_tier, u.alli_balance, u.sponsor_source, s.username AS sponsor, b.available AS balance
+       FROM users u LEFT JOIN users s ON s.id = u.sponsor_id LEFT JOIN balances b ON b.user_id = u.id WHERE u.id = ?`, [r.user_id],
+  );
+  const [msgs] = await db.query(
+    `SELECT m.id, m.author, m.body, m.created_at, COALESCE(s.display_name, s.email) AS staff
+       FROM legacy_request_messages m LEFT JOIN users s ON s.id = m.staff_id WHERE m.request_id = ? ORDER BY m.id`, [id],
+  );
+  // Candidates: by the old email, the old wallet, the member's new email, and the sponsor they named.
+  const keys = [r.old_email, u.email].filter(Boolean);
+  const [cands] = await db.query(
+    `SELECT l.*, u2.email AS claimed_email FROM legacy_members l LEFT JOIN users u2 ON u2.id = l.claimed_user_id
+      WHERE l.id = ? OR l.email IN (?) OR (? IS NOT NULL AND l.wallet = ?) OR (? IS NOT NULL AND l.sponsor_email = ?)
+      ORDER BY (l.email IN (?)) DESC, l.alli_balance DESC LIMIT 30`,
+    [r.legacy_member_id ?? 0, keys.length ? keys : [''], r.old_wallet, r.old_wallet, r.old_sponsor, r.old_sponsor, keys.length ? keys : ['']],
+  );
+  return {
+    request: { ...r, applied: parseJson(r.applied) },
+    member: { ...u, alli_balance: num(u.alli_balance), balance: num(u.balance) },
+    messages: msgs,
+    candidates: cands.map(staffView),
+  };
+}
+
+/** Staff write to the member (a question, or the information they need). `needsInfo` waits for the member's answer. */
+export async function staffLegacyMessage(ctx, actor, id, { body, needsInfo = true, ip = null }) {
+  const text = field(body, 2000, 'The message');
+  if (!text) throw new ValidationError('Write a message');
+  const email = await withTx(ctx.db, async (conn) => {
+    const [[r]] = await conn.query('SELECT r.id, r.status, u.email FROM legacy_requests r JOIN users u ON u.id = r.user_id WHERE r.id = ? FOR UPDATE', [id]);
+    if (!r) throw refuse(404, 'Request not found');
+    if (!['open', 'needs_info'].includes(r.status)) throw new ValidationError('This request is closed');
+    await conn.query("INSERT INTO legacy_request_messages (request_id, author, staff_id, body) VALUES (?, 'staff', ?, ?)", [id, actor.id, text]);
+    await conn.query('UPDATE legacy_requests SET status = ?, member_unread = 1, staff_unread = 0 WHERE id = ?', [needsInfo ? 'needs_info' : 'open', id]);
+    return r.email;
+  });
+  await audit(ctx.db, { actorId: actor.id, ip, action: 'legacy.message', details: { requestId: id, needsInfo } });
+  await notify(ctx, email, 'ALLI Run: about your old AURA RUN account',
+    `Our team wrote about your old AURA RUN account:\n\n${text}\n\nTo answer, open ALLI Run → Account → Old AURA RUN account.`);
+  return { ok: true };
+}
+
+export async function rejectRequest(ctx, actor, id, { reason, ip = null }) {
+  const text = field(reason, 500, 'The reason');
+  if (!text) throw new ValidationError('Give the reason the member will see');
+  const email = await withTx(ctx.db, async (conn) => {
+    const [[r]] = await conn.query('SELECT r.id, r.status, u.email FROM legacy_requests r JOIN users u ON u.id = r.user_id WHERE r.id = ? FOR UPDATE', [id]);
+    if (!r) throw refuse(404, 'Request not found');
+    if (!['open', 'needs_info'].includes(r.status)) throw new ValidationError('This request is already closed');
+    await conn.query(
+      "UPDATE legacy_requests SET status = 'rejected', decided_by = ?, decided_at = UTC_TIMESTAMP(), decision_note = ?, member_unread = 1, staff_unread = 0 WHERE id = ?",
+      [actor.id, text, id],
+    );
+    await conn.query("INSERT INTO legacy_request_messages (request_id, author, staff_id, body) VALUES (?, 'staff', ?, ?)", [id, actor.id, `We could not move an old account to yours: ${text}`]);
+    return r.email;
+  });
+  await audit(ctx.db, { actorId: actor.id, ip, action: 'legacy.reject', details: { requestId: id, reason: text } });
+  await notify(ctx, email, 'ALLI Run: about your old AURA RUN account', `We could not move an old AURA RUN account to yours:\n\n${text}\n\nYou can start a new request in ALLI Run → Account → Old AURA RUN account.`);
+  return { ok: true };
+}
+
+/** The plan for a request and an archive record, for the confirm dialog. */
+export async function previewApply(db, { userId, legacyId }) {
+  const [[user]] = await db.query('SELECT * FROM users WHERE id = ?', [userId]);
+  if (!user) throw refuse(404, 'Member not found');
+  const [[legacy]] = await db.query('SELECT * FROM legacy_members WHERE id = ?', [legacyId]);
+  if (!legacy) throw refuse(404, 'Not in the archive');
+  const [[already]] = await db.query('SELECT email FROM legacy_members WHERE claimed_user_id = ?', [userId]);
+  return {
+    member: { id: user.id, email: user.email, username: user.username },
+    legacy: staffView(legacy),
+    blocked: legacy.claimed_user_id ? 'This old account was already moved' : already ? `This member already has ${already.email} moved over` : null,
+    plan: await planApply(db, user, legacy),
+  };
+}
