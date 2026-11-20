@@ -14,7 +14,7 @@ import fs from 'node:fs';
 import { parseEnv } from 'node:util';
 import {
   Contract, ContractFactory, HDNodeWallet, JsonRpcProvider, NonceManager, Wallet, formatEther, formatUnits, getAddress, id,
-  isAddress, parseEther, parseUnits,
+  ZeroAddress, isAddress, parseEther, parseUnits, zeroPadValue,
 } from 'ethers';
 import { loadConfig } from '../src/config.js';
 
@@ -129,18 +129,28 @@ const commands = {
     const head = await p.getBlockNumber();
     line(true, `latest block ${head}`);
     const chunk = cfg.chain.blockChunk;
+    const pay = readEnvFile('.env.payout');
+    // The same query the deposit watcher makes: one token's transfers to a few addresses. (Asking for every transfer
+    // on the chain is refused by most providers, though the watcher never asks for that.)
+    const probeTo = pay.PAYOUT_PRIVATE_KEY ? new Wallet(pay.PAYOUT_PRIVATE_KEY).address : ZeroAddress;
     try {
-      await p.getLogs({ fromBlock: Math.max(0, head - chunk), toBlock: head, topics: [id('Transfer(address,address,uint256)')] });
+      await p.getLogs({
+        address: process.env.USDT_ADDRESS && isAddress(process.env.USDT_ADDRESS) ? process.env.USDT_ADDRESS : probeTo,
+        fromBlock: Math.max(0, head - chunk), toBlock: head,
+        topics: [id('Transfer(address,address,uint256)'), null, [zeroPadValue(probeTo, 32)]],
+      });
       line(true, `eth_getLogs over ${chunk} blocks works (DEPOSIT_BLOCK_CHUNK)`);
     } catch (e) {
-      line(false, `eth_getLogs over ${chunk} blocks failed: ${e.shortMessage || e.message}. Try DEPOSIT_BLOCK_CHUNK=100 in .env, or another RPC.`);
+      const why = e.info?.error?.message || e.error?.message || e.shortMessage || e.message;
+      line(false, `eth_getLogs over ${chunk} blocks failed: ${why}. Try DEPOSIT_BLOCK_CHUNK=100 in .env, or another RPC.`);
     }
-    const pay = readEnvFile('.env.payout');
     line(Boolean(pay.PAYOUT_PRIVATE_KEY), '.env.payout has PAYOUT_PRIVATE_KEY');
     if (pay.DEPOSIT_MNEMONIC) {
       let x = '';
       try { x = HDNodeWallet.fromPhrase(pay.DEPOSIT_MNEMONIC, undefined, "m/44'/60'/0'").neuter().extendedKey; } catch { /* bad seed */ }
-      line(x && x === process.env.DEPOSIT_XPUB, 'deposit seed in .env.payout matches DEPOSIT_XPUB in .env');
+      line(x && x === process.env.DEPOSIT_XPUB, x === process.env.DEPOSIT_XPUB
+        ? 'deposit seed in .env.payout matches DEPOSIT_XPUB in .env'
+        : `DEPOSIT_XPUB in .env must be the one the seed gives. Put this line in .env (replacing any other DEPOSIT_XPUB):\n       DEPOSIT_XPUB=${x}`);
     } else line(false, '.env.payout has DEPOSIT_MNEMONIC');
     line(Boolean(readEnvFile('.env.tester').TESTER_PRIVATE_KEY), '.env.tester has TESTER_PRIVATE_KEY');
     const isTestToken = process.env.USDT_ADDRESS && cfg.chain.usdtAddress.toLowerCase() !== MAINNET_USDT.toLowerCase()
