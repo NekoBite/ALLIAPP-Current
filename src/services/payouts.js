@@ -1,6 +1,7 @@
 import { withTx } from '../db.js';
 import { toUnits, fromUnits } from '../lib/money.js';
 import { refundWithdrawal, notifyUser } from './withdrawals.js';
+import { treasuryBusyWithSweep } from './sweeps.js';
 
 const STATUS_KEY = 'payout.status';
 
@@ -83,11 +84,15 @@ export async function processNextPayout(ctx, payout, opts = {}) {
     return { action: 'idle' };
   }
 
+  // The treasury pays withdrawals and also sends gas to deposit addresses being swept. A gas transfer in flight holds
+  // the treasury's next nonce: wait for it, so the two never sign with the same one.
+  if (await treasuryBusyWithSweep(db)) return { action: 'waiting_sweep', id: next.id };
+
   const net = toUnits(next.net_amount);
   if (usdt < net || native < minNative) {
     const message = usdt < net
-      ? `Payout wallet needs more USDT (has ${fromUnits(usdt)}, next withdrawal needs ${fromUnits(net)})`
-      : `Payout wallet needs more BNB for gas (has ${fromUnits(native)})`;
+      ? `The treasury needs more USDT (has ${fromUnits(usdt)}, next withdrawal needs ${fromUnits(net)})`
+      : `The treasury needs more BNB for gas (has ${fromUnits(native)})`;
     await setStatus(db, { address: payout.address, usdt: fromUnits(usdt), bnb: fromUnits(native), message });
     return { action: 'insufficient', id: next.id, message };
   }

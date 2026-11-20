@@ -33,18 +33,46 @@ export async function pendingTreasuryChanges(db) {
   return rows;
 }
 
-/** Initial treasury, set from the server command line before launch. Takes effect immediately. */
-export async function setInitialTreasury(db, address) {
+/**
+ * The first treasury address. Takes effect immediately, with no signature: there is nothing to protect yet. Set from
+ * the server command line, or by a superadmin in the back office (who must type the address twice). Every later change
+ * needs a signature from the new wallet and a waiting period.
+ */
+export async function setInitialTreasury(db, address, { actorId = null, ip = null, via = 'cli' } = {}) {
   const addr = normaliseAddress(address);
   if (!addr) throw new ValidationError('Not a valid address');
-  const existing = await currentTreasury(db);
-  if (existing) throw new ValidationError('A treasury is already set — use the admin panel to change it');
-  await db.query(
-    `INSERT INTO treasury_changes (address, status, effective_at, applied_at)
-     VALUES (?, 'applied', UTC_TIMESTAMP(), UTC_TIMESTAMP())`,
-    [addr],
-  );
-  await audit(db, { action: 'treasury.initial', details: { address: addr } });
+  return withTx(db, async (conn) => {
+    // Locked, so two admins pressing at once cannot both set a "first" treasury.
+    await conn.query("SELECT GET_LOCK('treasury.initial', 10)");
+    try {
+      const existing = await currentTreasury(conn);
+      if (existing) throw new ValidationError('A treasury is already set. Changing it needs a signature from the new wallet.');
+      const [[pending]] = await conn.query("SELECT id FROM treasury_changes WHERE status = 'pending' LIMIT 1");
+      if (pending) throw new ValidationError('A treasury change is already pending');
+      await conn.query(
+        `INSERT INTO treasury_changes (address, status, requested_by, effective_at, applied_at)
+         VALUES (?, 'applied', ?, UTC_TIMESTAMP(), UTC_TIMESTAMP())`,
+        [addr, actorId],
+      );
+      await audit(conn, { actorId, ip, action: 'treasury.initial', details: { address: addr, via } });
+      return addr;
+    } finally {
+      await conn.query("SELECT RELEASE_LOCK('treasury.initial')");
+    }
+  });
+}
+
+/** The first treasury, from the back office: superadmin, a recent sign-in, the address typed twice. Alerts every superadmin. */
+export async function setInitialTreasuryFromAdmin(ctx, admin, { address, confirm, ip = null }) {
+  assertSuperadminStepUp(ctx.cfg, admin);
+  const a = normaliseAddress(address);
+  if (!a) throw new ValidationError('That is not a BNB Chain address (0x followed by 40 letters and numbers)');
+  if (normaliseAddress(confirm) !== a) throw new ValidationError('The two addresses do not match');
+  const addr = await setInitialTreasury(ctx.db, a, { actorId: admin.id, ip, via: 'admin' });
+  await notifySuperadmins(ctx, {
+    subject: 'ALLI Run: treasury address set',
+    text: [`${admin.email} set the treasury address to:`, addr, '', 'If you did not expect this, sign in to the back office now.'].join('\n'),
+  });
   return addr;
 }
 

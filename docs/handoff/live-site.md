@@ -73,8 +73,11 @@ npm run make-superadmin -- you@example.com
   - It is also the template for planting Cherries and paying Garden commission.
 - **`src/services/ledger.js`:** `post()`, the only way USDT moves. Use bigint units from
   `src/lib/money.js`.
-- **`migrations/`:** numbered SQL files, applied once in order. The next one is **015** (014 is old AURA RUN
-  accounts and the default sponsor; Garden v2's plan below said 014–016, so shift it to 015–017).
+- **`migrations/`:** numbered SQL files, applied once in order. The next one is **016** (014 is old AURA RUN
+  accounts and the default sponsor, 015 is sweeps; Garden v2's plan below said 014–016, so shift it to 016–018).
+- **`src/services/sweeps.js` + `src/workers/payouts.js`:** the treasury is the gas tank. The treasury worker pays
+  withdrawals and sweeps deposits; it is the only process with the treasury key and the deposit seed. README,
+  "The treasury and sweeping".
 - **`src/services/legacy.js` / `src/services/sponsor.js`:** old AURA RUN accounts (archive import, members' requests,
   moving an old account) and the default sponsor. README, "Old AURA RUN accounts" and "Default sponsor".
 - **`public/admin/index.html`:**
@@ -193,9 +196,9 @@ npm run make-superadmin -- you@example.com
 `docs/garden-design.md` is the plan. It replaces the earlier sketch in this file, which was for the v1
 star-paying game. In short:
 - **Migrations:**
-  - **015:** pools, groves, inflows, picks, sales, commissions.
-  - **016:** the settings row.
-  - **017:** Morning dew plays.
+  - **016:** pools, groves, inflows, picks, sales, commissions.
+  - **017:** the settings row.
+  - **018:** Morning dew plays.
 - **`gardenPool.addRain`** is called inside `purchase.js`'s transaction.
 - **`garden.js`:** plant, pick, sell back, and grow seeds.
 - **Routes** in `me.js` and `admin.js`, plus a back-office Garden page.

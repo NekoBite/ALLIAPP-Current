@@ -1172,29 +1172,60 @@ function legacyImportTab(el, o, pageEl) {
 async function pageWallet(el) {
   const w = await api('/admin/wallet');
   const p = w.payout || {};
-  el.innerHTML = header('Wallet & Treasury', 'Payout hot wallet, withdrawal queue and the treasury address', '<button id="w-ref">Refresh</button>') + `
-    <div class="card"><h3>Payout wallet (hot)</h3><p class="note">Sends approved withdrawals. Keep only a small USDT float here plus BNB for gas; top it up from the treasury.</p>
-      ${p.address ? `<p>${addrLink(p.address)}</p><div class="grid g4">
-        <div class="card stat"><div class="label">BNB (gas)</div><div class="value" style="color:${Number(p.bnb) < 0.01 ? 'var(--red)' : 'inherit'}">${num(p.bnb, 6)}</div></div>
-        <div class="card stat"><div class="label">USDT float</div><div class="value">${usdt(p.usdt)}</div></div>
+  const t = w.treasury;
+  const sw = w.sweeps || { totals: {}, rows: [], status: null };
+  const keyMismatch = t && p.address && p.address.toLowerCase() !== t.address.toLowerCase();
+  const SWEEP = { ready: ['Waiting', 'p-grey'], funding: ['Sending gas', 'p-amber'], sweeping: ['Sweeping', 'p-amber'], swept: ['Swept', 'p-green'], failed: ['Needs staff', 'p-red'] };
+  el.innerHTML = header('Wallet & Treasury', 'The treasury is the gas tank: it pays withdrawals and the gas for sweeping deposits into it', '<button id="w-ref">Refresh</button>') + `
+    ${!t ? `<div class="card" style="border-color:var(--amber)"><h3>Set the treasury address</h3>
+      <p class="note">No treasury is set yet. It receives swept deposits, pays withdrawals and pays the BNB gas for everything on BNB Chain. Its private key goes on the server in <span class="mono">.env.payout</span> as <span class="mono">PAYOUT_PRIVATE_KEY</span> (see README). This first address needs no signature; any later change does, and waits ${w.treasuryDelayHours} hours.</p>
+      ${isSuper() ? `<form id="t-init" class="grid" style="gap:10px;max-width:560px">
+        <label class="field">Treasury address<input name="address" class="mono" placeholder="0x…" autocomplete="off"></label>
+        <label class="field">Type it again<input name="confirm" class="mono" placeholder="0x…" autocomplete="off"></label>
+        <div><button class="primary">Set treasury</button></div></form>` : '<p class="warn">Ask a superadmin to set it.</p>'}</div>` : ''}
+    <div class="card" ${t ? '' : 'style="margin-top:14px"'}><div class="row" style="justify-content:space-between"><h3 style="margin:0">Treasury <span class="pill p-amber">hot wallet · gas tank</span></h3>
+      ${isSuper() && t ? '<button id="t-change">Change address</button>' : ''}</div>
+      <p class="note">Swept deposits arrive here. Withdrawals are paid from here, and so is the BNB gas for withdrawals and for sweeping. Its key is on the server, read only by the treasury worker (<span class="mono">allirun-payouts</span>). Keep enough BNB for gas; move what is not needed for day-to-day withdrawals to cold storage.</p>
+      <p>${t ? addrLink(t.address) : '<span class="warn">Not set</span>'}</p>
+      ${keyMismatch ? `<p class="error">The worker holds the key of ${esc(p.address)}, not the treasury's. Withdrawals and sweeps are stopped until the treasury's key is in .env.payout and the worker restarts.</p>` : ''}
+      ${p.address ? `<div class="grid g4">
+        <div class="card stat"><div class="label">BNB (gas)</div><div class="value" style="color:${Number(p.bnb) < 0.02 ? 'var(--red)' : 'inherit'}">${num(p.bnb, 6)}</div></div>
+        <div class="card stat"><div class="label">USDT</div><div class="value">${usdt(p.usdt)}</div></div>
         <div class="card stat"><div class="label">Approved, waiting to send</div><div class="value">${usdt(w.queue.approved_total)}</div><div class="sub">${w.queue.approved_count} withdrawals · ${w.queue.sending_count} sending now</div></div>
-        <div class="card stat"><div class="label">Worker status</div><div class="sub" style="color:var(--text);font-size:13px">${esc(p.message)}</div><div class="sub">updated ${dt(p.at)}</div></div>
-      </div>${Number(p.usdt) < Number(w.queue.approved_total) ? '<p class="warn">The float is smaller than the approved queue. Top up the payout wallet.</p>' : ''}`
-      : '<p class="warn">The payout worker has not reported yet. Start it on the server to see balances here.</p>'}
-      <p class="note">Deposits not yet swept to the treasury: <b>${usdt(w.unsweptDeposits.unswept)} USDT</b> (${w.unsweptDeposits.n}).</p>
-    </div>
-    <div class="card" style="margin-top:14px"><div class="row" style="justify-content:space-between"><h3 style="margin:0">Treasury <span class="pill p-grey">watch-only</span></h3>
-      ${isSuper() ? '<button id="t-change">Change address</button>' : ''}</div>
-      <p class="note">Receives swept deposits and holds reserves. Only the address is stored, never a private key. Changes need a superadmin, a signature from the new wallet, and wait ${w.treasuryDelayHours} hours before taking effect.</p>
-      <p>${w.treasury ? addrLink(w.treasury.address) : '<span class="warn">No treasury set. On the server run: npm run set-initial-treasury -- 0x…</span>'}</p>
+        <div class="card stat"><div class="label">Worker</div><div class="sub" style="color:var(--text);font-size:13px">${esc(p.message || '')}</div><div class="sub">updated ${dt(p.at)}</div></div>
+      </div>${Number(p.usdt) < Number(w.queue.approved_total) ? '<p class="warn">The treasury holds less USDT than the approved withdrawals.</p>' : ''}`
+      : '<p class="warn">The treasury worker has not reported yet. Start it on the server to see balances here.</p>'}
       ${w.pendingTreasury.length ? `<div class="section-title">Pending changes</div><div class="table-wrap"><table><thead><tr><th>New address</th><th>Requested by</th><th>Takes effect</th><th></th></tr></thead><tbody>
-        ${w.pendingTreasury.map((t) => `<tr><td>${addrLink(t.address)}</td><td class="mono">${esc(t.requested_by_email)}</td><td>${dt(t.effective_at)}</td><td>${isSuper() ? `<button class="danger" data-cancel="${t.id}">Cancel</button>` : ''}</td></tr>`).join('')}
-      </tbody></table></div>` : ''}
+        ${w.pendingTreasury.map((x) => `<tr><td>${addrLink(x.address)}</td><td class="mono">${esc(x.requested_by_email)}</td><td>${dt(x.effective_at)}</td><td>${isSuper() ? `<button class="danger" data-cancel="${x.id}">Cancel</button>` : ''}</td></tr>`).join('')}
+      </tbody></table></div><p class="note">When a change takes effect, put the new treasury's key in .env.payout and restart the treasury worker.</p>` : ''}
+    </div>
+    <div class="card" style="margin-top:14px"><h3>Deposit sweeps</h3>
+      <p class="note">USDT that members deposit lands in their own deposit addresses. The treasury worker sends each one just enough BNB for gas from the treasury, then moves its USDT into the treasury. Members' balances do not change. Sweeping needs the deposit seed (<span class="mono">DEPOSIT_MNEMONIC</span>) in .env.payout.</p>
+      <div class="grid g4">
+        <div class="card stat"><div class="label">Waiting to be swept</div><div class="value">${usdt(w.unsweptDeposits.unswept)}</div><div class="sub">${w.unsweptDeposits.n} deposits</div></div>
+        <div class="card stat good"><div class="label">Swept so far</div><div class="value">${usdt(sw.totals.swept)}</div><div class="sub">${num(sw.totals.sweptCount, 0)} sweeps</div></div>
+        <div class="card stat"><div class="label">Gas sent for sweeps</div><div class="value">${num(sw.totals.gas, 6)}</div><div class="sub">BNB from the treasury</div></div>
+        <div class="card stat ${Number(sw.totals.failed) ? 'bad' : ''}"><div class="label">Sweeper</div><div class="sub" style="color:var(--text);font-size:13px">${esc(sw.status?.message || 'not running yet')}</div><div class="sub">${num(sw.totals.active, 0)} in progress · ${num(sw.totals.failed, 0)} need staff</div></div>
+      </div>
+      ${sw.rows.length ? `<div class="table-wrap" style="margin-top:12px"><table><thead><tr><th>#</th><th>Member</th><th>Deposit address</th><th class="num">USDT</th><th class="num">Gas (BNB)</th><th>Status</th><th>Tx</th><th>When</th></tr></thead><tbody>
+        ${sw.rows.map((r) => `<tr><td>${r.id}</td><td class="mono">${esc(r.email)}</td><td>${addrLink(r.deposit_address)}</td><td class="num">${usdt(r.amount)}</td><td class="num">${num(r.gas_total, 6)}</td>
+          <td><span class="pill ${(SWEEP[r.status] || [])[1] || 'p-grey'}">${esc((SWEEP[r.status] || [r.status])[0])}</span>${r.error ? `<br><span class="note">${esc(r.error)}</span>` : ''}</td>
+          <td>${txLink(r.sweep_tx_hash || r.gas_tx_hash)}</td><td>${dt(r.swept_at || r.created_at)}</td></tr>`).join('')}
+      </tbody></table></div>` : '<p class="note" style="margin-top:12px">No sweeps yet.</p>'}
     </div>`;
   $('#w-ref', el).onclick = () => pageWallet(el).catch(fail);
   el.querySelectorAll('[data-cancel]').forEach((b) => b.onclick = () => api(`/admin/treasury/${b.dataset.cancel}/cancel`, { method: 'POST' }).then(() => { toast('Treasury change cancelled'); pageWallet(el); }).catch(fail));
   const ch = $('#t-change', el);
   if (ch) ch.onclick = () => treasuryChange(el);
+  const init = $('#t-init', el);
+  if (init) init.onsubmit = async (e) => {
+    e.preventDefault();
+    const v = Object.fromEntries(new FormData(init));
+    const ok = await modal({ title: 'Set the treasury', text: `The treasury will be <b class="mono">${esc(v.address.trim())}</b>. It takes effect now. Make sure you have this wallet's private key: the server needs it to pay withdrawals and gas.`, confirm: 'Set treasury' });
+    if (!ok) return pageWallet(el);
+    api('/admin/treasury/initial', { method: 'POST', body: { address: v.address.trim(), confirm: v.confirm.trim() } })
+      .then(() => { toast('Treasury set'); pageWallet(el); }).catch((x) => { fail(x); pageWallet(el); });
+  };
 }
 
 async function treasuryChange(el) {
