@@ -1,9 +1,15 @@
 # Handoff — the live ALLI Run site (server side), for whoever builds the next feature
 
-_Verified 2026-11-19 on `main` @ `80cc310` (deployed by the owner the same day): 143 tests pass
-(`DB_PASSWORD=test npm test`, MariaDB). The next assignment is the **Garden**: read
-`alli-app/docs/handoff/garden.md` first. This file is the server half: how this repo works, and where
-a new feature like the Garden plugs in._
+_Verified 2026-11-20 on `main` @ `a798fb2`: `npm test` 145 passed (MariaDB), and CI is green. #29 (the
+garden tree on the web) was deployed by the owner. #30 (compressed assets) is merged, but its deployment
+was not confirmed._
+
+_The next assignment is **Garden v2**:_
+- _First read `alli-app/docs/handoff/garden.md`._
+- _Then read `docs/garden-design.md` here, the server design: migrations, services, routes, the back
+  office and tests._
+
+_This file is about how this repo works._
 
 ## Orientation
 
@@ -30,10 +36,11 @@ step rewards.
 
 **Run it locally:**
 ```bash
+apt-get install -y mariadb-server                # a fresh cloud sandbox has none; then create the DB user
 (mysqld_safe --user=mysql >/dev/null 2>&1 &)     # MariaDB stops whenever the sandbox restarts
 cp .env.example .env    # DB_* , NODE_ENV=development; leave SMTP_URL empty: sign-in codes print to the log
 npm run migrate && ADMIN_HOST=admin.allicoin.io npm start      # http://localhost:3000
-DB_PASSWORD=test npm test                                      # drops and recreates allirun_test
+DB_PASSWORD=test npm test     # drops and recreates allirun_test. Move .env aside first (see Traps)
 npm run make-superadmin -- you@example.com
 ```
 
@@ -41,6 +48,10 @@ npm run make-superadmin -- you@example.com
 
 - **`src/app.js`:**
   - Plugins, the admin-host gate (`adminAsset` allowlist), and the static `web/` serving.
+    - It serves `/_expo/`, `/assets/` and `/demo/` with `preCompressed: true`: the `.br` or `.gz`
+      sibling the browser accepts.
+    - `/_expo/` and `/assets/` are cached as immutable, because every file name there carries a content
+      hash.
   - `GET /api/public/info`.
 - **`src/routes/me.js`:**
   - The member API. `GET /api/me` is what the app's `allirun.ts` adapter reads.
@@ -57,7 +68,9 @@ npm run make-superadmin -- you@example.com
   changes and the histories.
 - **`src/services/purchase.js`:**
   - Memberships and extra runs, each one transaction with the purchase and commission.
-  - **The template for a paid seed.**
+  - **Garden v2 hooks in here.** The Garden's share of each sale's profit (its "rain") is booked
+    inside this transaction, after the commission (`gardenPool.addRain`, in the design).
+  - It is also the template for planting Cherries and paying Garden commission.
 - **`src/services/ledger.js`:** `post()`, the only way USDT moves. Use bigint units from
   `src/lib/money.js`.
 - **`migrations/`:** numbered SQL files, applied once in order. The next one is **014**.
@@ -66,7 +79,9 @@ npm run make-superadmin -- you@example.com
   - `PAGES` is the page registry with an `allow` rule per page.
   - `pageQuests` (Quests & Rewards) is the newest example of a settings page with per-card Save.
 - **`scripts/build-web.sh ../alli-app`:** rebuilds `web/app` and `web/demo` from a sibling alli-app
-  checkout.
+  checkout, then runs **`scripts/precompress.mjs`**. That writes `.br` and `.gz` copies of every script,
+  wasm module and font.
+- **`docs/garden-design.md`:** Garden v2 on this server. Nothing in it is built yet.
 
 ## Invariants
 
@@ -100,8 +115,8 @@ npm run make-superadmin -- you@example.com
 
 ## Decisions already made
 
-- **Stars are integers.** They are earned whole, from runs, and swapped whole. The Garden pays
-  fractions; how to reconcile that is an open question for the owner (see the Garden handoff).
+- **Stars are integers.** They are earned whole, from runs, and swapped whole. Garden v2 pays its fruit
+  in USDT through the ledger, not in stars, so it never touches them.
 - **Membership run cycles come from the member's shoe tier:**
   - `shoeTiers.*.runsPerRenewal`: Leather 1, Silver 30, Gold 30.
   - `runCyclesPerMembership` is kept in settings, but **nothing reads it any more**.
@@ -114,11 +129,20 @@ npm run make-superadmin -- you@example.com
 - **Every date bucket is UTC:** the daily star limit, the extra-run month, and the run-cycle month.
 - **The web app is build output committed here** (`web/`, with `web/BUILD` naming the alli-app
   commit), so the server never needs the Expo toolchain.
+- **The web app is compressed at build time, not per request** (`preCompressed`).
+  - Measured at 4 Mbit/s: the main app script goes from 3.4 MB to 0.7 MB.
+  - The Garden's CanvasKit wasm goes from 8.1 MB to 2.5 MB, and the demo tree appears after 6.6 s
+    instead of 18.3 s.
+  - The cost is about 20 MB of committed `.br`/`.gz` files, plus about a minute per build.
 
 ## Deliberately not built
 
 - **The Garden, the Market, NFT shoe purchases, quests and the card.** Their app screens are behind
   "Coming soon".
+  - The Garden v2 design is complete apart from the open questions in alli-app's handoff.
+  - `/demo/garden` shows the old v1 tree scene.
+- **Long-term caching for `/demo/` assets.** Repeat visits revalidate (304), which is acceptable for a
+  pitch demo.
 - **Sending ALLI on-chain.**
 - **A per-member timezone.**
 
@@ -141,10 +165,15 @@ npm run make-superadmin -- you@example.com
   - Migration 012 shipped that bug in testing first; settings validation caught it.
 - **A single-quoted test title containing an apostrophe** kills the whole file with a SyntaxError
   that reports as one failed "test".
-- **`scripts/build-web.sh` needs a clean alli-app tree** (or `ALLOW_DIRTY=1` for a local look).
+- **`scripts/build-web.sh` needs a clean alli-app tree** (or `ALLOW_DIRTY=1` for a local look; then
+  `git restore web && git clean -fd web` before committing anything).
   - Commit the app, push it, rebuild, then commit `web/` here. The hashed bundle names change on
     every build.
-  - A test checks that every asset the app references is committed.
+  - The build takes about 2.5 minutes, about 1.5 of them Brotli on the 8 MB wasm.
+  - Tests check that every asset the app references is committed, **and** that each script, wasm and
+    font has its `.br`/`.gz`. A bare `expo export` therefore fails CI on purpose.
+- **A local `.env` copied from `.env.example` sets `ADMIN_HOST`.** It turns on the admin-host gate, and
+  about 50 tests fail with 404s. CI has no `.env`. Move yours aside while running `npm test`.
 - **Checking the back office in a browser:** run Playwright Chromium with
   `--host-resolver-rules=MAP admin.allicoin.io 127.0.0.1`, and open `http://admin.allicoin.io:3000/admin/`.
   - Sign-in codes are in the server log.
@@ -154,27 +183,18 @@ npm run make-superadmin -- you@example.com
   - A draft PR is not deployed. The owner once deployed before merging and saw no change.
   - Say clearly which PR must be merged.
 
-## Where a Garden would plug in
+## Where Garden v2 plugs in
 
-A sketch, not a decision. Confirm the owner's answers first.
-
-- **A migration (014):**
-  - A `garden_plots` table. Store the engine's plot state as JSON plus query columns (user, seed,
-    planted_at, died_at, retired), as `server/migrations/005_garden.sql` does in alli-app.
-  - `garden` added to the `star_entries.kind` ENUM.
-  - Garden settings as a `config_versions` row.
-- **A `src/services/garden.js`:**
-  - Every action locks the member's row, loads their plots, runs `settle`, applies the action, and
-    saves.
-  - Plant charges through `ledger.post` (USDT) or `alli_balance` with an `alli_entries` row (ALLI),
-    modelled on `purchase.js`.
-  - Claim writes `star_entries`.
-- **The engine is TypeScript in alli-app.** Bundle the shared modules (`care.ts`, `rules.ts`,
-  `catalog.ts`, `quests.ts`) with esbuild (it is in alli-app's `node_modules`) into a committed
-  `src/shared/garden.js` here, with the commit it came from. That follows the same pattern as
-  `web/BUILD`. Re-implementing the engine in JS gives two copies that drift.
-- **Routes in `me.js`** with `perMember` limits and idempotency keys.
-- **A back-office page:** seeds, prices and rewards, modelled on `pageQuests`.
-- **Tests:**
-  - Port alli-app's `server/test/garden.test.ts` cases.
-  - Add race and idempotency tests, as `test/runs.test.js` and `test/rewards.test.js` have.
+`docs/garden-design.md` is the plan. It replaces the earlier sketch in this file, which was for the v1
+star-paying game. In short:
+- **Migrations:**
+  - **014:** pools, groves, inflows, picks, sales, commissions.
+  - **015:** the settings row.
+  - **016:** Morning dew plays.
+- **`gardenPool.addRain`** is called inside `purchase.js`'s transaction.
+- **`garden.js`:** plant, pick, sell back, and grow seeds.
+- **Routes** in `me.js` and `admin.js`, plus a back-office Garden page.
+- **No worker:** rain is shared at the moment of each sale, using an accumulator, so nothing runs at
+  night.
+- **No v1 engine port:** the v1 TypeScript engine (`care.ts`) is not ported. Garden v2's rules are
+  simple enough to live in this repo's JS services.
