@@ -171,6 +171,7 @@ test('same email: the member sees their old account at sign-up and moves it over
   assert.equal(status.request.status, 'approved');
   assert.equal(status.prompt, false);
   assert.match(status.request.messages.at(-1).body, /290,000 ALLI and 12.25 USDT/);
+  assert.match(status.request.messages.at(-1).body, /old AURA RUN wallet does not move/, 'members are told the old wallet stays behind');
 
   const u = await userByEmail('oldrunner@aura.test');
   assert.equal(u.alli_balance, '290000.000000000000000000');

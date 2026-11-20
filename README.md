@@ -92,6 +92,11 @@ member sees it in the app and gets it by email at their new, real address, and t
 **Move to this member…** shows exactly what will happen and needs a note on how ownership was confirmed. **Reject**
 tells the member why. An old account can also be moved from the Archive tab without a request.
 
+**What moves, and what does not.** The member's **team** (sponsor and downline) and **progress** (ALLI and USDT
+balances, shoe tier) move. **The AURA RUN wallet does not**: the old vendor held its keys and is gone, so nothing
+held there can be moved, and the member uses their ALLI Run wallet. The old wallet address stays in the archive only
+to help staff recognise a member. The app and the move dialog say this on every screen.
+
 **What moving does** (`src/services/legacy.js`, one transaction, once per old account and once per member):
 - ALLI balance → `users.alli_balance` (an `alli_entries` row, kind `legacy_import`). Held in ALLI Run, like swapped stars.
 - USDT balance → the ledger (kind `legacy_import`). It includes the commission the old site paid.
