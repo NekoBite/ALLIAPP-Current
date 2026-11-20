@@ -14,7 +14,8 @@ export const PERMISSIONS = Object.freeze({
   'finance.view': 'View finance, commissions and reports',
   'commission.edit': 'Edit membership price and commission rates',
   'settings.edit': 'Edit system settings (withdrawal limits, maintenance, sign-up rules)',
-  'wallet.view': 'View payout wallet and treasury',
+  'wallet.view': 'View the hot wallet and the treasury',
+  'notifications.send': 'Send announcements to members (in the app and by email)',
   'audit.view': 'View audit logs',
 });
 

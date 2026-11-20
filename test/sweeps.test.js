@@ -209,7 +209,7 @@ test('the treasury short of BNB: nothing is signed, and the back office is told 
   assert.equal(r.action, 'insufficient_gas');
   assert.equal(c.chain.txs.size, 0);
   const [[st]] = await t.db.query("SELECT value FROM worker_state WHERE name = 'sweep.status'");
-  assert.match(JSON.parse(st.value).message, /treasury needs more BNB/);
+  assert.match(JSON.parse(st.value).message, /hot wallet needs more BNB/);
 });
 
 test('a little USDT is not worth the gas: below the minimum, the address is left alone', async () => {

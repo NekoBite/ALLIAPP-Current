@@ -3,6 +3,10 @@ import { toUnits, fromUnits } from '../lib/money.js';
 import { currentSettings, levelAmount, ValidationError } from './settings.js';
 import { post } from './ledger.js';
 import { isActiveMember } from './users.js';
+import { notify } from './notify.js';
+
+const usd = (v) => Number(fromUnits(v)).toLocaleString('en-US', { maximumFractionDigits: 6 });
+const who = (u) => (u.username ? `@${u.username}` : 'A member of your team');
 
 /** Returns the earlier purchase for this idempotency key, if any. */
 async function findDuplicate(conn, userId, idempotencyKey) {
@@ -31,7 +35,7 @@ async function insertPurchase(conn, { userId, kind, quantity, runCycles, price, 
  * share is not passed further up (no "compression"), it stays with the platform.
  * With percentOnly, fixed-USDT levels are skipped (used for small extra-run purchases).
  */
-async function payCommissions(conn, { buyer, purchaseId, price, cfg, now, percentOnly = false }) {
+async function payCommissions(conn, { buyer, purchaseId, price, cfg, now, percentOnly = false, what = 'a membership' }) {
   const paid = [];
   let total = 0n;
   let sponsorId = buyer.sponsor_id;
@@ -50,6 +54,19 @@ async function payCommissions(conn, { buyer, purchaseId, price, cfg, now, percen
       await post(conn, { userId: sponsor.id, amount, kind: 'commission', refType: 'purchase', refId: purchaseId });
       total += amount;
       paid.push({ generation, userId: sponsor.id, username: sponsor.username, amount: fromUnits(amount) });
+      // Commission on memberships is emailed too; on extra runs (small, frequent) it is only in the app.
+      await notify(conn, sponsor.id, {
+        kind: 'commission', title: `You earned ${usd(amount)} USDT`,
+        body: `${who(buyer)} (Gen ${generation} in your team) bought ${what}. ${usd(amount)} USDT commission is in your balance.`,
+        link: '/referrals/run', cta: 'See your team', email: !percentOnly,
+      });
+    } else if (amount > 0n) {
+      // Their membership has lapsed: their share stays with ALLI. Tell them, once per purchase, so they can renew.
+      await notify(conn, sponsor.id, {
+        kind: 'missed_commission', title: `You missed ${usd(amount)} USDT`,
+        body: `${who(buyer)} (Gen ${generation} in your team) bought ${what}, but your membership is not active, so the ${usd(amount)} USDT commission was not paid. Renew your membership to earn from your team again.`,
+        link: '/account/balance', cta: 'Renew membership', email: !percentOnly,
+      });
     }
     sponsorId = sponsor.sponsor_id;
   }
@@ -91,6 +108,12 @@ export async function buyMembership(db, { userId, idempotencyKey = null, now = n
     );
 
     const commissions = await payCommissions(conn, { buyer, purchaseId, price, cfg, now });
+    const until = expires.toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric', timeZone: 'UTC' });
+    await notify(conn, userId, {
+      kind: 'membership', title: `Membership active until ${until}`,
+      body: `You paid ${usd(price)} USDT for an ALLI Run membership. It is active until ${until}, and ${runCycles} run cycle${runCycles === 1 ? ' was' : 's were'} added.`,
+      link: '/run', cta: 'Start a run',
+    });
     return {
       purchaseId,
       price: fromUnits(price),
@@ -147,7 +170,7 @@ export async function buyExtraRuns(db, { userId, quantity, idempotencyKey = null
     await conn.query('UPDATE users SET run_cycles = run_cycles + ? WHERE id = ?', [qty, userId]);
 
     const commissions = cfg.extraRunCommission
-      ? await payCommissions(conn, { buyer, purchaseId, price, cfg, now, percentOnly: true })
+      ? await payCommissions(conn, { buyer, purchaseId, price, cfg, now, percentOnly: true, what: `${qty} extra run${qty === 1 ? '' : 's'}` })
       : [];
     return { purchaseId, price: fromUnits(price), runCyclesAdded: qty, commissions };
   });

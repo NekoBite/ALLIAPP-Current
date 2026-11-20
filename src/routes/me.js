@@ -1,3 +1,4 @@
+import { listNotifications, markRead, setEmailNotifications, unreadCount } from '../services/notify.js';
 import { isAddress } from 'ethers';
 import { setUsername, isActiveMember, getUser } from '../services/users.js';
 import { ValidationError } from '../services/settings.js';
@@ -46,6 +47,9 @@ export default async function meRoutes(app) {
       // The "Were you an AURA RUN member?" step, shown once (GET /api/me/legacy has the details).
       legacyPrompt: !u.legacy_prompted_at && !u.legacy && !STAFF_ROLES.includes(u.role),
       legacy: !!u.legacy,
+      // The bell: how many notices are unread, and whether team/commission/announcement emails are on.
+      unreadNotifications: await unreadCount(ctx.db, u.id),
+      emailNotifications: u.email_notifications !== 0,
       sponsor,
       balance: await balanceOf(ctx.db, u.id),
       depositAddress: u.deposit_address,
@@ -196,6 +200,11 @@ export default async function meRoutes(app) {
   // ---- Old AURA RUN account ----
   // Status: whether to show the onboarding step, an old account with the member's own email (`match`), the one already
   // moved (`claimed`), and their latest request with its conversation.
+  // ---- Notifications (the bell) ----
+  app.get('/notifications', async (req) => listNotifications(ctx.db, req.user.id, { before: req.query?.before, limit: req.query?.limit }));
+  app.post('/notifications/read', async (req) => markRead(ctx.db, req.user.id, req.body?.ids));
+  app.put('/notifications/email', async (req) => setEmailNotifications(ctx.db, req.user.id, req.body?.on === true));
+
   app.get('/legacy', async (req) => memberLegacyStatus(ctx.db, req.user));
   // "That's my old account": the old account with the member's own email. Moves at once or goes to staff.
   app.post('/legacy/claim', { config: perMember(10) }, async (req) => claimByEmail(ctx, req.user, { ip: req.ip }));

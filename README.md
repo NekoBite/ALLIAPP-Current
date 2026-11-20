@@ -26,13 +26,14 @@ Admin settings are versioned and audited. The treasury address is protected.
 | Dashboard revenue = memberships + extra runs + withdrawal fees, shown per source | Done |
 | Commission paid instantly to N generations, configurable; lapsed members skipped | Done |
 | Admin API: prices, commission rates, durations; every change versioned and audited | Done |
-| Treasury: the first address set in the back office (superadmin, typed twice) or on the command line; later changes need a superadmin, a wallet signature, a 24 h delay, email alerts, cancel | Done |
-| **The treasury is the gas tank** (as on the old AURA RUN system): a hot wallet whose key only the treasury worker holds; it pays withdrawals and all BNB gas | Done |
+| Treasury (**watch-only**: the client's own wallet, address only): the first address set in the back office (superadmin, typed twice) or on the command line; later changes need a superadmin, a wallet signature, a 24 h delay, email alerts, cancel | Done |
+| **Hot wallet** (as on the old AURA RUN system): its key is on the server, only the treasury worker holds it; it pays withdrawals and all BNB gas, receives swept deposits, and moves what staff ask to the treasury (USDT, BNB, ALLI); BNB alert threshold (see **The hot wallet, the treasury, and sweeping**) | Done |
+| **Notifications**: a bell in the app and HTML emails for new team members, commissions earned or missed, deposits, withdrawals, membership and its reminder, old AURA RUN accounts; **announcements** staff send to everyone, active/inactive members or one member; members can turn the optional emails off (see **Notifications and emails**) | Done |
 | Member web UI: sign-in, username, balance, deposit, buy, invite link, team, history | Done |
 | **Member site is the ALLI app** (web build of NekoBite/alli-app at `/`, demo at `/demo/`, previous page at `/classic`), see "The member site is the ALLI app" | Done |
 | Withdrawals: request → admin approval → payout worker sends, with refunds on reject/cancel/failure | Done |
-| **Sweeper**: moves deposits from members' deposit addresses to the treasury, sending each address its BNB gas from the treasury first (see **The treasury and sweeping**) | Done |
-| Back office (dashboard, members, withdrawals, commissions, logs, commission config, settings, wallet & treasury, staff & roles) | Done |
+| **Sweeper**: moves deposits from members' deposit addresses to the hot wallet, sending each address its BNB gas from the hot wallet first (see **The hot wallet, the treasury, and sweeping**) | Done |
+| Back office (dashboard, members, withdrawals, commissions, old accounts, announcements, logs, commission config, settings, system wallet & gas, staff & roles) | Done |
 | Maintenance mode, invite-only sign-up, member suspension, superadmin balance adjustment | Done |
 | Step rewards: 1 star per 200 steps (per shoe tier), one run cycle per reward, leftover steps saved, auto-stop when cycles or the daily star limit run out (see **Runs and step rewards**) | Done |
 | Alli stars: earned by runs, changed by staff with the `members.stars` permission, swapped for ALLI held in ALLI Run at a staff-set rate (see **Alli stars and the ALLI swap**) | Done |
@@ -43,7 +44,7 @@ Admin settings are versioned and audited. The treasury address is protected.
 
 - Each user has a deposit address `m/44'/60'/0'/0/<user id>`. The web server knows only the
   **xpub**, so it can derive addresses but cannot move funds. The deposit seed is read only by the
-  treasury worker, which sweeps deposits into the treasury (see **The treasury and sweeping**).
+  treasury worker, which sweeps deposits into the hot wallet (see **The hot wallet, the treasury, and sweeping**).
 - Balances are kept in the database. `balances.available` always equals the sum of that user's
   `ledger_entries` (append-only), and the tests check this.
 - **Buying a membership** happens in a single database transaction:
@@ -232,43 +233,82 @@ member requests ──► pending_review ──admin approves──► approved 
   - A transaction that reverts is refunded. One that can never be mined, because its nonce was
     used by something else, is also refunded, after checking its receipt one last time.
   - If the wallet runs short of USDT or BNB, it stops and reports it at `GET /api/admin/payout`.
-- **The payout wallet is the treasury.** Withdrawals are paid from the treasury, which is also the gas tank (see
-  **The treasury and sweeping**). Swept deposits flow back into it, so it refills itself.
+- **The payout wallet is the hot wallet.** Withdrawals are paid from it, and it is also the gas tank (see
+  **The hot wallet, the treasury, and sweeping**). Swept deposits flow into it, so it refills itself.
 
-## The treasury and sweeping
+## The hot wallet, the treasury, and sweeping
 
-At the client's request the treasury works as on the old AURA RUN system: **it is the gas tank.** One hot wallet
-receives every deposit, pays every withdrawal, and pays the BNB gas for all of it.
+As on the old AURA RUN system (the client's request), there are **two wallets**:
 
-- **One process holds its key**: the treasury worker (`npm run worker:payouts`, PM2 `allirun-payouts`), from
-  `.env.payout` (`PAYOUT_PRIVATE_KEY`). The web server never sees it. The worker refuses to pay or sweep when its key is
-  not the treasury's (after a treasury change, put the new key in `.env.payout` and restart it); the back office says so.
-- **Withdrawals** are paid from the treasury, as described under Withdrawals.
+| | Hot wallet | Treasury |
+|---|---|---|
+| What it is | A wallet made for ALLI Run, whose key is on the server | The client's own wallet. **Watch-only**: only its address is stored |
+| Key | `.env.payout` (`PAYOUT_PRIVATE_KEY`), read only by the treasury worker | Never on the server. Can be a hardware wallet |
+| Does | Pays withdrawals, pays all BNB gas, receives swept deposits, moves funds to the treasury when staff ask | Holds the reserves. The client sends BNB or USDT back to the hot wallet when it runs low |
+| Set by | `npm run hot-wallet -- new` (makes a key, writes it to `.env.payout`, never prints it) | Back office, **System Wallet & Gas** (first time: typed twice; after that a signature from the new wallet and a 24 h wait) |
+
+- **One process holds the hot wallet's key**: the treasury worker (`npm run worker:payouts`, PM2 `allirun-payouts`). The
+  web server never sees it. `npm run hot-wallet -- address` prints its address.
+- **Withdrawals** are paid from the hot wallet, as described under Withdrawals.
+- **Move to treasury** (`src/services/hotwallet.js`). A superadmin, recently signed in, asks for an amount of USDT, BNB or
+  ALLI; every superadmin is emailed; the worker sends it, the same way it sends a withdrawal (saved before broadcast,
+  re-broadcast as is after a crash). It **always goes to the current treasury address**: no address is typed, so a
+  stolen admin session cannot send funds anywhere else. The worker refuses a move that would leave less USDT than the
+  approved withdrawals need, or less than `PAYOUT_MIN_BNB` of BNB. A waiting move can be cancelled.
+- **BNB alert threshold** (System Wallet & Gas → Edit; setting `hotWalletAlertBnb`, 0.02 by default): below it, every
+  superadmin is emailed once and the page turns red. It re-arms when the hot wallet is topped up.
+- **Balances**: the worker reads the BNB, USDT and ALLI of both wallets from the chain every 30 seconds
+  (`WALLETS_POLL_MS`) for the back office. ALLI is ALLICOIN (`ALLI_ADDRESS`, the mainnet contract by default; none on
+  testnet).
 - **Sweeping** (`src/services/sweeps.js`). Members deposit USDT to their own deposit addresses. The worker, when no
-  withdrawal needs the treasury, takes the oldest member with unswept deposits whose address holds at least
+  withdrawal needs the hot wallet, takes the oldest member with unswept deposits whose address holds at least
   `SWEEP_MIN_USDT`:
-  1. If the address has too little BNB for the transfer, the treasury sends it exactly what the transfer costs plus
+  1. If the address has too little BNB for the transfer, the hot wallet sends it exactly what the transfer costs plus
      `SWEEP_GAS_BUFFER_PERCENT` (20%), and waits for that to confirm.
-  2. The address sends all its USDT to the treasury, signed with its key from the deposit seed (`DEPOSIT_MNEMONIC`).
+  2. The address sends all its USDT to the hot wallet, signed with its key from the deposit seed (`DEPOSIT_MNEMONIC`).
   3. Once confirmed, the member's deposits are marked swept. Member balances do not change: they are the ledger's.
-- **Never twice.** Every transaction is saved before it is broadcast and re-broadcast as is after a crash. A transfer
-  that reverts or is dropped is tried again, up to `SWEEP_MAX_ATTEMPTS`, then waits for staff ("Needs staff"). The
-  treasury signs one thing at a time: a withdrawal waits for a gas transfer in flight, and the other way round.
+- **Never twice, one at a time.** Every transaction is saved before it is broadcast and re-broadcast as is after a
+  crash. A transfer that reverts or is dropped is tried again, up to `SWEEP_MAX_ATTEMPTS`, then waits for staff ("Needs
+  staff"). The hot wallet signs one thing at a time: a withdrawal, a gas transfer and a move to the treasury each wait
+  for the others, so two never take the same nonce.
 - **Safety checks**: sweeping stays off unless the seed gives exactly the addresses of `DEPOSIT_XPUB`, and it stops if a
   member's stored deposit address is not the one the seed gives.
-- **The back office** (Wallet & Treasury) shows the treasury's BNB and USDT, the worker's last message, what is waiting
-  to be swept, what was swept, the gas spent on sweeps, and each sweep with its transactions.
-- **The risk this takes on**: everything in the treasury sits next to a key on the server. Keep the server locked down,
-  keep `.env.payout` at `chmod 600`, and move what day-to-day withdrawals do not need to cold storage.
-- **The treasury cannot be a hardware wallet** (Ledger, Trezor, SafePal…). A hardware wallet never gives out its
-  private key, and the worker needs that key to sign every withdrawal and gas transfer by itself, day and night. Make
-  the treasury a wallet whose key you generate (MetaMask "Add account", or the command under Deploying, step 2, run
-  offline), dedicated to ALLI Run and used for nothing else. A hardware wallet is the right place for **cold storage**:
-  send it what the treasury does not need for the next few days of withdrawals.
+- **The back office** (System Wallet & Gas) shows both wallets with their BNB, USDT and ALLI, the BNB alert threshold,
+  the moves to the treasury, the worker's last message, and the settlement/sweep history with each transaction.
+- **The risk this takes on**: what is in the hot wallet sits next to a key on the server. Keep the server locked down,
+  keep `.env.payout` at `chmod 600` with a backup offline, and keep only a few days of withdrawals in the hot wallet:
+  move the rest to the treasury.
 
 Settings (`.env`): `SWEEP_MIN_USDT` (1), `SWEEP_GAS_BUFFER_PERCENT` (20), `SWEEP_MAX_ATTEMPTS` (3), `SWEEP_CONFIRMATIONS`
 (as `PAYOUT_CONFIRMATIONS`), `SWEEP_POLL_MS` (60000: how often to look for new deposits when idle), and
-`PAYOUT_MIN_BNB` (0.005: the treasury never spends its last BNB on gas).
+`PAYOUT_MIN_BNB` (0.005: the hot wallet never spends its last BNB on gas).
+
+## Notifications and emails
+
+Members see notices under the **bell** on Today (`GET /api/me/notifications`), and most are emailed too. Emails are
+HTML (`src/lib/emails.js`: the ALLI Run header and logo, one card, a button to the screen it is about) with a plain-text
+version.
+
+| Notice | Who | Email |
+|---|---|---|
+| New member in your team | the sponsor (invite link or default sponsor); the new member's email is masked | optional |
+| You earned X USDT | each upline paid commission (on extra runs: in the app only) | optional |
+| You missed X USDT | an upline skipped because their membership lapsed | optional |
+| Membership active until … | the buyer | always |
+| Your membership ends soon | 3 days before it ends, once per period | optional |
+| X USDT deposit received | the member | always |
+| Withdrawal sent / failed / not approved | the member | always |
+| About your old AURA RUN account | the member (staff message, moved, not moved) | always |
+| Announcements | who staff choose | optional, if staff tick email |
+
+- **Optional** emails can be turned off by the member (Account → Notifications); the notice still shows under the bell.
+  Sign-in codes are always emailed at once (a dedicated design with the code large).
+- **Announcements** (back office → Announcements, permission `notifications.send`): to all members, members with or
+  without an active membership, or one member (by username or email); title, message, the screen it opens, and
+  whether to email. It shows how many it reaches before sending, and afterwards how many read it.
+- **Emails wait in an outbox** (`email_outbox`) and the web server sends them in the background, `EMAIL_BATCH` (20)
+  every `EMAIL_POLL_MS` (5000 ms), three tries each. Run **one** web process. Without `SMTP_URL` they are written to the
+  log instead. Old AURA RUN accounts often have made-up emails: those simply bounce.
 
 ## The member site is the ALLI app
 
@@ -372,8 +412,9 @@ Make the first superadmin from the server shell. They must have signed in once f
 npm run make-superadmin -- client@example.com
 ```
 
-Set the treasury once, before launch: in the back office, **Wallet & Treasury → Set the treasury address** (a
-superadmin, recently signed in, types the address twice; every superadmin is emailed), or on the server:
+Set the treasury once, before launch: in the back office, **System Wallet & Gas → Treasury Wallet** (a superadmin,
+recently signed in, types the address twice; every superadmin is emailed), or on the server. It is the client's own
+wallet and is **watch-only**: only the address, never its key.
 
 ```bash
 npm run set-initial-treasury -- 0xClientTreasuryAddress
@@ -390,7 +431,9 @@ Admin API (`/api/admin/*`, cookie session):
 | `POST /members/:id/adjust` `{amount, reason}` | superadmin | Manual balance correction through the ledger |
 | `GET /commissions?generation=&from=&to=&q=` | finance.view | Commission history |
 | `GET/PUT /settings`, `GET /settings/history` | commission.edit / settings.edit | Changing commission keys needs `commission.edit`, others need `settings.edit` |
-| `GET /wallet`, `GET /treasury` | wallet.view | Payout wallet, queue, unswept deposits, treasury |
+| `GET /wallet`, `GET /treasury` | wallet.view | Hot wallet and treasury balances, queue, moves, sweeps, unswept deposits |
+| `POST /hot-wallet/transfers` `{token, amount}`, `POST /hot-wallet/transfers/:id/cancel` | superadmin | Move USDT, BNB or ALLI from the hot wallet to the treasury |
+| `GET /notifications`, `POST /notifications/preview`, `POST /notifications` `{audience, member, title, body, link, email}` | notifications.send | Announcements |
 | `GET/POST /staff`, `PATCH /staff/:id`, `POST /staff/:id/suspend`, `/restore` | superadmin | Staff and permissions |
 | `GET /audit`, `GET /audit.csv` | audit.view | Admin logs and export |
 | `POST /treasury/challenge` → `POST /treasury/change` | superadmin | Request a change (signature) |
@@ -454,19 +497,23 @@ npm test                    # needs a MariaDB user that can create the allirun_t
    cp .env.example .env    # fill in every value
    npm run migrate
    ```
-4. **Give the treasury worker its keys.** The treasury is the gas tank, so the server holds its key, in a
-   **separate** file that only the treasury worker (`allirun-payouts`) reads, with the deposit seed for sweeping:
+4. **Give the treasury worker its keys**, in a **separate** file that only it (`allirun-payouts`) reads: the hot
+   wallet's key, and the deposit seed for sweeping. Make a new hot wallet (the key goes into `.env.payout` and is never
+   shown; it prints the address):
    ```bash
-   install -m 600 /dev/null .env.payout
-   read -rsp 'Treasury private key: ' K; echo; printf 'PAYOUT_PRIVATE_KEY=%s\n' "$K" >> .env.payout; unset K
+   npm run hot-wallet -- new
+   ```
+   Then add the deposit seed (paste it when asked: nothing shows, and nothing goes into the shell history):
+   ```bash
    read -rsp 'Deposit seed (12 words): ' M; echo; printf 'DEPOSIT_MNEMONIC=%s\n' "$M" >> .env.payout; unset M
    ```
-   Paste each when asked: nothing shows, and nothing goes into the shell history. Then check both (prints the
-   treasury's address and whether the seed matches `DEPOSIT_XPUB`, never the secrets):
+   Check both (prints the hot wallet's address and whether the seed matches `DEPOSIT_XPUB`, never the secrets):
    ```bash
-   node --env-file=.env --env-file=.env.payout -e "import('ethers').then(({Wallet,HDNodeWallet})=>{const e=process.env;try{console.log('Treasury key is for:',new Wallet(e.PAYOUT_PRIVATE_KEY).address)}catch{console.log('PAYOUT_PRIVATE_KEY: missing or not a valid key')}try{const x=HDNodeWallet.fromPhrase(e.DEPOSIT_MNEMONIC,undefined,\"m/44'/60'/0'\").neuter().extendedKey;console.log('Deposit seed matches DEPOSIT_XPUB:',x===e.DEPOSIT_XPUB?'yes':'NO')}catch{console.log('DEPOSIT_MNEMONIC: missing or not a valid seed')}})"
+   node --env-file=.env --env-file=.env.payout -e "import('ethers').then(({Wallet,HDNodeWallet})=>{const e=process.env;try{console.log('Hot wallet:',new Wallet(e.PAYOUT_PRIVATE_KEY).address)}catch{console.log('PAYOUT_PRIVATE_KEY: missing or not a valid key')}try{const x=HDNodeWallet.fromPhrase(e.DEPOSIT_MNEMONIC,undefined,\"m/44'/60'/0'\").neuter().extendedKey;console.log('Deposit seed matches DEPOSIT_XPUB:',x===e.DEPOSIT_XPUB?'yes':'NO')}catch{console.log('DEPOSIT_MNEMONIC: missing or not a valid seed')}})"
    ```
-   Fund the treasury with BNB for gas (about 0.1 BNB to start). See **The treasury and sweeping**.
+   Back up `.env.payout` somewhere offline. Send the hot wallet BNB for gas (about 0.1 BNB to start), and set the
+   treasury (the client's own wallet, address only) in the back office. See **The hot wallet, the treasury, and
+   sweeping**.
 5. **Run it with PM2**, as three processes: the web app, the deposit watcher and the payout worker.
    ```bash
    npm i -g pm2
@@ -595,7 +642,7 @@ It listens on `127.0.0.1:3001` only, so nobody reaches it from the internet; you
 `npm run testnet` (`scripts/testnet.js`) does the chain side and refuses to run unless `CHAIN_ID=97`.
 
 This whole flow (wallets, token, deposits, a 10% commission, an approved withdrawal paid on chain, and four sweeps
-with gas sent from the treasury) has been run against a local node with chain id 97. It has not yet run on the public
+with gas sent from the hot wallet) has been run against a local node with chain id 97. It has not yet run on the public
 testnet, which is what this is for.
 
 1. **Make the copy**, without the live keys, and an empty database (CyberPanel → Databases → Create Database):
@@ -618,7 +665,7 @@ testnet, which is what this is for.
    ```
    No `SMTP_URL`: sign-in codes are written to the log instead of emailed, so test accounts can use any made-up email.
    No `ADMIN_HOST`: the back office is at `/admin/` on the same address.
-3. **Make throwaway wallets**: a treasury key and deposit seed (into `.env.payout`) and a "tester" wallet that plays a
+3. **Make throwaway wallets**: a hot wallet key and deposit seed (into `.env.payout`) and a "tester" wallet that plays a
    member's own wallet (into `.env.tester`), all testnet only:
    ```bash
    npm run testnet -- wallets
@@ -629,12 +676,12 @@ testnet, which is what this is for.
    ```bash
    npm run testnet -- token
    ```
-6. **Fill the treasury's gas tank**, check everything, and set up the database:
+6. **Fill the hot wallet's gas tank**, check everything, and set up the database:
    ```bash
    npm run testnet -- gas 0.1
    npm run testnet -- check
    npm run migrate
-   npm run set-initial-treasury -- <the treasury address from step 3>
+   npm run set-initial-treasury -- <the tester address from step 3: it plays the client's watch-only treasury>
    ```
 7. **Start it** next to the live processes:
    ```bash
@@ -658,10 +705,11 @@ testnet, which is what this is for.
     3. Deposit for B: copy B's deposit address from the Deposit screen, then
        `npm run testnet -- send <B's deposit address> 30`. The balance updates after a few blocks.
     4. B buys a membership. A's balance goes up by the level-1 commission; check it in the back office too.
-    5. A withdraws to any address. Approve it in Withdrawals. The test-payouts worker pays it from the treasury; the
+    5. A withdraws to any address. Approve it in Withdrawals. The test-payouts worker pays it from the hot wallet; the
        link opens on testnet.bscscan.com.
-    6. Within a minute or two, each deposit address is swept: the treasury sends it a little BNB for gas, and the
-       USDT moves to the treasury. Wallet & Treasury lists every sweep and the gas spent.
-    7. `npm run testnet -- balances <addresses…>` shows BNB and test USDT for the treasury, the tester and any address.
+    6. Within a minute or two, each deposit address is swept: the hot wallet sends it a little BNB for gas, and the
+       USDT moves to the hot wallet. System Wallet & Gas lists every sweep and the gas spent.
+    7. `npm run testnet -- balances <addresses…>` shows BNB and test USDT for the hot wallet, the tester and any address.
+    8. In System Wallet & Gas, **Move to treasury** a few test USDT: they arrive at the tester address.
 11. **When done**: `pm2 delete test-web test-deposits test-payouts && pm2 save`. The testnet keys are worthless:
     never send real money to them, and never put them in the live `.env.payout`.

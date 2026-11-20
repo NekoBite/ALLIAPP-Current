@@ -1,4 +1,5 @@
 import { test, before, after } from 'node:test';
+import { sendOutbox } from '../src/services/notify.js';
 import assert from 'node:assert/strict';
 import { setup, makeUser, login, balance, staffLogin } from './helpers.js';
 import { currentSettings, saveSettings } from '../src/services/settings.js';
@@ -182,6 +183,7 @@ test('same email: the member sees their old account at sign-up and moves it over
   assert.equal(ledger.s, '12.250000000000000000');
   assert.equal((await one("SELECT COUNT(*) AS n FROM alli_entries WHERE user_id = ? AND kind = 'legacy_import'", [u.id])).n, 1);
   assert.equal(Number(u.sponsor_id), khomsan, 'old sponsor not here yet, so they stay under the default sponsor');
+  await sendOutbox(t.ctx); // notices are emailed from the outbox
   assert.ok(t.sent.some((m) => m.to === 'oldrunner@aura.test' && /AURA RUN progress/.test(m.subject)));
   assert.equal((await req('GET', '/api/me', cookie)).json().legacyPrompt, false);
 
@@ -238,6 +240,7 @@ test('a member who used a non-existent email asks staff; staff ask for more, the
   // Staff ask for KYC information: the member is emailed at their new, real address.
   const ask = await req('POST', `/api/admin/legacy/requests/${requestId}/messages`, legacyCookie, { body: 'Please send a photo of your ID card on LINE @alli and the date you joined.' });
   assert.equal(ask.statusCode, 200, ask.body);
+  await sendOutbox(t.ctx); // notices are emailed from the outbox
   assert.ok(t.sent.some((m) => m.to === 'real.person@gmail.test' && /photo of your ID card/.test(m.text)));
   let mine = (await req('GET', '/api/me/legacy', cookie)).json();
   assert.equal(mine.request.status, 'needs_info');

@@ -2,9 +2,10 @@ import { withTx } from '../db.js';
 import { toUnits, fromUnits } from '../lib/money.js';
 
 /**
- * Deposit sweeping, with the treasury as the gas tank (see migrations/015_sweeps.sql for the life of a sweep).
+ * Deposit sweeping into the hot wallet, which is also the gas tank (see migrations/015_sweeps.sql for the life of a
+ * sweep, and 016_hot_wallet.sql for the hot wallet and the treasury). The code calls it `treasury`, its name until 016.
  *
- * `treasury` is the treasury hot wallet's chain adapter (lib/payout.js: getNativeBalance, getNonce, signNative,
+ * `treasury` is the hot wallet's chain adapter (lib/payout.js: getNativeBalance, getNonce, signNative,
  * broadcast, getReceipt, getBlockNumber, address). `chain` is the deposit addresses' adapter (lib/sweep.js).
  * Each call does at most one thing, like the payout worker, and every transaction is saved before it is broadcast.
  */
@@ -30,7 +31,8 @@ const defaults = (opts) => ({
   gasBufferPercent: BigInt(opts.gasBufferPercent ?? 20),
   maxAttempts: opts.maxAttempts ?? 3,
   minTreasuryBnb: opts.minTreasuryBnb ?? toUnits('0.005'),
-  treasuryAddress: opts.treasuryAddress,
+  // Where swept USDT goes: the hot wallet (`hotWalletAddress`; `treasuryAddress` is its name before 016).
+  treasuryAddress: opts.hotWalletAddress ?? opts.treasuryAddress,
 });
 
 /** Back to ready for another try, or failed once it has been tried enough. Clears the transaction that did not work. */
@@ -45,15 +47,24 @@ async function retry(db, s, o, error) {
   return { action: status === 'failed' ? 'failed' : 'retry', id: s.id, error };
 }
 
-/** A withdrawal being sent uses the treasury's next nonce: a gas transfer must wait for it, and the other way round. */
+/**
+ * A withdrawal being sent, or a move to the treasury, uses the hot wallet's next nonce: a gas transfer must wait for
+ * it, and the other way round.
+ */
 export async function treasuryBusyWithWithdrawal(db) {
-  const [[row]] = await db.query("SELECT id FROM withdrawals WHERE status = 'sending' LIMIT 1");
-  return !!row;
+  const [[row]] = await db.query(
+    `SELECT (SELECT id FROM withdrawals WHERE status = 'sending' LIMIT 1) AS w,
+            (SELECT id FROM hot_wallet_transfers WHERE status = 'sending' LIMIT 1) AS t`,
+  );
+  return !!(row.w || row.t);
 }
 
 export async function treasuryBusyWithSweep(db) {
-  const [[row]] = await db.query("SELECT id FROM sweeps WHERE status = 'funding' LIMIT 1");
-  return !!row;
+  const [[row]] = await db.query(
+    `SELECT (SELECT id FROM sweeps WHERE status = 'funding' LIMIT 1) AS g,
+            (SELECT id FROM hot_wallet_transfers WHERE status = 'sending' LIMIT 1) AS t`,
+  );
+  return !!(row.g || row.t);
 }
 
 async function advanceFunding(ctx, s, treasury, o) {
@@ -151,12 +162,12 @@ async function advanceReady(ctx, s, treasury, chain, o) {
     return { action: 'sweep_broadcast', id: s.id, hash };
   }
 
-  // The deposit address needs gas first: the treasury sends it what the transfer costs, plus a margin.
+  // The deposit address needs gas first: the hot wallet sends it what the transfer costs, plus a margin.
   if (await treasuryBusyWithWithdrawal(db)) return { action: 'waiting_treasury', id: s.id };
   const need = (quote.cost * (100n + o.gasBufferPercent)) / 100n - native;
   const treasuryBnb = await treasury.getNativeBalance();
   if (treasuryBnb < need + o.minTreasuryBnb) {
-    const message = `The treasury needs more BNB for gas (has ${fromUnits(treasuryBnb)}, the next sweep needs ${fromUnits(need)})`;
+    const message = `The hot wallet needs more BNB for gas (has ${fromUnits(treasuryBnb)}, the next sweep needs ${fromUnits(need)})`;
     await setStatus(db, { message, treasuryBnb: fromUnits(treasuryBnb) });
     return { action: 'insufficient_gas', id: s.id, message };
   }

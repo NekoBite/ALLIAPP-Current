@@ -3,6 +3,8 @@ import {
   currentTreasury, pendingTreasuryChanges, createTreasuryChallenge, requestTreasuryChange, cancelTreasuryChange,
   setInitialTreasuryFromAdmin,
 } from '../services/treasury.js';
+import { requestTransfer, cancelTransfer, listTransfers, walletsStatus } from '../services/hotwallet.js';
+import { previewBroadcast, sendBroadcast, listBroadcasts } from '../services/notify.js';
 import { sweepOverview } from '../services/sweeps.js';
 import { audit } from '../services/audit.js';
 import { approveWithdrawals, rejectWithdrawal } from '../services/withdrawals.js';
@@ -419,12 +421,24 @@ export default async function adminRoutes(app) {
          FROM withdrawals`,
     );
     const [[deposits]] = await db.query('SELECT COALESCE(SUM(amount),0) AS unswept, COUNT(*) AS n FROM deposits WHERE swept_at IS NULL');
+    const { config } = await currentSettings(db);
     return {
       sweeps: await sweepOverview(db),
       payout: await payoutStatus(db), queue, unsweptDeposits: deposits,
+      // The hot wallet (key on the server) and the watch-only treasury, as the worker last read them from the chain.
+      wallets: await walletsStatus(db), transfers: await listTransfers(db),
+      hotWalletAlertBnb: config.hotWalletAlertBnb, alliEnabled: !!cfg.chain.alliAddress,
       treasury: await currentTreasury(db), pendingTreasury: await pendingTreasuryChanges(db),
       treasuryDelayHours: cfg.treasuryChangeDelayHours, usdtAddress: cfg.chain.usdtAddress, chainId: cfg.chain.chainId,
     };
+  });
+  // Move funds from the hot wallet to the treasury: superadmin, recent sign-in; always to the current treasury.
+  app.post('/hot-wallet/transfers', need('superadmin'), async (req) => requestTransfer(ctx, req.user, {
+    token: req.body?.token, amount: req.body?.amount, ip: req.ip,
+  }));
+  app.post('/hot-wallet/transfers/:id/cancel', need('superadmin'), async (req) => {
+    await cancelTransfer(ctx, req.user, req.params.id, req.ip);
+    return { ok: true };
   });
   // Kept for API compatibility with the first release.
   app.get('/payout', need('wallet.view'), async () => {
@@ -452,6 +466,16 @@ export default async function adminRoutes(app) {
     await cancelTreasuryChange(ctx, req.user, Number(req.params.id), req.ip);
     return { ok: true };
   });
+
+  // ======================= Announcements =======================
+  app.get('/notifications', need('notifications.send'), async () => listBroadcasts(db));
+  app.post('/notifications/preview', need('notifications.send'), async (req) => previewBroadcast(db, {
+    audience: req.body?.audience, member: req.body?.member, email: req.body?.email === true,
+  }));
+  app.post('/notifications', need('notifications.send'), async (req) => sendBroadcast(ctx, req.user, {
+    audience: req.body?.audience, member: req.body?.member, title: req.body?.title, body: req.body?.body,
+    link: req.body?.link, email: req.body?.email === true, ip: req.ip,
+  }));
 
   // ======================= Staff & roles (superadmin) =======================
   app.get('/staff', need('superadmin'), async () => ({ staff: await listStaff(db), permissions: PERMISSIONS }));

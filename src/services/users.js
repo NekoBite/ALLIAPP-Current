@@ -1,5 +1,6 @@
 import { depositAddressFor } from '../lib/wallet.js';
 import { ValidationError } from './settings.js';
+import { notify, maskEmail } from './notify.js';
 
 const USERNAME_RE = /^[A-Za-z0-9_]{3,20}$/;
 const RESERVED = new Set([
@@ -54,6 +55,16 @@ export async function createUser(conn, { email, sponsorId = null, sponsorSource 
   if (xpub) {
     // The user id doubles as the HD index, so every user gets a distinct, reproducible address.
     await conn.query('UPDATE users SET deposit_address = ? WHERE id = ?', [depositAddressFor(xpub, id), id]);
+  }
+  if (sponsorId) {
+    const viaInvite = (sponsorSource ?? 'invite') === 'invite';
+    await notify(conn, sponsorId, {
+      kind: 'team_signup', title: 'New member in your team',
+      body: viaInvite
+        ? `${maskEmail(email)} just joined ALLI Run with your invite link. You earn commission when they buy a membership.`
+        : `${maskEmail(email)} just joined ALLI Run and was placed in your team. You earn commission when they buy a membership.`,
+      link: '/referrals/run', cta: 'See your team',
+    });
   }
   return id;
 }

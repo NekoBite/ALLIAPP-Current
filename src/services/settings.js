@@ -23,6 +23,8 @@ export const SETTING_DEFAULTS = Object.freeze({
   // Off: staff review every one. Old accounts the old panel did not mark Verified always wait for staff.
   legacyAutoClaim: true,
   withdrawalsEnabled: false,
+  // Superadmins are emailed, and the back office turns red, when the hot wallet's BNB (gas) falls below this.
+  hotWalletAlertBnb: '0.02',
   minWithdrawal: '10',
   withdrawalFee: '0',
   dailyWithdrawalLimit: '1000',
@@ -169,6 +171,10 @@ export function validateSettings(cfg) {
   out.defaultSponsor = sponsor;
   out.legacyAutoClaim = w.legacyAutoClaim !== false;
   out.withdrawalsEnabled = w.withdrawalsEnabled === true;
+  let alertBnb;
+  try { alertBnb = toUnits(w.hotWalletAlertBnb); } catch { throw new ValidationError('The BNB alert threshold must be a number'); }
+  if (alertBnb < 0n || alertBnb > toUnits('1000')) throw new ValidationError('The BNB alert threshold must be between 0 and 1000');
+  out.hotWalletAlertBnb = fromUnits(alertBnb);
   for (const key of ['minWithdrawal', 'withdrawalFee', 'dailyWithdrawalLimit', 'autoApproveBelow']) {
     let v;
     try { v = toUnits(w[key]); } catch { throw new ValidationError(`${key} must be a number`); }
