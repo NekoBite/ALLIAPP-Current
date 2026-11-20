@@ -46,6 +46,8 @@ export function loadConfig(overrides = {}) {
       rpcUrl: process.env.BSC_RPC_URL || '',
       // 56 = BNB Smart Chain mainnet, 97 = testnet (for a dry run with test USDT).
       chainId: int('CHAIN_ID', 56),
+      // Where transaction links point, in emails and the back office.
+      explorerUrl: int('CHAIN_ID', 56) === 97 ? 'https://testnet.bscscan.com' : 'https://bscscan.com',
       // BEP-20 USDT ("BSC-USD") on BNB Smart Chain. Verify on BscScan before going live.
       usdtAddress: process.env.USDT_ADDRESS || '0x55d398326f99059fF775485246999027B3197955',
       confirmations: int('DEPOSIT_CONFIRMATIONS', 15),

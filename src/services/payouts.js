@@ -44,7 +44,7 @@ export async function processNextPayout(ctx, payout, opts = {}) {
           [receipt.blockNumber, inflight.id],
         );
         await notifyUser(ctx, inflight.user_id, 'Your ALLI Run withdrawal was sent',
-          `${fromUnits(toUnits(inflight.net_amount))} USDT was sent to ${inflight.to_address}.\n\nTransaction: https://bscscan.com/tx/${inflight.tx_hash}`);
+          `${fromUnits(toUnits(inflight.net_amount))} USDT was sent to ${inflight.to_address}.\n\nTransaction: ${ctx.cfg?.chain?.explorerUrl ?? 'https://bscscan.com'}/tx/${inflight.tx_hash}`);
         return { action: 'sent', id: inflight.id };
       }
       // Reverted: no USDT moved, so the user gets the full amount back.

@@ -138,7 +138,7 @@ const dt = (s) => (s ? new Date(s).toLocaleString(undefined, { year: 'numeric', 
 const day = (s) => (s ? new Date(s).toLocaleDateString(undefined, { year: 'numeric', month: '2-digit', day: '2-digit' }) : '—');
 const short = (a) => (a ? `${a.slice(0, 6)}…${a.slice(-4)}` : '—');
 const isoDay = (d) => d.toISOString().slice(0, 10);
-const BSCSCAN = 'https://bscscan.com';
+let BSCSCAN = 'https://bscscan.com'; // set from /admin/me: testnet.bscscan.com on testnet
 const txLink = (h) => (h ? `<a class="mono" href="${BSCSCAN}/tx/${esc(h)}" target="_blank" rel="noopener">${esc(short(h))}</a>` : '—');
 const addrLink = (a) => (a ? `<a class="mono" href="${BSCSCAN}/address/${esc(a)}" target="_blank" rel="noopener">${esc(a)}</a>` : '—');
 
@@ -242,10 +242,13 @@ async function route() {
   const page = allowed.find((p) => p.id === want) || allowed[0];
   if (!page) { app.innerHTML = '<div class="auth"><div class="card">Your account has no back-office permissions yet. Ask a superadmin.</div></div>'; return; }
   if (want !== page.id) { history.replaceState(null, '', `#/${page.id}`); }
+  if (state.me.explorerUrl) BSCSCAN = state.me.explorerUrl;
+  const testnet = state.me.chainId === 97
+    ? '<div style="margin:0 20px 12px;padding:6px 10px;border-radius:8px;background:#F59E0B;color:#111;font-weight:800;font-size:12px;letter-spacing:.06em">TESTNET · test money only</div>' : '';
 
   app.innerHTML = `<div class="shell">
     <aside>
-      <div class="brand"><img src="/logo.svg" alt="" width="28" height="28" style="border-radius:8px;vertical-align:middle;margin-right:8px">ALLI <span>RUN</span><small>BACK OFFICE</small></div>
+      <div class="brand"><img src="/logo.svg" alt="" width="28" height="28" style="border-radius:8px;vertical-align:middle;margin-right:8px">ALLI <span>RUN</span><small>BACK OFFICE</small></div>${testnet}
       <nav>${PAGES.map((p) => (p.group ? `<h6>${p.group.toUpperCase()}</h6>`
         : p.allow() ? `<a href="#/${p.id}" class="${p.id === page.id ? 'on' : ''}"><span>${p.icon}</span>${p.label}${p.id === 'withdrawals' ? '<span class="badge" id="w-badge" hidden></span>' : p.id === 'legacy' ? '<span class="badge" id="l-badge" hidden></span>' : ''}</a>` : '')).join('')}</nav>
       <div class="me"><div class="who"><b>${esc(state.me.email)}</b><small>${esc(state.me.role)}</small></div>

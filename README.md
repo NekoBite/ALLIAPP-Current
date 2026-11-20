@@ -260,6 +260,11 @@ receives every deposit, pays every withdrawal, and pays the BNB gas for all of i
   to be swept, what was swept, the gas spent on sweeps, and each sweep with its transactions.
 - **The risk this takes on**: everything in the treasury sits next to a key on the server. Keep the server locked down,
   keep `.env.payout` at `chmod 600`, and move what day-to-day withdrawals do not need to cold storage.
+- **The treasury cannot be a hardware wallet** (Ledger, Trezor, SafePal…). A hardware wallet never gives out its
+  private key, and the worker needs that key to sign every withdrawal and gas transfer by itself, day and night. Make
+  the treasury a wallet whose key you generate (MetaMask "Add account", or the command under Deploying, step 2, run
+  offline), dedicated to ALLI Run and used for nothing else. A hardware wallet is the right place for **cold storage**:
+  send it what the treasury does not need for the next few days of withdrawals.
 
 Settings (`.env`): `SWEEP_MIN_USDT` (1), `SWEEP_GAS_BUFFER_PERCENT` (20), `SWEEP_MAX_ATTEMPTS` (3), `SWEEP_CONFIRMATIONS`
 (as `PAYOUT_CONFIRMATIONS`), `SWEEP_POLL_MS` (60000: how often to look for new deposits when idle), and
@@ -453,8 +458,13 @@ npm test                    # needs a MariaDB user that can create the allirun_t
    **separate** file that only the treasury worker (`allirun-payouts`) reads, with the deposit seed for sweeping:
    ```bash
    install -m 600 /dev/null .env.payout
-   echo 'PAYOUT_PRIVATE_KEY=0x…'        >> .env.payout   # the treasury's private key
-   echo 'DEPOSIT_MNEMONIC=word1 … word12' >> .env.payout   # the seed DEPOSIT_XPUB was made from
+   read -rsp 'Treasury private key: ' K; echo; printf 'PAYOUT_PRIVATE_KEY=%s\n' "$K" >> .env.payout; unset K
+   read -rsp 'Deposit seed (12 words): ' M; echo; printf 'DEPOSIT_MNEMONIC=%s\n' "$M" >> .env.payout; unset M
+   ```
+   Paste each when asked: nothing shows, and nothing goes into the shell history. Then check both (prints the
+   treasury's address and whether the seed matches `DEPOSIT_XPUB`, never the secrets):
+   ```bash
+   node --env-file=.env --env-file=.env.payout -e "import('ethers').then(({Wallet,HDNodeWallet})=>{const e=process.env;try{console.log('Treasury key is for:',new Wallet(e.PAYOUT_PRIVATE_KEY).address)}catch{console.log('PAYOUT_PRIVATE_KEY: missing or not a valid key')}try{const x=HDNodeWallet.fromPhrase(e.DEPOSIT_MNEMONIC,undefined,\"m/44'/60'/0'\").neuter().extendedKey;console.log('Deposit seed matches DEPOSIT_XPUB:',x===e.DEPOSIT_XPUB?'yes':'NO')}catch{console.log('DEPOSIT_MNEMONIC: missing or not a valid seed')}})"
    ```
    Fund the treasury with BNB for gas (about 0.1 BNB to start). See **The treasury and sweeping**.
 5. **Run it with PM2**, as three processes: the web app, the deposit watcher and the payout worker.
@@ -567,10 +577,7 @@ Sign-in emails still come from `MAIL_FROM`; change it to an `alliapp.io` address
 
 ### Before taking real money
 
-- **Do a dry run on BNB Chain testnet** first, with `CHAIN_ID=97`, a testnet RPC, and a test
-  token as `USDT_ADDRESS`. Go through deposit, membership, commission and withdrawal end to end.
-  The chain code is covered by tests against a simulated chain and its signing has been checked
-  offline, but it hasn't yet run against a real network.
+- **Do a dry run on BNB Chain testnet** first: see **Testnet dry run** below.
 
 - Run the full flow with a small real deposit, e.g. 26 USDT:
   1. Sign up through an invite link.
@@ -579,3 +586,82 @@ Sign-in emails still come from `MAIL_FROM`; change it to an `alliapp.io` address
   4. Buy a membership.
   5. Check the sponsor's commission.
 - Back up the database daily. The ledger is the record of what every user is owed.
+
+### Testnet dry run
+
+A second copy of the site on the same server, with its own database, on BNB Chain testnet (`CHAIN_ID=97`) and a
+worthless test token, so deposits, memberships, commissions, withdrawals and sweeping can be tried with fake money.
+It listens on `127.0.0.1:3001` only, so nobody reaches it from the internet; you open it through an SSH tunnel.
+`npm run testnet` (`scripts/testnet.js`) does the chain side and refuses to run unless `CHAIN_ID=97`.
+
+This whole flow (wallets, token, deposits, a 10% commission, an approved withdrawal paid on chain, and four sweeps
+with gas sent from the treasury) has been run against a local node with chain id 97. It has not yet run on the public
+testnet, which is what this is for.
+
+1. **Make the copy**, without the live keys, and an empty database (CyberPanel → Databases → Create Database):
+   ```bash
+   cd /home/allirun.allicoin.io
+   rsync -a --exclude='.env*' app/ app-testnet/
+   cd app-testnet
+   ```
+2. **Write its `.env`** (only these lines; everything else keeps its default):
+   ```
+   NODE_ENV=development
+   PORT=3001
+   PUBLIC_URL=http://localhost:3001
+   DB_NAME=…            # the new, empty database
+   DB_USER=…
+   DB_PASSWORD=…
+   APP_SECRET=…         # openssl rand -hex 32
+   BSC_RPC_URL=…        # a BNB Chain TESTNET RPC that allows eth_getLogs (NodeReal, Ankr, QuickNode, publicnode)
+   CHAIN_ID=97
+   ```
+   No `SMTP_URL`: sign-in codes are written to the log instead of emailed, so test accounts can use any made-up email.
+   No `ADMIN_HOST`: the back office is at `/admin/` on the same address.
+3. **Make throwaway wallets**: a treasury key and deposit seed (into `.env.payout`) and a "tester" wallet that plays a
+   member's own wallet (into `.env.tester`), all testnet only:
+   ```bash
+   npm run testnet -- wallets
+   ```
+   Put the `DEPOSIT_XPUB=…` line it prints into `.env`.
+4. **Get test BNB** for the tester address it printed, from a BNB Chain testnet faucet (0.3 BNB is plenty).
+5. **Deploy the test token**, then put the two lines it prints (`USDT_ADDRESS`, `DEPOSIT_START_BLOCK`) into `.env`:
+   ```bash
+   npm run testnet -- token
+   ```
+6. **Fill the treasury's gas tank**, check everything, and set up the database:
+   ```bash
+   npm run testnet -- gas 0.1
+   npm run testnet -- check
+   npm run migrate
+   npm run set-initial-treasury -- <the treasury address from step 3>
+   ```
+7. **Start it** next to the live processes:
+   ```bash
+   pm2 start src/server.js --name test-web
+   pm2 start src/workers/deposits.js --name test-deposits
+   pm2 start src/workers/payouts.js --name test-payouts --node-args="--env-file=.env.payout"
+   ```
+8. **Open it from your computer** through a tunnel, then browse to `http://localhost:3001` (member site) and
+   `http://localhost:3001/admin/` (back office, which shows a TESTNET label):
+   ```bash
+   ssh -L 3001:127.0.0.1:3001 root@<server>
+   ```
+   Sign-in codes: `pm2 logs test-web --lines 50 --nostream | grep '"mail"'`. Make your own account superadmin with
+   `npm run make-superadmin -- <email>` (sign in once first).
+9. **Copy the live settings** into the test back office: Commission Config (membership price and commission levels;
+   a new database starts with every level at 0%), then Settings (turn withdrawals on).
+10. **Test the referral payout**:
+    1. Sign up member A, buy A a membership (deposit first, below). Commissions only go to sponsors with an active
+       membership.
+    2. Open A's invite link and sign up member B (use a private window).
+    3. Deposit for B: copy B's deposit address from the Deposit screen, then
+       `npm run testnet -- send <B's deposit address> 30`. The balance updates after a few blocks.
+    4. B buys a membership. A's balance goes up by the level-1 commission; check it in the back office too.
+    5. A withdraws to any address. Approve it in Withdrawals. The test-payouts worker pays it from the treasury; the
+       link opens on testnet.bscscan.com.
+    6. Within a minute or two, each deposit address is swept: the treasury sends it a little BNB for gas, and the
+       USDT moves to the treasury. Wallet & Treasury lists every sweep and the gas spent.
+    7. `npm run testnet -- balances <addresses…>` shows BNB and test USDT for the treasury, the tester and any address.
+11. **When done**: `pm2 delete test-web test-deposits test-payouts && pm2 save`. The testnet keys are worthless:
+    never send real money to them, and never put them in the live `.env.payout`.

@@ -68,6 +68,9 @@ export default async function adminRoutes(app) {
     role: req.user.role,
     permissions: permissionsOf(req.user),
     permissionLabels: PERMISSIONS,
+    // So the back office links to the right BscScan, and says so plainly when it runs on testnet.
+    chainId: ctx.cfg.chain.chainId,
+    explorerUrl: ctx.cfg.chain.explorerUrl,
   }));
 
   // ======================= Dashboard =======================
