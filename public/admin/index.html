@@ -923,7 +923,7 @@ const tierPill = (t) => (t ? `<span class="pill ${t === 'GOLD' ? 'p-amber' : t =
 async function pageLegacy(el) {
   const tab = (location.hash.split('?')[1] || '').replace('tab=', '') || 'requests';
   const o = await api('/admin/legacy');
-  el.innerHTML = header('Old accounts', 'Members of the old AURA RUN site: the archive read from its admin panel, and requests to move old accounts over') + `
+  el.innerHTML = header('Old accounts', 'Members of the old AURA RUN site: the archive read from its admin panel, and requests to move their team and progress over. Old wallets do not move.') + `
     <div class="grid g4" style="margin-bottom:14px">
       <div class="card stat"><div class="label">Old members in the archive</div><div class="value">${num(o.archive.members, 0)}</div><div class="sub">${num(o.archive.commissions, 0)} old commission rows</div></div>
       <div class="card stat good"><div class="label">Moved to ALLI Run</div><div class="value">${num(o.archive.claimed, 0)}</div><div class="sub">${o.archive.members ? Math.round((100 * o.archive.claimed) / o.archive.members) : 0}% of the archive</div></div>
@@ -971,7 +971,7 @@ async function legacyMove({ userId, legacyId, requestId = null }) {
   const v = await modal({
     title: 'Move old account',
     wide: true,
-    text: `Old AURA RUN account <b class="mono">${esc(p.legacy.email)}</b> → ALLI Run member <b class="mono">${esc(p.member.email)}</b>${p.member.username ? ` (@${esc(p.member.username)})` : ''}. This happens once: the old account cannot be moved again, and this member cannot receive another.`,
+    text: `Old AURA RUN account <b class="mono">${esc(p.legacy.email)}</b> → ALLI Run member <b class="mono">${esc(p.member.email)}</b>${p.member.username ? ` (@${esc(p.member.username)})` : ''}. This happens once: the old account cannot be moved again, and this member cannot receive another.<br><b>The old AURA RUN wallet does not move</b>: its address is only for recognising the member. The member uses their ALLI Run wallet.`,
     fields: [
       { name: 'balances', type: 'checkbox', label: 'Balances', value: true, hint: `Add ${num(plan.alli, 6)} ALLI (held in ALLI Run) and ${usdt(plan.usdt)} USDT (to their balance, in the ledger)` },
       { name: 'tier', type: 'checkbox', label: 'Shoe tier', value: !!plan.tier, disabled: !plan.tier, hint: plan.tier ? `${plan.tier.from} → ${plan.tier.to}` : `No change (old tier ${p.legacy.tier || 'unknown'} is not higher)` },
@@ -1006,7 +1006,7 @@ async function legacyRequestDrawer(id, refresh) {
         <dt>Now holds</dt><dd>${usdt(m.balance)} USDT · ${num(m.alli_balance, 4)} ALLI · ${esc(m.shoe_tier)}</dd></dl>
         <p><button class="link" data-member="${m.id}">Open member</button></p></div>
       <div class="card"><h3>What they told us</h3><dl class="kv" style="grid-template-columns:110px 1fr">
-        <dt>Old email</dt><dd class="mono">${esc(r.old_email || '—')}</dd><dt>Old wallet</dt><dd class="mono">${esc(r.old_wallet || '—')}</dd>
+        <dt>Old email</dt><dd class="mono">${esc(r.old_email || '—')}</dd><dt>Old wallet</dt><dd class="mono">${esc(r.old_wallet || '—')} <span class="note">(not moved)</span></dd>
         <dt>Old sponsor</dt><dd class="mono">${esc(r.old_sponsor || '—')}</dd><dt>Contact</dt><dd>${esc(r.contact || '—')}</dd>
         <dt>Details</dt><dd>${esc(r.details || '—')}</dd></dl></div>
     </div>
@@ -1099,7 +1099,7 @@ async function archiveDrawer(id, back = null, refresh = null) {
     </div>
     <div class="card"><dl class="kv">
       <dt>Joined (old site time)</dt><dd>${esc(String(c.registeredAt || '—').replace('T', ' ').slice(0, 19))}</dd><dt>Old sponsor</dt><dd class="mono">${esc(c.sponsorEmail || '—')}</dd>
-      <dt>Old custodial wallet</dt><dd class="mono">${esc(c.wallet || '—')}</dd><dt>AURA id</dt><dd class="mono">${esc(c.auraId || '—')}</dd>
+      <dt>Old AURA RUN wallet <span class="note">(not moved; for recognising the member)</span></dt><dd class="mono">${esc(c.wallet || '—')}</dd><dt>AURA id</dt><dd class="mono">${esc(c.auraId || '—')}</dd>
     </dl></div>
     ${!c.claimedUserId ? '<div class="row" style="margin:14px 0"><button class="primary" data-move>Move to a member…</button></div>' : ''}
     <div class="section-title">Old team <small>members whose old sponsor was ${esc(c.email)}</small></div>

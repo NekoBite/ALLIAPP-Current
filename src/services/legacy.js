@@ -18,6 +18,8 @@ import { moveSponsor } from './sponsor.js';
  *   - they used another email on the old site, often one with no inbox: they send a request with what they remember,
  *     staff talk to them in the request's conversation (and by email to their new, verified address), find the old
  *     account in the archive and move it.
+ * The old AURA RUN wallet never moves: its vendor held the keys and is gone. Its address is kept in the archive only
+ * to help staff recognise a member. What moves is the member's team and recorded progress.
  * Moving (`applyLegacy`) happens once per old account and once per new account, in one transaction:
  *   ALLI balance → users.alli_balance (an alli_entries row), USDT balance → the ledger (kind legacy_import), the shoe
  *   tier if the old one was higher, and the sponsor tree (services/sponsor.js): the member goes back under their old
@@ -355,6 +357,7 @@ function describeApplied(a) {
   if (a.tier) lines.push(`Shoe: ${a.tier.to[0].toUpperCase()}${a.tier.to.slice(1)}.`);
   if (a.sponsor) lines.push(`You are back under your old sponsor${a.sponsor.username ? ` @${a.sponsor.username}` : ''}.`);
   if (a.downline.length) lines.push(`${a.downline.length} member${a.downline.length === 1 ? '' : 's'} from your old team ${a.downline.length === 1 ? 'is' : 'are'} back in your team.`);
+  lines.push('Your old AURA RUN wallet does not move: use your ALLI Run wallet.');
   return lines.join('\n');
 }
 
