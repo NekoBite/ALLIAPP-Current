@@ -1,21 +1,26 @@
 import nodemailer from 'nodemailer';
+import { plainEmail } from './emails.js';
 
 /**
- * Returns { send({to, subject, text}) }.
+ * Returns { send({to, subject, text, html}) }. An email sent with text only gets the ALLI Run HTML frame around it
+ * (lib/emails.js), so every email looks the same. `publicUrl` is where the logo and links point.
  * Without SMTP_URL (local development) messages are printed to the log instead of sent.
  */
-export function createMailer(smtp, log = console) {
+export function createMailer(smtp, log = console, { publicUrl = '' } = {}) {
+  const withHtml = (msg) => ({ ...msg, html: msg.html ?? plainEmail({ publicUrl, subject: msg.subject, text: msg.text }) });
   if (!smtp.url) {
     return {
       async send(msg) {
-        log.info({ mail: msg }, 'SMTP_URL not set — email not sent');
+        // The HTML is left out of the log: the text says the same, and it keeps sign-in codes readable there.
+        log.info({ mail: { to: msg.to, subject: msg.subject, text: msg.text } }, 'SMTP_URL not set — email not sent');
       },
     };
   }
   const transport = nodemailer.createTransport(smtp.url);
   return {
-    async send({ to, subject, text }) {
-      await transport.sendMail({ from: smtp.from, to, subject, text });
+    async send(msg) {
+      const { to, subject, text, html } = withHtml(msg);
+      await transport.sendMail({ from: smtp.from, to, subject, text, html });
     },
   };
 }

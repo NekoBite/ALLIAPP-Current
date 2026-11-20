@@ -1,12 +1,12 @@
 // Helpers for a dry run on BNB Chain TESTNET. Refuses to touch any chain but testnet (CHAIN_ID=97).
 //
 // Run it in the directory of the TEST copy of the site (its own .env, its own database), never the live one:
-//   npm run testnet -- wallets            make a throwaway treasury key, deposit seed and tester wallet
+//   npm run testnet -- wallets            make a throwaway hot wallet key, deposit seed and tester wallet
 //   npm run testnet -- check              check the RPC (chain id, eth_getLogs) and the setup
 //   npm run testnet -- token              deploy Test USDT (worthless) from the tester wallet
-//   npm run testnet -- gas <bnb>          send test BNB from the tester to the treasury (its gas tank)
+//   npm run testnet -- gas <bnb>          send test BNB from the tester to the hot wallet (the gas tank)
 //   npm run testnet -- send <to> <usdt>   send Test USDT from the tester, e.g. to a member's deposit address
-//   npm run testnet -- balances [addr…]   BNB and Test USDT of the treasury, the tester and any addresses
+//   npm run testnet -- balances [addr…]   BNB and Test USDT of the hot wallet, the tester and any addresses
 //
 // Keys made here are for testnet only. They are written to .env.payout and .env.tester (chmod 600) in plain text:
 // never send real money to them, and never reuse them on mainnet.
@@ -108,9 +108,9 @@ const commands = {
     writeSecretFile('.env.tester',
       '# TESTNET ONLY. Plays a member\'s own wallet: holds test BNB and Test USDT, deploys the token, sends deposits.\n'
       + `TESTER_PRIVATE_KEY=${tester.privateKey}\n`);
-    console.log('Wrote .env.payout (treasury key + deposit seed) and .env.tester (tester wallet), both chmod 600.\n');
-    console.log(`Treasury (gas tank):  ${treasury.address}`);
-    console.log(`Tester wallet:        ${tester.address}\n`);
+    console.log('Wrote .env.payout (hot wallet key + deposit seed) and .env.tester (tester wallet), both chmod 600.\n');
+    console.log(`Hot wallet (gas tank): ${treasury.address}`);
+    console.log(`Tester wallet:         ${tester.address}  (also use it as the watch-only treasury)\n`);
     console.log('Next:');
     console.log(`  1. Put this line in .env:\n       DEPOSIT_XPUB=${xpub}`);
     console.log(`  2. Get test BNB for the tester wallet from a BNB Chain testnet faucet (0.3 BNB is plenty):\n       ${tester.address}`);
@@ -160,7 +160,7 @@ const commands = {
     if (pay.PAYOUT_PRIVATE_KEY) {
       const t = new Wallet(pay.PAYOUT_PRIVATE_KEY).address;
       const bnb = await p.getBalance(t);
-      line(bnb >= parseEther(String(process.env.PAYOUT_MIN_BNB || '0.005')), `treasury ${t} has ${formatEther(bnb)} BNB for gas`);
+      line(bnb >= parseEther(String(process.env.PAYOUT_MIN_BNB || '0.005')), `hot wallet ${t} has ${formatEther(bnb)} BNB for gas`);
     }
     console.log(ok ? '\nAll set.' : '\nFix the lines marked FIX, then run this again.');
   },
@@ -183,7 +183,7 @@ const commands = {
     const p = provider();
     const tester = testerWallet(p);
     const to = treasuryWallet(p).address;
-    await sent(`Sending ${amount} test BNB to the treasury ${to}`,
+    await sent(`Sending ${amount} test BNB to the hot wallet ${to}`,
       tester.sendTransaction({ to, value: parseEther(String(amount)), ...(await fees(p)) }));
   },
 
@@ -201,7 +201,7 @@ const commands = {
   async balances(addrs) {
     const p = provider();
     const c = await usdt(p);
-    const rows = [['treasury', treasuryWallet(p).address], ['tester', testerWallet(p).address]];
+    const rows = [['hot', treasuryWallet(p).address], ['tester', testerWallet(p).address]];
     for (const a of addrs) {
       if (!isAddress(a)) fail(`Not an address: ${a}`);
       rows.push(['', getAddress(a)]);

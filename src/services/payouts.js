@@ -84,15 +84,15 @@ export async function processNextPayout(ctx, payout, opts = {}) {
     return { action: 'idle' };
   }
 
-  // The treasury pays withdrawals and also sends gas to deposit addresses being swept. A gas transfer in flight holds
-  // the treasury's next nonce: wait for it, so the two never sign with the same one.
+  // The hot wallet pays withdrawals, sends gas to deposit addresses being swept, and moves funds to the treasury. A gas
+  // transfer or a move in flight holds its next nonce: wait for it, so two never sign with the same one.
   if (await treasuryBusyWithSweep(db)) return { action: 'waiting_sweep', id: next.id };
 
   const net = toUnits(next.net_amount);
   if (usdt < net || native < minNative) {
     const message = usdt < net
-      ? `The treasury needs more USDT (has ${fromUnits(usdt)}, next withdrawal needs ${fromUnits(net)})`
-      : `The treasury needs more BNB for gas (has ${fromUnits(native)})`;
+      ? `The hot wallet needs more USDT (has ${fromUnits(usdt)}, next withdrawal needs ${fromUnits(net)})`
+      : `The hot wallet needs more BNB for gas (has ${fromUnits(native)})`;
     await setStatus(db, { address: payout.address, usdt: fromUnits(usdt), bnb: fromUnits(native), message });
     return { action: 'insufficient', id: next.id, message };
   }

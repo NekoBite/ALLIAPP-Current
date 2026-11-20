@@ -1,3 +1,4 @@
+import { codeEmail } from '../lib/emails.js';
 import { hmac, sha256, randomToken, sixDigitCode, safeEqualHex } from '../lib/crypto.js';
 import { withTx } from '../db.js';
 import { createUser, findUserByEmail, normaliseEmail } from './users.js';
@@ -46,11 +47,7 @@ export async function requestLoginCode(ctx, rawEmail) {
     'INSERT INTO login_codes (email, code_hash, expires_at) VALUES (?, ?, UTC_TIMESTAMP() + INTERVAL ? MINUTE)',
     [email, hmac(cfg.appSecret, `${email}:${code}`), cfg.loginCodeMinutes],
   );
-  await mailer.send({
-    to: email,
-    subject: `Your ALLI Run code: ${code}`,
-    text: `Your ALLI Run sign-in code is ${code}\n\nIt expires in ${cfg.loginCodeMinutes} minutes. If you did not request it, ignore this email.`,
-  });
+  await mailer.send({ to: email, ...codeEmail({ publicUrl: cfg.publicUrl, code, minutes: cfg.loginCodeMinutes }) });
   return { resendIn: cfg.resendSeconds, expiresMinutes: cfg.loginCodeMinutes };
 }
 

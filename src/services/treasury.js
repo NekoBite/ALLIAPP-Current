@@ -34,9 +34,12 @@ export async function pendingTreasuryChanges(db) {
 }
 
 /**
- * The first treasury address. Takes effect immediately, with no signature: there is nothing to protect yet. Set from
+ * The treasury is watch-only: the client's own wallet, where staff move what the hot wallet does not need. Only its
+ * address is stored, never a key (see migrations/016_hot_wallet.sql).
+ *
+ * The first treasury address takes effect immediately, with no signature: there is nothing to protect yet. Set from
  * the server command line, or by a superadmin in the back office (who must type the address twice). Every later change
- * needs a signature from the new wallet and a waiting period.
+ * needs a signature from the new wallet and a waiting period, because moves to the treasury go wherever it points.
  */
 export async function setInitialTreasury(db, address, { actorId = null, ip = null, via = 'cli' } = {}) {
   const addr = normaliseAddress(address);
@@ -76,11 +79,11 @@ export async function setInitialTreasuryFromAdmin(ctx, admin, { address, confirm
   return addr;
 }
 
-function assertSuperadminStepUp(cfg, admin) {
-  if (admin.role !== 'superadmin') throw new Forbidden('Only a superadmin can change the treasury');
+export function assertSuperadminStepUp(cfg, admin, what = 'change the treasury') {
+  if (admin.role !== 'superadmin') throw new Forbidden(`Only a superadmin can ${what}`);
   const ageMin = (Date.now() - new Date(admin.session_created_at).getTime()) / 60_000;
   if (!(ageMin <= cfg.recentAuthMinutes)) {
-    throw new Forbidden(`For security, sign in again (within the last ${cfg.recentAuthMinutes} minutes) before changing the treasury`);
+    throw new Forbidden(`For security, sign in again (within the last ${cfg.recentAuthMinutes} minutes) before you ${what}`);
   }
 }
 
@@ -165,7 +168,7 @@ export async function cancelTreasuryChange(ctx, admin, id, ip = null) {
   });
 }
 
-async function notifySuperadmins({ db, mailer, log }, msg) {
+export async function notifySuperadmins({ db, mailer, log }, msg) {
   const [admins] = await db.query("SELECT email FROM users WHERE role = 'superadmin'");
   const extra = (process.env.TREASURY_ALERT_EMAILS || '').split(',').map((s) => s.trim()).filter(Boolean);
   for (const to of new Set([...admins.map((a) => a.email), ...extra])) {

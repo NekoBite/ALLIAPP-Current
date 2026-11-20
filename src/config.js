@@ -50,6 +50,9 @@ export function loadConfig(overrides = {}) {
       explorerUrl: int('CHAIN_ID', 56) === 97 ? 'https://testnet.bscscan.com' : 'https://bscscan.com',
       // BEP-20 USDT ("BSC-USD") on BNB Smart Chain. Verify on BscScan before going live.
       usdtAddress: process.env.USDT_ADDRESS || '0x55d398326f99059fF775485246999027B3197955',
+      // ALLICOIN (BEP-20). Shown for the hot wallet and the treasury, and can be moved to the treasury. None on testnet
+      // unless ALLI_ADDRESS is set.
+      alliAddress: process.env.ALLI_ADDRESS ?? (int('CHAIN_ID', 56) === 56 ? '0x823FD06ADaA5588140552C50e453885d35a5A1Fd' : ''),
       confirmations: int('DEPOSIT_CONFIRMATIONS', 15),
       startBlock: int('DEPOSIT_START_BLOCK', 0),
       blockChunk: int('DEPOSIT_BLOCK_CHUNK', 1000),

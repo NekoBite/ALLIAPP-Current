@@ -4,6 +4,7 @@ import { normaliseAddress } from '../lib/wallet.js';
 import { currentSettings, ValidationError } from './settings.js';
 import { post } from './ledger.js';
 import { audit } from './audit.js';
+import { notify } from './notify.js';
 
 class Forbidden extends Error {
   constructor(m) { super(m); this.statusCode = 403; }
@@ -147,12 +148,15 @@ export async function rejectWithdrawal(ctx, admin, { id, reason, ip = null }) {
   return { ok: true };
 }
 
-export async function notifyUser({ db, mailer, log }, userId, subject, text) {
+/** Tells the member about their withdrawal: in the app, and by email (always: it is their money). */
+export async function notifyUser({ db, log }, userId, subject, text) {
   try {
-    const [[u]] = await db.query('SELECT email FROM users WHERE id = ?', [userId]);
-    if (u) await mailer.send({ to: u.email, subject, text });
+    await notify(db, userId, {
+      kind: 'withdrawal', title: subject.replace(/^Your ALLI Run withdrawal/, 'Your withdrawal'), body: text,
+      link: '/account/balance', cta: 'See your balance',
+    });
   } catch (err) {
-    log?.error?.({ err, userId }, 'withdrawal email failed');
+    log?.error?.({ err, userId }, 'withdrawal notice failed');
   }
 }
 

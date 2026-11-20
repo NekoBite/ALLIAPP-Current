@@ -7,6 +7,7 @@ import { audit } from './audit.js';
 import { currentSettings, ValidationError, SHOE_TIERS } from './settings.js';
 import { STAFF_ROLES } from './staff.js';
 import { moveSponsor } from './sponsor.js';
+import { notify as notifyMember } from './notify.js';
 
 /**
  * Old AURA RUN accounts.
@@ -343,8 +344,7 @@ export async function applyLegacy(ctx, actor, { userId, legacyId, requestId = nu
     });
     return { applied, legacy };
   });
-  const [[u]] = await ctx.db.query('SELECT email FROM users WHERE id = ?', [userId]);
-  await notify(ctx, u?.email, 'Your AURA RUN progress is in ALLI Run', `${describeApplied(result.applied)}\n\nOpen ALLI Run to see it.`);
+  await notify(ctx, userId, 'Your AURA RUN progress is in ALLI Run', describeApplied(result.applied));
   return { applied: result.applied, legacyId: result.legacy.id };
 }
 
@@ -361,12 +361,12 @@ function describeApplied(a) {
   return lines.join('\n');
 }
 
-async function notify(ctx, to, subject, text) {
-  if (!to) return;
+async function notify(ctx, userId, title, body) {
+  if (!userId) return;
   try {
-    await ctx.mailer.send({ to, subject, text });
+    await notifyMember(ctx.db, userId, { kind: 'legacy', title, body, link: '/account/legacy', cta: 'Open old AURA RUN account' });
   } catch (err) {
-    ctx.log?.warn({ err: err.message }, 'legacy notice email failed');
+    ctx.log?.warn({ err: err.message }, 'legacy notice failed');
   }
 }
 
@@ -604,25 +604,25 @@ export async function getRequest(db, id) {
 export async function staffLegacyMessage(ctx, actor, id, { body, needsInfo = true, ip = null }) {
   const text = field(body, 2000, 'The message');
   if (!text) throw new ValidationError('Write a message');
-  const email = await withTx(ctx.db, async (conn) => {
-    const [[r]] = await conn.query('SELECT r.id, r.status, u.email FROM legacy_requests r JOIN users u ON u.id = r.user_id WHERE r.id = ? FOR UPDATE', [id]);
+  const memberId = await withTx(ctx.db, async (conn) => {
+    const [[r]] = await conn.query('SELECT r.id, r.status, r.user_id FROM legacy_requests r WHERE r.id = ? FOR UPDATE', [id]);
     if (!r) throw refuse(404, 'Request not found');
     if (!['open', 'needs_info'].includes(r.status)) throw new ValidationError('This request is closed');
     await conn.query("INSERT INTO legacy_request_messages (request_id, author, staff_id, body) VALUES (?, 'staff', ?, ?)", [id, actor.id, text]);
     await conn.query('UPDATE legacy_requests SET status = ?, member_unread = 1, staff_unread = 0 WHERE id = ?', [needsInfo ? 'needs_info' : 'open', id]);
-    return r.email;
+    return r.user_id;
   });
   await audit(ctx.db, { actorId: actor.id, ip, action: 'legacy.message', details: { requestId: id, needsInfo } });
-  await notify(ctx, email, 'ALLI Run: about your old AURA RUN account',
-    `Our team wrote about your old AURA RUN account:\n\n${text}\n\nTo answer, open ALLI Run → Account → Old AURA RUN account.`);
+  await notify(ctx, memberId, 'About your old AURA RUN account',
+    `Our team wrote about your old AURA RUN account:\n\n${text}\n\nTo answer, open Account → Old AURA RUN account.`);
   return { ok: true };
 }
 
 export async function rejectRequest(ctx, actor, id, { reason, ip = null }) {
   const text = field(reason, 500, 'The reason');
   if (!text) throw new ValidationError('Give the reason the member will see');
-  const email = await withTx(ctx.db, async (conn) => {
-    const [[r]] = await conn.query('SELECT r.id, r.status, u.email FROM legacy_requests r JOIN users u ON u.id = r.user_id WHERE r.id = ? FOR UPDATE', [id]);
+  const memberId = await withTx(ctx.db, async (conn) => {
+    const [[r]] = await conn.query('SELECT r.id, r.status, r.user_id FROM legacy_requests r WHERE r.id = ? FOR UPDATE', [id]);
     if (!r) throw refuse(404, 'Request not found');
     if (!['open', 'needs_info'].includes(r.status)) throw new ValidationError('This request is already closed');
     await conn.query(
@@ -630,10 +630,10 @@ export async function rejectRequest(ctx, actor, id, { reason, ip = null }) {
       [actor.id, text, id],
     );
     await conn.query("INSERT INTO legacy_request_messages (request_id, author, staff_id, body) VALUES (?, 'staff', ?, ?)", [id, actor.id, `We could not move an old account to yours: ${text}`]);
-    return r.email;
+    return r.user_id;
   });
   await audit(ctx.db, { actorId: actor.id, ip, action: 'legacy.reject', details: { requestId: id, reason: text } });
-  await notify(ctx, email, 'ALLI Run: about your old AURA RUN account', `We could not move an old AURA RUN account to yours:\n\n${text}\n\nYou can start a new request in ALLI Run → Account → Old AURA RUN account.`);
+  await notify(ctx, memberId, 'About your old AURA RUN account', `We could not move an old AURA RUN account to yours:\n\n${text}\n\nYou can start a new request in Account → Old AURA RUN account.`);
   return { ok: true };
 }
 

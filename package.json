@@ -16,7 +16,8 @@
     "set-default-sponsor": "node scripts/set-default-sponsor.js",
     "set-initial-treasury": "node scripts/set-initial-treasury.js",
     "test": "node --test --test-concurrency=1 test/*.test.js",
-    "testnet": "node scripts/testnet.js"
+    "testnet": "node scripts/testnet.js",
+    "hot-wallet": "node scripts/hot-wallet.js"
   },
   "dependencies": {
     "@fastify/cookie": "^11.1.5",

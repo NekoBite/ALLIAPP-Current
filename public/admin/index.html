@@ -22,6 +22,7 @@
   input, select, textarea { background: var(--panel-2); border: 1px solid var(--line); border-radius: 8px; padding: 8px 10px; min-width: 0; }
   input:focus, select:focus, textarea:focus { outline: 2px solid var(--accent-soft); border-color: var(--accent); }
   button { cursor: pointer; border: 1px solid var(--line); background: var(--panel-2); border-radius: 8px; padding: 8px 14px; }
+  a.btn { display: inline-block; border: 1px solid var(--line); background: var(--panel-2); border-radius: 8px; padding: 8px 14px; color: inherit; text-decoration: none; }
   button:hover { border-color: var(--muted); }
   button.primary { background: var(--accent); border-color: var(--accent); color: #04120a; font-weight: 600; }
   button.primary:hover { background: var(--accent-hot); }
@@ -220,12 +221,13 @@ const PAGES = [
   { id: 'withdrawals', label: 'Withdrawals', icon: '⇪', allow: () => can('withdrawals.process') || can('finance.view'), render: pageWithdrawals },
   { id: 'commissions', label: 'Commissions', icon: '⑂', allow: () => can('finance.view'), render: pageCommissions },
   { id: 'legacy', label: 'Old accounts', icon: '⟲', allow: () => can('members.legacy'), render: pageLegacy },
+  { id: 'announcements', label: 'Announcements', icon: '✉', allow: () => can('notifications.send'), render: pageAnnouncements },
   { id: 'audit', label: 'Admin Logs', icon: '☰', allow: () => can('audit.view'), render: pageAudit },
   { group: 'Configuration' },
   { id: 'commission-config', label: 'Commission Config', icon: '%', allow: () => true, render: pageCommissionConfig },
   { id: 'quests', label: 'Quests & Rewards', icon: '★', allow: () => true, render: pageQuests },
   { id: 'settings', label: 'Settings', icon: '⚙', allow: () => true, render: pageSettings },
-  { id: 'wallet', label: 'Wallet & Treasury', icon: '◈', allow: () => can('wallet.view'), render: pageWallet },
+  { id: 'wallet', label: 'System Wallet & Gas', icon: '◈', allow: () => can('wallet.view'), render: pageWallet },
   { id: 'staff', label: 'Staff & Roles', icon: '⛨', allow: () => isSuper(), render: pageStaff },
 ];
 
@@ -1176,58 +1178,128 @@ async function pageWallet(el) {
   const w = await api('/admin/wallet');
   const p = w.payout || {};
   const t = w.treasury;
+  const ws = w.wallets || {};
+  const hot = ws.hot || (p.address ? { address: p.address, bnb: p.bnb, usdt: p.usdt, alli: null } : null);
+  const tb = ws.treasury && t && ws.treasury.address.toLowerCase() === t.address.toLowerCase() ? ws.treasury : null;
   const sw = w.sweeps || { totals: {}, rows: [], status: null };
-  const keyMismatch = t && p.address && p.address.toLowerCase() !== t.address.toLowerCase();
-  const SWEEP = { ready: ['Waiting', 'p-grey'], funding: ['Sending gas', 'p-amber'], sweeping: ['Sweeping', 'p-amber'], swept: ['Swept', 'p-green'], failed: ['Needs staff', 'p-red'] };
-  el.innerHTML = header('Wallet & Treasury', 'The treasury is the gas tank: it pays withdrawals and the gas for sweeping deposits into it', '<button id="w-ref">Refresh</button>') + `
-    ${!t ? `<div class="card" style="border-color:var(--amber)"><h3>Set the treasury address</h3>
-      <p class="note">No treasury is set yet. It receives swept deposits, pays withdrawals and pays the BNB gas for everything on BNB Chain. Its private key goes on the server in <span class="mono">.env.payout</span> as <span class="mono">PAYOUT_PRIVATE_KEY</span> (see README). This first address needs no signature; any later change does, and waits ${w.treasuryDelayHours} hours.</p>
-      ${isSuper() ? `<form id="t-init" class="grid" style="gap:10px;max-width:560px">
-        <label class="field">Treasury address<input name="address" class="mono" placeholder="0x…" autocomplete="off"></label>
-        <label class="field">Type it again<input name="confirm" class="mono" placeholder="0x…" autocomplete="off"></label>
-        <div><button class="primary">Set treasury</button></div></form>` : '<p class="warn">Ask a superadmin to set it.</p>'}</div>` : ''}
-    <div class="card" ${t ? '' : 'style="margin-top:14px"'}><div class="row" style="justify-content:space-between"><h3 style="margin:0">Treasury <span class="pill p-amber">hot wallet · gas tank</span></h3>
+  const alertAt = Number(w.hotWalletAlertBnb || 0);
+  const low = hot && alertAt > 0 && Number(hot.bnb) < alertAt;
+  const same = hot && t && hot.address.toLowerCase() === t.address.toLowerCase();
+  const SWEEP = { ready: ['Waiting', 'p-grey'], funding: ['Sending gas', 'p-amber'], sweeping: ['Sweeping', 'p-amber'], swept: ['Done', 'p-green'], failed: ['Needs staff', 'p-red'] };
+  const MOVE = { approved: ['Waiting', 'p-grey'], sending: ['Sending', 'p-amber'], sent: ['Sent', 'p-green'], failed: ['Failed', 'p-red'], cancelled: ['Cancelled', 'p-grey'] };
+  const copyBtn = (a) => `<button data-copy="${esc(a)}">Copy</button>`;
+  const addrRow = (a) => `<div class="row" style="gap:8px;margin:6px 0 14px"><div class="mono" style="flex:1;min-width:0;overflow-wrap:anywhere;background:var(--panel-2);padding:10px 12px;border-radius:8px">${esc(a)}</div>${copyBtn(a)}<a class="btn" href="${BSCSCAN}/address/${esc(a)}" target="_blank" rel="noopener">BscScan</a></div>`;
+  const tiles = (b, { gas = false } = {}) => `<div class="grid ${w.alliEnabled ? 'g3' : 'g2'}">
+      <div class="card stat ${gas && low ? 'bad' : ''}"><div class="label">BNB${gas ? ' (gas)' : ''}</div><div class="value">${b ? num(b.bnb, 6) : '—'}</div><div class="sub">BNB</div></div>
+      <div class="card stat"><div class="label">USDT</div><div class="value">${b ? usdt(b.usdt) : '—'}</div><div class="sub">USDT</div></div>
+      ${w.alliEnabled ? `<div class="card stat"><div class="label">ALLI</div><div class="value">${b && b.alli !== null ? num(b.alli, 2) : '—'}</div><div class="sub">ALLI</div></div>` : ''}
+    </div>`;
+
+  el.innerHTML = header('System Wallet & Gas', 'Hot wallet balances, BNB alert threshold, moves to the treasury, and deposit sweeps', '<button id="w-ref">Refresh</button>') + `
+    ${low ? `<div class="card" style="border-color:var(--red);margin-bottom:14px"><b style="color:var(--red)">The hot wallet is low on BNB.</b> It has ${num(hot.bnb, 6)} BNB, below the alert threshold of ${num(alertAt, 6)}. Withdrawals and sweeps stop when it runs out of gas: send it BNB from the treasury.</div>` : ''}
+
+    <div class="card"><div class="row" style="justify-content:space-between"><div><h3 style="margin:0">Hot Wallet (BSC)</h3>
+      <p class="note" style="margin:4px 0 0">Pays withdrawals and all BNB gas, and receives swept deposits. Its private key is on the server, read only by the treasury worker (<span class="mono">allirun-payouts</span>).</p></div></div>
+      ${hot ? addrRow(hot.address) + tiles(hot, { gas: true }) : '<p class="warn">The treasury worker has not reported yet. Put the hot wallet\'s key on the server (<span class="mono">npm run hot-wallet -- new</span>) and start the worker.</p>'}
+      ${hot ? `<div class="grid g2" style="margin-top:12px">
+        <div class="card stat"><div class="label">Approved withdrawals, waiting to send</div><div class="value">${usdt(w.queue.approved_total)}</div><div class="sub">${w.queue.approved_count} withdrawals · ${w.queue.sending_count} sending now${Number(hot.usdt) < Number(w.queue.approved_total) ? ' · <span style="color:var(--red)">more than the hot wallet holds</span>' : ''}</div></div>
+        <div class="card stat"><div class="label">Worker</div><div class="sub" style="color:var(--text);font-size:13px">${esc(p.message || 'not running yet')}</div><div class="sub">balances read ${dt(ws.at || p.at)}</div></div></div>` : ''}
+
+      <div class="card" style="margin-top:12px"><div class="row" style="justify-content:space-between"><div><b>BNB alert threshold</b>
+        <p class="note" style="margin:4px 0 0">Superadmins are emailed, and this page turns red, when the hot wallet's BNB falls below this.</p></div>
+        <div class="row" style="gap:10px"><b class="mono">${alertAt ? `${num(alertAt, 6)} BNB` : 'Off'}</b>${can('settings.edit') ? '<button id="w-alert">Edit</button>' : ''}</div></div></div>
+
+      <div class="card" style="margin-top:12px"><b>⇄ Move to treasury</b>
+        <p class="note" style="margin:4px 0 10px">Send funds from the hot wallet to the treasury${t ? ` (<span class="mono">${esc(short(t.address))}</span>)` : ''}. Moves always go to the current treasury address. The worker never moves USDT that approved withdrawals need, or the hot wallet's last ${num(0.005, 3)} BNB of gas.</p>
+        ${!t ? '<p class="warn">Set the treasury address first (below).</p>' : same ? '<p class="note">The hot wallet and the treasury are the same wallet: nothing to move.</p>' : isSuper() ? `<form id="w-move" class="row" style="gap:8px;flex-wrap:wrap">
+          <select name="token" style="width:110px"><option>USDT</option><option>BNB</option>${w.alliEnabled ? '<option>ALLI</option>' : ''}</select>
+          <input name="amount" placeholder="Amount" inputmode="decimal" style="flex:1;min-width:140px" autocomplete="off">
+          <button type="button" id="w-max">Max</button><button class="primary">Send</button></form>
+          <p class="note" id="w-holds" style="margin-top:6px"></p>` : '<p class="note">Only a superadmin can move funds.</p>'}
+        ${w.transfers.length ? `<div class="table-wrap" style="margin-top:10px"><table><thead><tr><th>#</th><th>Token</th><th class="num">Amount</th><th>To</th><th>Status</th><th>Tx</th><th>Requested</th><th></th></tr></thead><tbody>
+          ${w.transfers.map((x) => `<tr><td>${x.id}</td><td>${esc(x.token)}</td><td class="num">${num(x.amount, 6)}</td><td>${addrLink(x.to_address)}</td>
+            <td><span class="pill ${(MOVE[x.status] || [])[1] || 'p-grey'}">${esc((MOVE[x.status] || [x.status])[0])}</span>${x.error ? `<br><span class="note">${esc(x.error)}</span>` : ''}</td>
+            <td>${txLink(x.tx_hash)}</td><td>${dt(x.created_at)}<br><span class="note">${esc(x.requested_by || '')}</span></td>
+            <td>${isSuper() && x.status === 'approved' ? `<button class="danger" data-move-cancel="${x.id}">Cancel</button>` : ''}</td></tr>`).join('')}
+        </tbody></table></div>` : ''}
+      </div>
+    </div>
+
+    <div class="card" style="margin-top:14px"><div class="row" style="justify-content:space-between"><div><h3 style="margin:0">Treasury Wallet <span class="pill p-grey">👁 Watch-only</span></h3>
+      <p class="note" style="margin:4px 0 0">Receives what you move from the hot wallet and holds the reserves. Address only: no private key is stored on the server.</p></div>
       ${isSuper() && t ? '<button id="t-change">Change address</button>' : ''}</div>
-      <p class="note">Swept deposits arrive here. Withdrawals are paid from here, and so is the BNB gas for withdrawals and for sweeping. Its key is on the server, read only by the treasury worker (<span class="mono">allirun-payouts</span>). Keep enough BNB for gas; move what is not needed for day-to-day withdrawals to cold storage.</p>
-      <p>${t ? addrLink(t.address) : '<span class="warn">Not set</span>'}</p>
-      ${keyMismatch ? `<p class="error">The worker holds the key of ${esc(p.address)}, not the treasury's. Withdrawals and sweeps are stopped until the treasury's key is in .env.payout and the worker restarts.</p>` : ''}
-      ${p.address ? `<div class="grid g4">
-        <div class="card stat"><div class="label">BNB (gas)</div><div class="value" style="color:${Number(p.bnb) < 0.02 ? 'var(--red)' : 'inherit'}">${num(p.bnb, 6)}</div></div>
-        <div class="card stat"><div class="label">USDT</div><div class="value">${usdt(p.usdt)}</div></div>
-        <div class="card stat"><div class="label">Approved, waiting to send</div><div class="value">${usdt(w.queue.approved_total)}</div><div class="sub">${w.queue.approved_count} withdrawals · ${w.queue.sending_count} sending now</div></div>
-        <div class="card stat"><div class="label">Worker</div><div class="sub" style="color:var(--text);font-size:13px">${esc(p.message || '')}</div><div class="sub">updated ${dt(p.at)}</div></div>
-      </div>${Number(p.usdt) < Number(w.queue.approved_total) ? '<p class="warn">The treasury holds less USDT than the approved withdrawals.</p>' : ''}`
-      : '<p class="warn">The treasury worker has not reported yet. Start it on the server to see balances here.</p>'}
+      ${t ? addrRow(t.address) + tiles(tb) : `<p class="note" style="margin-top:10px">No treasury is set yet. Use the client's own wallet: only its address goes here, never its key. This first address needs no signature; any later change does, and waits ${w.treasuryDelayHours} hours.</p>
+        ${isSuper() ? `<form id="t-init" class="grid" style="gap:10px;max-width:560px">
+          <label class="field">Treasury address<input name="address" class="mono" placeholder="0x…" autocomplete="off"></label>
+          <label class="field">Type it again<input name="confirm" class="mono" placeholder="0x…" autocomplete="off"></label>
+          <div><button class="primary">Set treasury</button></div></form>` : '<p class="warn">Ask a superadmin to set it.</p>'}`}
       ${w.pendingTreasury.length ? `<div class="section-title">Pending changes</div><div class="table-wrap"><table><thead><tr><th>New address</th><th>Requested by</th><th>Takes effect</th><th></th></tr></thead><tbody>
         ${w.pendingTreasury.map((x) => `<tr><td>${addrLink(x.address)}</td><td class="mono">${esc(x.requested_by_email)}</td><td>${dt(x.effective_at)}</td><td>${isSuper() ? `<button class="danger" data-cancel="${x.id}">Cancel</button>` : ''}</td></tr>`).join('')}
-      </tbody></table></div><p class="note">When a change takes effect, put the new treasury's key in .env.payout and restart the treasury worker.</p>` : ''}
+      </tbody></table></div>` : ''}
     </div>
-    <div class="card" style="margin-top:14px"><h3>Deposit sweeps</h3>
-      <p class="note">USDT that members deposit lands in their own deposit addresses. The treasury worker sends each one just enough BNB for gas from the treasury, then moves its USDT into the treasury. Members' balances do not change. Sweeping needs the deposit seed (<span class="mono">DEPOSIT_MNEMONIC</span>) in .env.payout.</p>
+
+    <div class="card" style="margin-top:14px"><h3>Settlement / Sweep history</h3>
+      <p class="note">USDT that members deposit lands in their own deposit addresses and is credited to them. The worker then sends each address just enough BNB for gas from the hot wallet, and moves its USDT into the hot wallet. Members' balances do not change. Sweeping needs the deposit seed (<span class="mono">DEPOSIT_MNEMONIC</span>) in .env.payout.</p>
       <div class="grid g4">
         <div class="card stat"><div class="label">Waiting to be swept</div><div class="value">${usdt(w.unsweptDeposits.unswept)}</div><div class="sub">${w.unsweptDeposits.n} deposits</div></div>
         <div class="card stat good"><div class="label">Swept so far</div><div class="value">${usdt(sw.totals.swept)}</div><div class="sub">${num(sw.totals.sweptCount, 0)} sweeps</div></div>
-        <div class="card stat"><div class="label">Gas sent for sweeps</div><div class="value">${num(sw.totals.gas, 6)}</div><div class="sub">BNB from the treasury</div></div>
+        <div class="card stat"><div class="label">Gas sent for sweeps</div><div class="value">${num(sw.totals.gas, 6)}</div><div class="sub">BNB from the hot wallet</div></div>
         <div class="card stat ${Number(sw.totals.failed) ? 'bad' : ''}"><div class="label">Sweeper</div><div class="sub" style="color:var(--text);font-size:13px">${esc(sw.status?.message || 'not running yet')}</div><div class="sub">${num(sw.totals.active, 0)} in progress · ${num(sw.totals.failed, 0)} need staff</div></div>
       </div>
-      ${sw.rows.length ? `<div class="table-wrap" style="margin-top:12px"><table><thead><tr><th>#</th><th>Member</th><th>Deposit address</th><th class="num">USDT</th><th class="num">Gas (BNB)</th><th>Status</th><th>Tx</th><th>When</th></tr></thead><tbody>
-        ${sw.rows.map((r) => `<tr><td>${r.id}</td><td class="mono">${esc(r.email)}</td><td>${addrLink(r.deposit_address)}</td><td class="num">${usdt(r.amount)}</td><td class="num">${num(r.gas_total, 6)}</td>
-          <td><span class="pill ${(SWEEP[r.status] || [])[1] || 'p-grey'}">${esc((SWEEP[r.status] || [r.status])[0])}</span>${r.error ? `<br><span class="note">${esc(r.error)}</span>` : ''}</td>
-          <td>${txLink(r.sweep_tx_hash || r.gas_tx_hash)}</td><td>${dt(r.swept_at || r.created_at)}</td></tr>`).join('')}
+      ${sw.rows.length ? `<div class="table-wrap" style="margin-top:12px"><table><thead><tr><th>Date</th><th>User</th><th>Deposit address</th><th class="num">USDT</th><th class="num">Gas (BNB)</th><th>Sweep tx</th><th>Swept</th></tr></thead><tbody>
+        ${sw.rows.map((r) => `<tr><td>${dt(r.swept_at || r.created_at)}</td><td class="mono">${esc(r.email)}</td><td>${addrLink(r.deposit_address)}</td><td class="num">${usdt(r.amount)}</td><td class="num">${num(r.gas_total, 6)}</td>
+          <td>${txLink(r.sweep_tx_hash || r.gas_tx_hash)}</td>
+          <td><span class="pill ${(SWEEP[r.status] || [])[1] || 'p-grey'}">${esc((SWEEP[r.status] || [r.status])[0])}</span>${r.error ? `<br><span class="note">${esc(r.error)}</span>` : ''}</td></tr>`).join('')}
       </tbody></table></div>` : '<p class="note" style="margin-top:12px">No sweeps yet.</p>'}
     </div>`;
-  $('#w-ref', el).onclick = () => pageWallet(el).catch(fail);
-  el.querySelectorAll('[data-cancel]').forEach((b) => b.onclick = () => api(`/admin/treasury/${b.dataset.cancel}/cancel`, { method: 'POST' }).then(() => { toast('Treasury change cancelled'); pageWallet(el); }).catch(fail));
+
+  const reload = () => pageWallet(el).catch(fail);
+  $('#w-ref', el).onclick = reload;
+  el.querySelectorAll('[data-copy]').forEach((b) => b.onclick = () => navigator.clipboard.writeText(b.dataset.copy).then(() => toast('Address copied')).catch(() => toast('Could not copy', true)));
+  el.querySelectorAll('[data-cancel]').forEach((b) => b.onclick = () => api(`/admin/treasury/${b.dataset.cancel}/cancel`, { method: 'POST' }).then(() => { toast('Treasury change cancelled'); reload(); }).catch(fail));
+  el.querySelectorAll('[data-move-cancel]').forEach((b) => b.onclick = () => api(`/admin/hot-wallet/transfers/${b.dataset.moveCancel}/cancel`, { method: 'POST' }).then(() => { toast('Move cancelled'); reload(); }).catch(fail));
+  const alertBtn = $('#w-alert', el);
+  if (alertBtn) alertBtn.onclick = async () => {
+    const v = await modal({ title: 'BNB alert threshold', text: 'Email superadmins and turn this page red when the hot wallet\'s BNB falls below this. 0 turns the alert off.', fields: [{ name: 'bnb', label: 'BNB', value: String(w.hotWalletAlertBnb ?? '0.02') }], confirm: 'Save' });
+    if (v) api('/admin/settings', { method: 'PUT', body: { config: { hotWalletAlertBnb: v.bnb.trim() }, note: 'BNB alert threshold' } }).then(() => { toast('Saved'); reload(); }).catch(fail);
+  };
+  const move = $('#w-move', el);
+  if (move) {
+    const holds = () => {
+      const tok = move.token.value;
+      const have = tok === 'BNB' ? hot?.bnb : tok === 'ALLI' ? hot?.alli : hot?.usdt;
+      const extra = tok === 'USDT' && Number(w.queue.approved_total) ? ` · ${usdt(w.queue.approved_total)} is kept for approved withdrawals` : tok === 'BNB' ? ' · 0.005 BNB is kept for gas' : '';
+      $('#w-holds', el).textContent = `Hot wallet holds: ${have === null || have === undefined ? '—' : num(have, 6)} ${tok}${extra}`;
+      return Number(have || 0);
+    };
+    holds();
+    move.token.onchange = holds;
+    $('#w-max', el).onclick = () => {
+      const tok = move.token.value; let m = holds();
+      if (tok === 'USDT') m -= Number(w.queue.approved_total || 0);
+      if (tok === 'BNB') m -= 0.006;
+      move.amount.value = m > 0 ? String(Math.floor(m * 1e6) / 1e6) : '0';
+    };
+    move.onsubmit = async (e) => {
+      e.preventDefault();
+      const v = Object.fromEntries(new FormData(move));
+      if (!(Number(v.amount) > 0)) return toast('Enter an amount', true);
+      const ok = await modal({ title: 'Move to treasury', text: `Send <b>${esc(v.amount)} ${esc(v.token)}</b> from the hot wallet to the treasury <b class="mono">${esc(t.address)}</b>? All superadmins are emailed.`, confirm: 'Send' });
+      if (!ok) return;
+      api('/admin/hot-wallet/transfers', { method: 'POST', body: { token: v.token, amount: v.amount.trim() } })
+        .then(() => { toast('Sent to the worker: it goes out within a minute'); reload(); }).catch(fail);
+    };
+  }
   const ch = $('#t-change', el);
   if (ch) ch.onclick = () => treasuryChange(el);
   const init = $('#t-init', el);
   if (init) init.onsubmit = async (e) => {
     e.preventDefault();
     const v = Object.fromEntries(new FormData(init));
-    const ok = await modal({ title: 'Set the treasury', text: `The treasury will be <b class="mono">${esc(v.address.trim())}</b>. It takes effect now. Make sure you have this wallet's private key: the server needs it to pay withdrawals and gas.`, confirm: 'Set treasury' });
-    if (!ok) return pageWallet(el);
+    const ok = await modal({ title: 'Set the treasury', text: `The treasury will be <b class="mono">${esc(v.address.trim())}</b>. It takes effect now. It is watch-only: no key is needed or stored. Moves from the hot wallet go here.`, confirm: 'Set treasury' });
+    if (!ok) return reload();
     api('/admin/treasury/initial', { method: 'POST', body: { address: v.address.trim(), confirm: v.confirm.trim() } })
-      .then(() => { toast('Treasury set'); pageWallet(el); }).catch((x) => { fail(x); pageWallet(el); });
+      .then(() => { toast('Treasury set'); reload(); }).catch((x) => { fail(x); reload(); });
   };
 }
 
@@ -1252,6 +1324,70 @@ async function treasuryChange(el) {
   if (!v) return;
   api('/admin/treasury/change', { method: 'POST', body: { nonce: ch.nonce, signature: v.signature.trim() } })
     .then((r) => { toast(`Scheduled: takes effect ${dt(r.effective_at)}. All superadmins have been emailed.`); pageWallet(el); }).catch(fail);
+}
+
+// ============================== Announcements ==============================
+const SCREENS = [['', 'Nothing (just the message)'], ['/', 'Today'], ['/referrals', 'Invite & earn'], ['/referrals/run', 'ALLI RUN team'],
+  ['/account/balance', 'USDT balance (deposit, membership)'], ['/run', 'Run'], ['/account', 'Account'], ['custom', 'Another screen or web address…']];
+const AUDIENCE = { all: 'All members', active: 'Members with an active membership', inactive: 'Members without an active membership', member: 'One member' };
+
+async function pageAnnouncements(el) {
+  const h = await api('/admin/notifications');
+  el.innerHTML = header('Announcements', 'Send members a message: it appears under the bell in the app, and by email if you choose') + `
+    <div class="grid g2" style="align-items:start">
+      <form class="card" id="an-form"><h3>New announcement</h3>
+        <label class="field">Send to<select name="audience">${Object.entries(AUDIENCE).map(([k, v]) => `<option value="${k}">${esc(v)}</option>`).join('')}</select></label>
+        <label class="field" id="an-member" hidden>Member's username or email<input name="member" placeholder="@username or name@example.com" autocomplete="off"></label>
+        <label class="field">Title<input name="title" maxlength="160" placeholder="e.g. New season starts Monday" autocomplete="off"></label>
+        <label class="field">Message<textarea name="body" rows="6" maxlength="2000" placeholder="What members should know. Blank lines make paragraphs."></textarea><span class="note" id="an-count">0 / 2000</span></label>
+        <label class="field">Tapping it opens<select name="screen">${SCREENS.map(([v, l]) => `<option value="${v}">${esc(l)}</option>`).join('')}</select></label>
+        <label class="field" id="an-custom" hidden>Screen path or https:// address<input name="custom" placeholder="/referrals or https://…" autocomplete="off"></label>
+        <label class="row" style="gap:8px;margin:6px 0 12px"><input type="checkbox" name="email"> Also send by email</label>
+        <p class="note" id="an-reach">Choose who it is for to see how many members it reaches.</p>
+        <div class="row" style="gap:8px"><button type="button" id="an-preview">Check reach</button><button class="primary">Send</button></div>
+        <p class="note" style="margin-top:10px">Members can turn announcement emails off (Account → Notifications); a message to one member is always emailed when you tick email. Emails go out steadily in the background: ${num(h.emailsWaiting, 0)} waiting now.</p>
+      </form>
+      <div class="card"><h3>How it looks in the app</h3>
+        <div style="background:var(--panel-2);border-radius:14px;padding:14px 16px;display:flex;gap:12px">
+          <div style="width:36px;height:36px;border-radius:50%;background:var(--accent);display:grid;place-items:center;color:#06210F;font-weight:800;flex:none">✉</div>
+          <div style="min-width:0"><b id="pv-title">Title</b><div class="note" id="pv-body" style="white-space:pre-wrap;margin-top:4px">Your message</div><div class="note" style="margin-top:6px">now</div></div>
+        </div>
+      </div>
+    </div>
+    <div class="section-title" style="margin-top:18px">Sent</div>
+    ${h.broadcasts.length ? `<div class="table-wrap"><table><thead><tr><th>When</th><th>Title</th><th>To</th><th class="num">Members</th><th class="num">Read</th><th class="num">Emails</th><th>By</th></tr></thead><tbody>
+      ${h.broadcasts.map((b) => `<tr><td>${dt(b.created_at)}</td><td><b>${esc(b.title)}</b><br><span class="note">${esc(String(b.body).slice(0, 120))}${String(b.body).length > 120 ? '…' : ''}</span></td>
+        <td>${esc(AUDIENCE[b.audience] || b.audience)}${b.audience === 'member' ? `<br><span class="note mono">${esc(b.target_username ? '@' + b.target_username : b.target_email || '')}</span>` : ''}</td>
+        <td class="num">${num(b.recipients, 0)}</td><td class="num">${num(b.read_count, 0)}${b.recipients ? ` <span class="note">(${Math.round((100 * b.read_count) / b.recipients)}%)</span>` : ''}</td>
+        <td class="num">${b.send_email ? num(b.emails, 0) : '—'}</td><td class="mono">${esc(b.created_by || '')}</td></tr>`).join('')}
+    </tbody></table></div>` : '<p class="note">Nothing sent yet.</p>'}`;
+
+  const f = $('#an-form', el);
+  const link = () => (f.screen.value === 'custom' ? f.custom.value.trim() : f.screen.value) || null;
+  const body = () => ({ audience: f.audience.value, member: f.member.value.trim(), title: f.title.value.trim(), body: f.body.value.trim(), link: link(), email: f.email.checked });
+  const sync = () => {
+    $('#an-member', el).hidden = f.audience.value !== 'member';
+    $('#an-custom', el).hidden = f.screen.value !== 'custom';
+    $('#an-count', el).textContent = `${f.body.value.length} / 2000`;
+    $('#pv-title', el).textContent = f.title.value || 'Title';
+    $('#pv-body', el).textContent = f.body.value || 'Your message';
+  };
+  f.oninput = sync; f.onchange = sync; sync();
+  const reach = async () => {
+    const r = await api('/admin/notifications/preview', { method: 'POST', body: body() });
+    $('#an-reach', el).textContent = `Goes to ${num(r.recipients, 0)} member${r.recipients === 1 ? '' : 's'} (${r.label})${f.email.checked ? `, ${num(r.emails, 0)} by email` : ', in the app only'}.`;
+    return r;
+  };
+  $('#an-preview', el).onclick = () => reach().catch(fail);
+  f.onsubmit = async (e) => {
+    e.preventDefault();
+    let r;
+    try { r = await reach(); } catch (x) { return fail(x); }
+    const ok = await modal({ title: 'Send announcement', text: `<b>${esc(f.title.value)}</b> goes to <b>${num(r.recipients, 0)}</b> member${r.recipients === 1 ? '' : 's'}${f.email.checked ? ` and <b>${num(r.emails, 0)}</b> email${r.emails === 1 ? '' : 's'}` : ''}. This cannot be taken back.`, confirm: 'Send' });
+    if (!ok) return;
+    api('/admin/notifications', { method: 'POST', body: body() })
+      .then((x) => { toast(`Sent to ${num(x.recipients, 0)} members${x.emails ? `, ${num(x.emails, 0)} emails on their way` : ''}`); pageAnnouncements(el).catch(fail); }).catch(fail);
+  };
 }
 
 // ============================== Staff & roles ==============================

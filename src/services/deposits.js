@@ -2,6 +2,7 @@ import { id as keccakId, zeroPadValue, getAddress } from 'ethers';
 import { withTx } from '../db.js';
 import { fromUnits } from '../lib/money.js';
 import { post } from './ledger.js';
+import { notify } from './notify.js';
 
 export const TRANSFER_TOPIC = keccakId('Transfer(address,address,uint256)');
 const CURSOR = 'deposits.last_block';
@@ -37,6 +38,12 @@ export async function creditDeposit(db, { userId, txHash, logIndex, blockNumber,
     );
     if (res.affectedRows === 0) return false;
     await post(conn, { userId, amount, kind: 'deposit', refType: 'deposit', refId: Number(res.insertId) });
+    const n = Number(fromUnits(amount)).toLocaleString('en-US', { maximumFractionDigits: 6 });
+    await notify(conn, userId, {
+      kind: 'deposit', title: `${n} USDT deposit received`,
+      body: `${n} USDT arrived at your deposit address and is in your ALLI Run balance.`,
+      link: '/account/balance', cta: 'See your balance',
+    });
     return true;
   });
 }

@@ -1,4 +1,5 @@
 import { test, before, after, beforeEach } from 'node:test';
+import { sendOutbox } from '../src/services/notify.js';
 import assert from 'node:assert/strict';
 import { Wallet, keccak256, toUtf8Bytes } from 'ethers';
 import { setup, makeUser, login, balance, staffLogin } from './helpers.js';
@@ -125,6 +126,7 @@ test('member can cancel while pending; admin rejection refunds and emails the re
   const r = await t.app.inject({ method: 'POST', url: `/api/admin/withdrawals/${b.id}/reject`, headers: { cookie: adminCookie }, payload: { reason: 'Please verify your account' } });
   assert.equal(r.statusCode, 200, r.body);
   assert.equal(await balance(t, u), '100.000000000000000000');
+  await sendOutbox(t.ctx); // notices are emailed from the outbox
   assert.ok(t.sent.some((m) => m.to === `w${n}@x.com` && /Please verify your account/.test(m.text)));
 
   // A rejected one can't be cancelled or rejected again
@@ -173,7 +175,8 @@ test('payout: signs, saves before broadcasting, confirms, and emails the user', 
   assert.equal((await processNextPayout(t.ctx, chain, { confirmations: 3 })).action, 'sent');
   assert.equal(await statusOf(w.id), 'sent');
   assert.equal(chain.signed.length, 1, 'signed exactly once');
-  assert.ok(t.sent.some((m) => /withdrawal was sent/.test(m.subject) && m.text.includes(chain.signed[0].hash)));
+  await sendOutbox(t.ctx); // notices are emailed from the outbox
+  assert.ok(t.sent.some((m) => /withdrawal was sent/.test(m.subject) && m.text.includes(chain.signed[0].hash) && /<html/.test(m.html)));
   assert.equal(await balance(t, u), '75.000000000000000000');
 });
 
