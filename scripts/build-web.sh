@@ -35,6 +35,10 @@ build() { # $1 = output dir, then env assignments
 build "$OUT/app" EXPO_PUBLIC_DATA_SOURCE=allirun EXPO_PUBLIC_CHAIN=mainnet
 build "$OUT/demo" EXPO_PUBLIC_DATA_SOURCE=mock EXPO_PUBLIC_DEMO=on EXPO_BASE_URL=/demo
 
+# Brotli and gzip copies of every script, wasm module and font, served by src/app.js to browsers that accept
+# them (see scripts/precompress.mjs). About a minute: Brotli at its best setting is slow on the 8 MB wasm.
+node "$HERE/scripts/precompress.mjs" "$OUT/app" "$OUT/demo"
+
 # Every file the build made has to reach git, or the deployed site 404s on it while it works on this machine.
 ignored="$(git -C "$HERE" ls-files --others --ignored --exclude-standard -- web)"
 if [ -n "$ignored" ]; then

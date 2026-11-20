@@ -132,13 +132,21 @@ export async function buildApp(ctx, { logger = true } = {}) {
   const hasApp = existsSync(path.join(WEB_APP_DIR, 'index.html'));
   const hasDemo = existsSync(path.join(WEB_DEMO_DIR, 'index.html'));
   if (hasApp) {
-    // The bundle's file names carry a content hash, so a browser may keep them for good.
+    // Every file name under _expo/ and assets/ carries a content hash (Expo's export names them so), so a
+    // browser may keep them for good. scripts/build-web.sh writes .br and .gz copies of the scripts, the
+    // CanvasKit wasm and the fonts; `preCompressed` sends the one the browser accepts, or the original.
     await app.register(fastifyStatic, {
       root: path.join(WEB_APP_DIR, '_expo'), prefix: '/_expo/', decorateReply: false, immutable: true, maxAge: '365d',
+      preCompressed: true,
     });
-    await app.register(fastifyStatic, { root: path.join(WEB_APP_DIR, 'assets'), prefix: '/assets/', decorateReply: false, maxAge: '7d' });
+    await app.register(fastifyStatic, {
+      root: path.join(WEB_APP_DIR, 'assets'), prefix: '/assets/', decorateReply: false, immutable: true, maxAge: '365d',
+      preCompressed: true,
+    });
   }
-  if (hasDemo) await app.register(fastifyStatic, { root: WEB_DEMO_DIR, prefix: '/demo/', decorateReply: false, index: false });
+  if (hasDemo) {
+    await app.register(fastifyStatic, { root: WEB_DEMO_DIR, prefix: '/demo/', decorateReply: false, index: false, preCompressed: true });
+  }
 
   // HTML is never cached, so a deploy reaches everyone on their next page load.
   const page = (reply, file, root) => reply.header('cache-control', 'no-cache').sendFile(file, root, { cacheControl: false });

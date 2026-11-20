@@ -1,6 +1,6 @@
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
-import { readdirSync, readFileSync } from 'node:fs';
+import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs';
 import path from 'node:path';
 import { setup } from './helpers.js';
 import { buildApp, WEB_APP_DIR } from '../src/app.js';
@@ -28,6 +28,52 @@ test('the app bundle is served, and cached for good because its name carries a c
   assert.equal(r.statusCode, 200);
   assert.match(r.headers['content-type'], /javascript/);
   assert.match(r.headers['cache-control'], /immutable/);
+});
+
+const COMPRESSED = new Set(['.js', '.css', '.wasm', '.ttf', '.otf', '.json', '.svg']);
+const walk = (dir) => readdirSync(dir, { withFileTypes: true })
+  .flatMap((e) => (e.isDirectory() ? walk(path.join(dir, e.name)) : [path.join(dir, e.name)]));
+
+test('scripts, the garden wasm and fonts go out compressed to browsers that accept it, the original to the rest', async () => {
+  const wasmFile = walk(path.join(WEB_APP_DIR, 'assets')).find((f) => f.endsWith('.wasm'));
+  assert.ok(wasmFile, 'the build has the CanvasKit wasm');
+  const rel = path.relative(WEB_APP_DIR, wasmFile).split(path.sep).join('/');
+  const size = (suffix) => statSync(wasmFile + suffix).size;
+
+  for (const prefix of ['', '/demo']) {
+    const url = `${prefix}/${rel}`;
+    const br = await get(url, { 'accept-encoding': 'gzip, deflate, br' });
+    assert.equal(br.statusCode, 200, url);
+    assert.equal(br.headers['content-encoding'], 'br', `${url} goes out as Brotli`);
+    assert.equal(br.headers['content-type'], 'application/wasm', 'and keeps its own type, so it can be compiled as it streams');
+    assert.match(br.headers.vary ?? '', /accept-encoding/i, 'caches keep the variants apart');
+    assert.equal(br.rawPayload.length, size('.br'));
+  }
+
+  const gz = await get(`/${rel}`, { 'accept-encoding': 'gzip' });
+  assert.equal(gz.headers['content-encoding'], 'gzip', 'a browser without Brotli gets gzip');
+  assert.equal(gz.rawPayload.length, size('.gz'));
+
+  const plain = await get(`/${rel}`);
+  assert.equal(plain.headers['content-encoding'], undefined, 'a client that asks for nothing gets the original');
+  assert.equal(plain.rawPayload.length, size(''));
+  assert.match(plain.headers['cache-control'], /immutable/, 'assets are content-hashed, so they are cached for good');
+
+  const js = readdirSync(path.join(WEB_APP_DIR, '_expo', 'static', 'js', 'web')).find((f) => /^entry-.*\.js$/.test(f));
+  const script = await get(`/_expo/static/js/web/${js}`, { 'accept-encoding': 'br' });
+  assert.equal(script.headers['content-encoding'], 'br', 'the main app script is compressed too');
+  assert.match(script.headers['content-type'], /javascript/);
+});
+
+test('every script, wasm module and font in both builds has its .br and .gz committed next to it', () => {
+  for (const dir of ['app', 'demo']) {
+    for (const file of walk(path.join(WEB_APP_DIR, '..', dir))) {
+      if (!COMPRESSED.has(path.extname(file)) || statSync(file).size < 1024) continue;
+      for (const suffix of ['.br', '.gz']) {
+        assert.ok(existsSync(file + suffix), `${path.relative(WEB_APP_DIR, file)}${suffix} is missing: run scripts/build-web.sh, not expo export alone`);
+      }
+    }
+  }
 });
 
 test('every font and image the app asks for is served (they must be committed, not just built)', async () => {
