@@ -27,6 +27,8 @@ import { notify as notifyMember, maskEmail } from './notify.js';
  * under the default sponsor or under nobody: a sponsor chosen with an invite link is never replaced.
  * Sponsor and direct referrals come from the member's old profile page. When the archive has the member only from the
  * Members list (profile not read), neither is known: such an account is not moved automatically, and staff are told.
+ * Migration campaign: an old Silver or Gold account also gets `legacyFreeMembershipDays` (Settings) of membership, from
+ * the moment it is moved, added to any membership already running. No money moves and no commission is paid for it.
  * Commission the old system paid is history only (legacy_commissions).
  */
 
@@ -242,6 +244,12 @@ async function newAccountFor(conn, email) {
 /** Whether a member's sponsor may be replaced by their old one: only no sponsor, or the default sponsor's placement. */
 const movable = (u) => !STAFF_ROLES.includes(u.role) && (!u.sponsor_id || u.sponsor_source === 'default');
 
+/** Days of free membership moving this old account gives: the campaign's days for an old Silver or Gold account. */
+function freeMembershipDays(legacy, config) {
+  const tier = String(legacy.tier ?? '').toLowerCase();
+  return (tier === 'silver' || tier === 'gold') ? Math.max(0, Number(config.legacyFreeMembershipDays) || 0) : 0;
+}
+
 /** Whether the archive has this old account's profile page (where its sponsor and direct referrals are read). */
 const profileRead = (legacy) => (parseJson(legacy.profile) ?? {}).profileRead !== false;
 
@@ -250,8 +258,11 @@ const profileRead = (legacy) => (parseJson(legacy.profile) ?? {}).profileRead !=
  * `profileRead` false: the archive has this account only from the Members list, so its sponsor and team are unknown.
  */
 export async function planApply(conn, user, legacy) {
+  const { config } = await currentSettings(conn);
   const plan = {
     profileRead: profileRead(legacy),
+    // Days of free membership the move gives (the migration campaign), 0 when none.
+    freeMembershipDays: freeMembershipDays(legacy, config),
     tier: null,
     sponsor: null,
     sponsorNote: null,
@@ -311,8 +322,18 @@ export async function applyLegacy(ctx, actor, { userId, legacyId, requestId = nu
     if (!plan.profileRead && !want.incomplete) {
       throw refuse(409, 'The archive does not have this old account\'s profile page yet, so its sponsor and team are unknown. Import a newer archive first, or move it anyway without them.');
     }
-    const applied = { legacyEmail: legacy.email, tier: null, sponsor: null, downline: [], notes: [] };
+    const applied = { legacyEmail: legacy.email, tier: null, sponsor: null, downline: [], freeMembership: null, notes: [] };
     const reason = `Old AURA RUN account ${legacy.email}`;
+
+    // The migration campaign: free membership for an old Silver or Gold account, starting now (or added to a
+    // membership already running).
+    if (plan.freeMembershipDays > 0) {
+      const now = new Date();
+      const base = user.membership_expires_at && new Date(user.membership_expires_at) > now ? new Date(user.membership_expires_at) : now;
+      const until = new Date(base.getTime() + plan.freeMembershipDays * 86_400_000);
+      await conn.query('UPDATE users SET membership_expires_at = ? WHERE id = ?', [until, userId]);
+      applied.freeMembership = { days: plan.freeMembershipDays, until: until.toISOString() };
+    }
 
     if (want.tier && plan.tier) {
       await conn.query('UPDATE users SET shoe_tier = ? WHERE id = ?', [plan.tier.to, userId]);
@@ -357,6 +378,10 @@ export async function applyLegacy(ctx, actor, { userId, legacyId, requestId = nu
 
 function describeApplied(a) {
   const lines = [`Your old AURA RUN account (${a.legacyEmail}) has been moved to this account.`];
+  if (a.freeMembership) {
+    const until = new Date(a.freeMembership.until).toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric', timeZone: 'UTC' });
+    lines.push(`Welcome back: ${a.freeMembership.days} days of free membership, active until ${until}.`);
+  }
   if (a.tier) lines.push(`Shoe: ${a.tier.to[0].toUpperCase()}${a.tier.to.slice(1)}.`);
   if (a.sponsor) lines.push(`You are back under your old sponsor${a.sponsor.username ? ` @${a.sponsor.username}` : ''}.`);
   if (a.downline.length) lines.push(`${a.downline.length} member${a.downline.length === 1 ? '' : 's'} from your old team ${a.downline.length === 1 ? 'is' : 'are'} back in your team.`);
@@ -393,7 +418,11 @@ export async function memberLegacyStatus(db, user) {
   const [[req]] = await db.query('SELECT * FROM legacy_requests WHERE user_id = ? ORDER BY id DESC LIMIT 1', [user.id]);
   return {
     prompt: !user.legacy_prompted_at && !STAFF_ROLES.includes(user.role) && !claimed,
-    match: match ? { ...memberView(match), movesNow: config.legacyAutoClaim && match.verified !== 0 && profileRead(match) } : null,
+    match: match ? {
+      ...memberView(match),
+      movesNow: config.legacyAutoClaim && match.verified !== 0 && profileRead(match),
+      freeMembershipDays: freeMembershipDays(match, config),
+    } : null,
     claimed: claimed ? { ...memberView(claimed), movedAt: claimed.claimed_at } : null,
     request: req ? await requestView(db, req) : null,
   };

@@ -504,7 +504,7 @@ async function drawMemberDrawer(id, refresh) {
       <dt>Upline</dt><dd>${d.upline.length ? d.upline.map((u) => `Gen ${u.generation}: ${esc(u.username || '(no username)')}`).join(' · ') : '— (no sponsor)'}${m.sponsor_source ? ` <span class="note">· ${({ invite: 'joined with an invite link', default: 'placed under the default sponsor', legacy: 'back under their old AURA RUN sponsor' })[m.sponsor_source]}</span>` : ''}</dd>
       ${d.sponsorChanges?.length ? `<dt>Sponsor changes</dt><dd>${d.sponsorChanges.map((c) => `${day(c.created_at)}: ${esc(c.from_sponsor || 'none')} → <b>${esc(c.to_sponsor || '?')}</b> <span class="note">(${esc(c.reason || c.source)}${c.actor ? `, ${esc(c.actor)}` : ''})</span>`).join('<br>')}</dd>` : ''}
       ${d.legacy ? `<dt>Old AURA RUN account</dt><dd class="mono">${esc(d.legacy.email)} <span class="note">moved ${dt(d.legacy.claimed_at)} · ${num(d.legacy.alli_balance, 4)} ALLI · ${usdt(d.legacy.usdt_balance)} USDT</span></dd>` : ''}
-      <dt>Downline</dt><dd>${d.generations.length ? d.generations.map((g) => `Gen ${g.generation}: ${g.members}`).join(' · ') : 'none'}</dd>
+      <dt>Team members</dt><dd>${d.generations.length ? d.generations.map((g) => `Gen ${g.generation}: ${g.members}`).join(' · ') : 'none'}</dd>
       <dt>Rank</dt><dd>${rankCell(d.generations.reduce((n, g) => n + Number(g.members), 0))}</dd>
     </dl></div>
     <div class="row" style="margin:14px 0">
@@ -663,13 +663,13 @@ async function pageCommissions(el) {
     <form class="filters" id="cf">
       <label class="field">Generation<select name="generation"><option value="">All</option>${[1, 2, 3, 4, 5, 6].map((g) => `<option value="${g}">Gen ${g}</option>`).join('')}</select></label>
       <label class="field">From<input type="date" name="from" value="${f.from}"></label><label class="field">To<input type="date" name="to" value="${f.to}"></label>
-      <label class="field" style="flex:1;min-width:220px">Search<input name="q" placeholder="upline or downline email / username"></label>
+      <label class="field" style="flex:1;min-width:220px">Search<input name="q" placeholder="upline or team member email / username"></label>
       <button class="primary">Search</button></form><div id="ct"></div>`;
   const draw = async () => {
     const r = await api(`/admin/commissions?${new URLSearchParams(Object.entries(f).filter(([, v]) => v))}`);
     const wrap = $('#ct', el);
     wrap.innerHTML = `<p class="note">${num(r.total, 0)} payouts · <b style="color:var(--text)">${usdt(r.amount)} USDT</b> in this range</p>
-      <div class="table-wrap"><table><thead><tr><th>Date</th><th>Beneficiary (upline)</th><th>Source (downline)</th><th>Purchase</th><th>Gen</th><th>Rule</th><th class="num">Amount (USDT)</th><th>Status</th></tr></thead><tbody>
+      <div class="table-wrap"><table><thead><tr><th>Date</th><th>Beneficiary (upline)</th><th>Source (team member)</th><th>Purchase</th><th>Gen</th><th>Rule</th><th class="num">Amount (USDT)</th><th>Status</th></tr></thead><tbody>
       ${r.rows.map((c) => `<tr><td>${dt(c.created_at)}</td><td><button class="link" data-member="${c.beneficiary_id}">${esc(c.beneficiary || c.beneficiary_email)}</button></td>
         <td>${esc(c.source || c.source_email)}</td><td>${c.purchase_kind === 'extra_runs' ? `${c.quantity} extra runs` : 'Membership'} <span class="note">${usdt(c.price)}</span></td><td><span class="pill p-grey">Gen ${c.generation}</span></td><td class="mono">${esc(c.rule.replace('percent:', '').replace('fixed:', 'fixed '))}${c.rule.startsWith('percent') ? '%' : ''}</td>
         <td class="num">${usdt(c.amount)}</td><td>${pill('credited').replace('p-grey', 'p-green')}</td></tr>`).join('') || '<tr><td colspan="8" class="empty">No commissions in this range</td></tr>'}
@@ -874,6 +874,8 @@ async function pageSettings(el) {
         <div class="row" style="align-items:flex-end"><label class="field" style="flex:1;min-width:200px">Username<input id="s-dsp" value="${esc(c.defaultSponsor || '')}" placeholder="e.g. khomsan" ${editable ? '' : 'disabled'}></label></div>
         <p class="note" id="s-dsp-info"></p></div>
       <div class="card"><div class="toggle"><div><h3 style="margin:0">Old AURA RUN accounts: members move their own</h3><p class="note">A member whose new email is an old AURA RUN account's email moves it over themselves, at once (the sign-in code proved the email). Off: staff review every one on <a href="#/legacy">Old accounts</a>. Old accounts the old panel did not mark Verified always wait for staff.</p></div>${sw('s-lauto', c.legacyAutoClaim)}</div></div>
+      <div class="card"><h3 style="margin:0">Migration campaign: free membership for old Silver and Gold accounts</h3><p class="note">Days of free membership an old AURA RUN Silver or Gold account gets when it is moved: from that moment (the member's own same-email move, or staff approving it), added to any membership already running. No money moves and no commission is paid. 0 = off.</p>
+        <label class="field">Days<input id="s-lfree" type="number" min="0" max="365" value="${c.legacyFreeMembershipDays ?? 30}" ${editable ? '' : 'disabled'}></label></div>
       <div class="card"><div class="toggle"><div><h3 style="margin:0">Withdrawals</h3><p class="note">When off, members cannot request withdrawals. Already-approved ones still go out.</p></div>${sw('s-wd', c.withdrawalsEnabled)}</div>
         <div class="grid g4" style="margin-top:12px">
           <label class="field">Minimum (USDT)<input id="s-min" value="${esc(c.minWithdrawal)}" ${editable ? '' : 'disabled'}></label>
@@ -896,6 +898,7 @@ async function pageSettings(el) {
     maxRunCycleAdjustment: Number($('#s-maxrc', el).value), webTestRun: $('#s-testrun', el).checked,
     maxStarAdjustment: Number($('#s-maxstar', el).value),
     defaultSponsor: $('#s-dsp', el).value.trim(), legacyAutoClaim: $('#s-lauto', el).checked,
+    legacyFreeMembershipDays: Number($('#s-lfree', el).value),
   } } }).then(() => { toast('Settings saved'); pageSettings(el); }).catch(fail);
   if (can('members.view')) {
     api('/admin/sponsor').then((o) => {
@@ -977,6 +980,7 @@ async function legacyMove({ userId, legacyId, requestId = null }) {
     title: 'Move old account',
     wide: true,
     text: `Old AURA RUN account <b class="mono">${esc(p.legacy.email)}</b> → ALLI Run member <b class="mono">${esc(p.member.email)}</b>${p.member.username ? ` (@${esc(p.member.username)})` : ''}. This happens once: the old account cannot be moved again, and this member cannot receive another.<br><b>Old balances (ALLI, USDT) and the old wallet do not move.</b> They stay in the archive as a record. The member uses their ALLI Run wallet.`
+      + (plan.freeMembershipDays ? `<br><b>Migration campaign:</b> this old ${esc(String(p.legacy.tier || '').toLowerCase())} account gets <b>${plan.freeMembershipDays} days of free membership</b>, starting when you move it.` : '')
       + (plan.profileRead ? '' : `<br><span class="warn"><b>Sponsor and team unknown.</b> The archive has this account only from the Members list: its old profile page (sponsor, direct referrals) has not been read yet. Import a newer archive before moving it. Once moved, this member's own sponsor cannot be set from the archive later.</span>`),
     fields: [
       { name: 'tier', type: 'checkbox', label: 'Shoe tier', value: !!plan.tier, disabled: !plan.tier, hint: plan.tier ? `${plan.tier.from} → ${plan.tier.to}` : `No change (old tier ${p.legacy.tier || 'unknown'} is not higher)` },
@@ -992,7 +996,7 @@ async function legacyMove({ userId, legacyId, requestId = null }) {
     userId, legacyId, requestId, note: v.note, options: { tier: !!v.tier, sponsor: !!v.sponsor, downline: !!v.downline, incomplete: !!v.incomplete },
   } }).catch(fail);
   if (!r) return false;
-  const done = [r.applied.tier ? `shoe ${r.applied.tier.to}` : null, r.applied.sponsor ? `under ${r.applied.sponsor.username || 'their old sponsor'}` : null, r.applied.downline.length ? `${r.applied.downline.length} team members back` : null].filter(Boolean);
+  const done = [r.applied.freeMembership ? `${r.applied.freeMembership.days} days free membership` : null, r.applied.tier ? `shoe ${r.applied.tier.to}` : null, r.applied.sponsor ? `under ${r.applied.sponsor.username || 'their old sponsor'}` : null, r.applied.downline.length ? `${r.applied.downline.length} team members back` : null].filter(Boolean);
   toast(`Moved${done.length ? `: ${done.join(', ')}` : ''}`);
   return true;
 }
@@ -1017,7 +1021,7 @@ async function legacyRequestDrawer(id, refresh) {
         <dt>Old sponsor</dt><dd class="mono">${esc(r.old_sponsor || '—')}</dd><dt>Contact</dt><dd>${esc(r.contact || '—')}</dd>
         <dt>Details</dt><dd>${esc(r.details || '—')}</dd></dl></div>
     </div>
-    ${r.status === 'approved' && r.applied ? `<div class="card" style="margin-top:14px"><h3>Moved</h3><p>${num(r.applied.alli, 4)} ALLI · ${usdt(r.applied.usdt)} USDT${r.applied.tier ? ` · shoe ${esc(r.applied.tier.to)}` : ''}${r.applied.sponsor ? ` · under ${esc(r.applied.sponsor.username || r.applied.sponsor.oldEmail)}` : ''}${r.applied.downline.length ? ` · ${r.applied.downline.length} team members back` : ''}</p><p class="note">${esc(r.decision_note || '')} · ${dt(r.decided_at)}</p>${(r.applied.notes || []).map((n) => `<p class="note">${esc(n)}</p>`).join('')}</div>` : ''}
+    ${r.status === 'approved' && r.applied ? `<div class="card" style="margin-top:14px"><h3>Moved</h3><p>${r.applied.alli && Number(r.applied.alli) ? `${num(r.applied.alli, 4)} ALLI · ${usdt(r.applied.usdt)} USDT` : 'Old account moved'}${r.applied.freeMembership ? ` · ${r.applied.freeMembership.days} days free membership, until ${dt(r.applied.freeMembership.until)}` : ''}${r.applied.tier ? ` · shoe ${esc(r.applied.tier.to)}` : ''}${r.applied.sponsor ? ` · under ${esc(r.applied.sponsor.username || r.applied.sponsor.oldEmail)}` : ''}${r.applied.downline.length ? ` · ${r.applied.downline.length} team members back` : ''}</p><p class="note">${esc(r.decision_note || '')} · ${dt(r.decided_at)}</p>${(r.applied.notes || []).map((n) => `<p class="note">${esc(n)}</p>`).join('')}</div>` : ''}
     <div class="section-title">Conversation <small>the member sees these in the app; staff messages are also emailed to ${esc(m.email)}</small></div>
     <div class="card" style="display:flex;flex-direction:column;gap:10px">
       ${d.messages.map((x) => `<div style="align-self:${x.author === 'member' ? 'flex-start' : 'flex-end'};max-width:85%;background:${x.author === 'member' ? 'var(--panel-2)' : x.author === 'staff' ? 'var(--accent-soft)' : 'transparent'};border:1px solid var(--line);border-radius:10px;padding:8px 12px">

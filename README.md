@@ -115,6 +115,11 @@ set from the archive later (their old team still comes back under them as those 
   `sponsor_changes` row, shown on the member in the back office.
 - Commission already paid stays where it was paid; later purchases follow the new tree. Old commissions are not paid again.
 
+**Migration campaign: a free month for Silver and Gold.** An old account whose AURA RUN tier was Silver or Gold
+gets `legacyFreeMembershipDays` (Settings, 30 by default, 0 = off) of membership the moment it is moved: when the
+member moves their own with the matching email, or when staff approve it. It is added to any membership already
+running. No money moves and no commission is paid; the move dialog, the member's message and the request say so.
+
 **The old team in the app.** Once a member's old account is moved, their downline (`GET /api/me/downline`, field
 `oldTeam`) also lists their old AURA RUN team that is not in their ALLI Run team yet, as stand-ins with a status:
 not on ALLI Run yet; signed up but old account not moved yet; or in another team (joined with someone else's invite

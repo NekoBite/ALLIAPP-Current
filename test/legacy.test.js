@@ -398,6 +398,46 @@ test('the downline shows the old AURA RUN team not here yet, with a status, once
   assert.equal(d.members.length, 1, 'stand-ins are not counted as team members');
 });
 
+test('migration campaign: an old Silver or Gold account gets free membership from the moment it is moved; Leather does not', async () => {
+  await importAs(legacyCookie, archive([
+    { email: 'camp.gold@aura.test', tier: 'GOLD' },
+    { email: 'camp.leather@aura.test', tier: 'LEATHER' },
+    { email: 'camp.silver@aura.test', tier: 'SILVER' },
+  ]));
+  // Same-email move: free membership starts now.
+  const gold = await login(t, 'camp.gold@aura.test');
+  const st = (await req('GET', '/api/me/legacy', gold.cookie)).json();
+  assert.equal(st.match.freeMembershipDays, 30);
+  const before = Date.now();
+  const moved = (await req('POST', '/api/me/legacy/claim', gold.cookie)).json();
+  assert.equal(moved.request.status, 'approved');
+  assert.match(moved.request.messages.at(-1).body, /30 days of free membership/);
+  const g = await userByEmail('camp.gold@aura.test');
+  const until = new Date(g.membership_expires_at).getTime();
+  assert.ok(Math.abs(until - (before + 30 * 86_400_000)) < 120_000, 'thirty days from the move');
+  assert.equal((await req('GET', '/api/me', gold.cookie)).json().membership.active, true);
+  assert.equal((await one("SELECT COUNT(*) AS n FROM purchases WHERE user_id = ?", [g.id])).n, 0, 'nothing bought, so no commission');
+
+  // Leather: no free membership.
+  const leather = await login(t, 'camp.leather@aura.test');
+  assert.equal((await req('GET', '/api/me/legacy', leather.cookie)).json().match.freeMembershipDays, 0);
+  await req('POST', '/api/me/legacy/claim', leather.cookie);
+  assert.equal((await userByEmail('camp.leather@aura.test')).membership_expires_at, null);
+
+  // Staff approval: added to a membership already running; the dialog's plan says so first.
+  const silverId = await makeUser(t, { email: 'camp.silver.new@x.com' });
+  const running = new Date(Date.now() + 10 * 86_400_000);
+  await t.db.query('UPDATE users SET membership_expires_at = ? WHERE id = ?', [running, silverId]);
+  const l = await one("SELECT id FROM legacy_members WHERE email = 'camp.silver@aura.test'");
+  const plan = (await req('POST', '/api/admin/legacy/preview', legacyCookie, { userId: silverId, legacyId: l.id })).json().plan;
+  assert.equal(plan.freeMembershipDays, 30);
+  const ok = await req('POST', '/api/admin/legacy/apply', legacyCookie, { userId: silverId, legacyId: l.id, note: 'ID matched' });
+  assert.equal(ok.statusCode, 200, ok.body);
+  assert.equal(ok.json().applied.freeMembership.days, 30);
+  const s = await one('SELECT membership_expires_at FROM users WHERE id = ?', [silverId]);
+  assert.ok(Math.abs(new Date(s.membership_expires_at).getTime() - (running.getTime() + 30 * 86_400_000)) < 2000);
+});
+
 test('rejecting a request tells the member why, and they may start a new one; dismissing hides the onboarding step', async () => {
   const { cookie } = await login(t, 'wrong.person@x.com');
   const r = (await req('POST', '/api/me/legacy/requests', cookie, { oldEmail: 'oldkid2@aura.test', contact: 'line: wp' })).json();
