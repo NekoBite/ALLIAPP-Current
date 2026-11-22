@@ -55,6 +55,7 @@
   .card { background: var(--panel); border: 1px solid var(--line); border-radius: var(--radius); padding: 18px; }
   .card h3 { margin: 0 0 12px; font-size: 14px; }
   .stat .label { color: var(--muted); font-size: 13px; } .stat .value { font-size: 26px; font-weight: 700; margin-top: 4px; font-variant-numeric: tabular-nums; } .stat .sub { color: var(--muted); font-size: 12px; }
+  .stat .value.exact { font-size: 20px; overflow-wrap: anywhere; line-height: 1.25; }
   .stat.good { border-color: rgba(63,203,126,.35); background: linear-gradient(var(--green-soft), transparent); } .stat.good .value { color: var(--green); }
   .stat.bad { border-color: rgba(255,92,92,.35); background: linear-gradient(var(--red-soft), transparent); } .stat.bad .value { color: var(--red); }
   .section-title { margin: 26px 0 12px; font-size: 15px; display: flex; gap: 10px; align-items: baseline; } .section-title small { color: var(--muted); font-weight: 400; }
@@ -135,6 +136,18 @@ const rankCell = (teamSize) => {
 };
 const num = (n, d = 2) => Number(n ?? 0).toLocaleString(undefined, { maximumFractionDigits: d });
 const usdt = (n) => `${num(n, 2)}`;
+/**
+ * A token amount exactly as the chain holds it: every decimal (up to 18), digits grouped, nothing rounded. Works on the
+ * decimal string itself, because a JavaScript number keeps only about 16 significant digits (1 wei of BNB is
+ * 0.000000000000000001). For wallet balances and moves, where a tiny amount must not show as 0.
+ */
+const exact = (v) => {
+  if (v === null || v === undefined || v === '') return '—';
+  const m = /^(-?)(\d+)(?:\.(\d+))?$/.exec(String(v).trim());
+  if (!m) return esc(String(v));
+  const frac = (m[3] || '').slice(0, 18).replace(/0+$/, '');
+  return `${m[1]}${m[2].replace(/\B(?=(\d{3})+(?!\d))/g, ',')}${frac ? `.${frac}` : ''}`;
+};
 const dt = (s) => (s ? new Date(s).toLocaleString(undefined, { year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit' }) : '—');
 const day = (s) => (s ? new Date(s).toLocaleDateString(undefined, { year: 'numeric', month: '2-digit', day: '2-digit' }) : '—');
 const short = (a) => (a ? `${a.slice(0, 6)}…${a.slice(-4)}` : '—');
@@ -1207,13 +1220,13 @@ async function pageWallet(el) {
   const copyBtn = (a) => `<button data-copy="${esc(a)}">Copy</button>`;
   const addrRow = (a) => `<div class="row" style="gap:8px;margin:6px 0 14px"><div class="mono" style="flex:1;min-width:0;overflow-wrap:anywhere;background:var(--panel-2);padding:10px 12px;border-radius:8px">${esc(a)}</div>${copyBtn(a)}<a class="btn" href="${BSCSCAN}/address/${esc(a)}" target="_blank" rel="noopener">BscScan</a></div>`;
   const tiles = (b, { gas = false } = {}) => `<div class="grid ${w.alliEnabled ? 'g3' : 'g2'}">
-      <div class="card stat ${gas && low ? 'bad' : ''}"><div class="label">BNB${gas ? ' (gas)' : ''}</div><div class="value">${b ? num(b.bnb, 6) : '—'}</div><div class="sub">BNB</div></div>
-      <div class="card stat"><div class="label">USDT</div><div class="value">${b ? usdt(b.usdt) : '—'}</div><div class="sub">USDT</div></div>
-      ${w.alliEnabled ? `<div class="card stat"><div class="label">ALLI</div><div class="value">${b && b.alli !== null ? num(b.alli, 2) : '—'}</div><div class="sub">ALLI</div></div>` : ''}
+      <div class="card stat ${gas && low ? 'bad' : ''}"><div class="label">BNB${gas ? ' (gas)' : ''}</div><div class="value exact">${b ? exact(b.bnb) : '—'}</div><div class="sub">BNB</div></div>
+      <div class="card stat"><div class="label">USDT</div><div class="value exact">${b ? exact(b.usdt) : '—'}</div><div class="sub">USDT</div></div>
+      ${w.alliEnabled ? `<div class="card stat"><div class="label">ALLI</div><div class="value exact">${b && b.alli !== null ? exact(b.alli) : '—'}</div><div class="sub">ALLI</div></div>` : ''}
     </div>`;
 
   el.innerHTML = header('System Wallet & Gas', 'Hot wallet balances, BNB alert threshold, moves to the treasury, and deposit sweeps', '<button id="w-ref">Refresh</button>') + `
-    ${low ? `<div class="card" style="border-color:var(--red);margin-bottom:14px"><b style="color:var(--red)">The hot wallet is low on BNB.</b> It has ${num(hot.bnb, 6)} BNB, below the alert threshold of ${num(alertAt, 6)}. Withdrawals and sweeps stop when it runs out of gas: send it BNB from the treasury.</div>` : ''}
+    ${low ? `<div class="card" style="border-color:var(--red);margin-bottom:14px"><b style="color:var(--red)">The hot wallet is low on BNB.</b> It has ${exact(hot.bnb)} BNB, below the alert threshold of ${num(alertAt, 6)}. Withdrawals and sweeps stop when it runs out of gas: send it BNB from the treasury.</div>` : ''}
 
     <div class="card"><div class="row" style="justify-content:space-between"><div><h3 style="margin:0">Hot Wallet (BSC)</h3>
       <p class="note" style="margin:4px 0 0">Pays withdrawals and all BNB gas, and receives swept deposits. Its private key is on the server, read only by the treasury worker (<span class="mono">allirun-payouts</span>).</p></div></div>
@@ -1234,7 +1247,7 @@ async function pageWallet(el) {
           <button type="button" id="w-max">Max</button><button class="primary">Send</button></form>
           <p class="note" id="w-holds" style="margin-top:6px"></p>` : '<p class="note">Only a superadmin can move funds.</p>'}
         ${w.transfers.length ? `<div class="table-wrap" style="margin-top:10px"><table><thead><tr><th>#</th><th>Token</th><th class="num">Amount</th><th>To</th><th>Status</th><th>Tx</th><th>Requested</th><th></th></tr></thead><tbody>
-          ${w.transfers.map((x) => `<tr><td>${x.id}</td><td>${esc(x.token)}</td><td class="num">${num(x.amount, 6)}</td><td>${addrLink(x.to_address)}</td>
+          ${w.transfers.map((x) => `<tr><td>${x.id}</td><td>${esc(x.token)}</td><td class="num">${exact(x.amount)}</td><td>${addrLink(x.to_address)}</td>
             <td><span class="pill ${(MOVE[x.status] || [])[1] || 'p-grey'}">${esc((MOVE[x.status] || [x.status])[0])}</span>${x.error ? `<br><span class="note">${esc(x.error)}</span>` : ''}</td>
             <td>${txLink(x.tx_hash)}</td><td>${dt(x.created_at)}<br><span class="note">${esc(x.requested_by || '')}</span></td>
             <td>${isSuper() && x.status === 'approved' ? `<button class="danger" data-move-cancel="${x.id}">Cancel</button>` : ''}</td></tr>`).join('')}
