@@ -6,7 +6,7 @@ import { audit } from './audit.js';
 import { currentSettings, ValidationError, SHOE_TIERS } from './settings.js';
 import { STAFF_ROLES } from './staff.js';
 import { moveSponsor } from './sponsor.js';
-import { notify as notifyMember } from './notify.js';
+import { notify as notifyMember, maskEmail } from './notify.js';
 
 /**
  * Old AURA RUN accounts.
@@ -654,4 +654,82 @@ export async function previewApply(db, { userId, legacyId }) {
     blocked: legacy.claimed_user_id ? 'This old account was already moved' : already ? `This member already has ${already.email} moved over` : null,
     plan: await planApply(db, user, legacy),
   };
+}
+
+// ── the old team, for the member's downline screen ────────────────────────────────────────────
+
+const OLD_TEAM_LIMIT = 1000;
+
+/**
+ * The member's old AURA RUN team that is not in their ALLI Run team yet: stand-ins for the downline screen, so a member
+ * sees their whole old team from the day they move their old account. Only for a member whose old account was moved
+ * (`claimed_user_id`): that is who proved it is theirs.
+ *
+ * Walks the archive's old sponsor tree from the member's old email, `depth` generations down. Each old member is found
+ * as a new account (the one their old account moved to, or the same email). One already in the member's real team
+ * (`realKeyById`: user id → key in the downline answer) is not repeated; the walk goes on below them.
+ * Returns [{ key, parent, label, generation, status, active }]:
+ *   key      "o1"…, only meaningful in this answer; parent: a real member's key, a stand-in's key, or null (under you)
+ *   label    their ALLI Run username, or the old email masked ("s***@gmail.com")
+ *   status   'not_joined'  not on ALLI Run yet
+ *            'joined'      on ALLI Run, old account not moved yet, so not placed in this team yet
+ *            'other_team'  on ALLI Run and moved, but in another team (they joined with someone else's invite link)
+ *   active   has an active membership (false when not joined)
+ */
+export async function oldTeam(db, userId, realKeyById, depth) {
+  const [[mine]] = await db.query('SELECT email FROM legacy_members WHERE claimed_user_id = ?', [userId]);
+  if (!mine) return [];
+  const out = [];
+  const seen = new Set([mine.email.toLowerCase()]);
+  let frontier = new Map([[mine.email.toLowerCase(), null]]); // old email → key of that member in this answer
+  for (let generation = 1; generation <= depth && frontier.size && out.length < OLD_TEAM_LIMIT; generation += 1) {
+    const parents = [...frontier.keys()];
+    // Children by the child's own "Referred by", and by the parent's own list of direct referrals.
+    const [byChild] = await db.query('SELECT email, sponsor_email FROM legacy_members WHERE sponsor_email IN (?)', [parents]);
+    const [parentRows] = await db.query('SELECT email, profile FROM legacy_members WHERE email IN (?)', [parents]);
+    const pairs = new Map(); // child email → parent email
+    for (const r of byChild) pairs.set(r.email.toLowerCase(), r.sponsor_email.toLowerCase());
+    for (const p of parentRows) {
+      for (const r of parseJson(p.profile)?.directReferrals ?? []) {
+        const e = String(r?.email ?? '').toLowerCase();
+        if (e && !pairs.has(e)) pairs.set(e, p.email.toLowerCase());
+      }
+    }
+    for (const e of [...pairs.keys()]) if (seen.has(e)) pairs.delete(e);
+    if (!pairs.size) break;
+    const emails = [...pairs.keys()];
+    const [rows] = await db.query('SELECT email, claimed_user_id FROM legacy_members WHERE email IN (?)', [emails]);
+    const claimedBy = new Map(rows.filter((r) => r.claimed_user_id).map((r) => [r.email.toLowerCase(), Number(r.claimed_user_id)]));
+    const ids = [...new Set(claimedBy.values())];
+    const [users] = await db.query(
+      `SELECT id, username, email, membership_expires_at FROM users WHERE email IN (?)${ids.length ? ' OR id IN (?)' : ''}`,
+      ids.length ? [emails, ids] : [emails],
+    );
+    const byId = new Map(users.map((u) => [Number(u.id), u]));
+    const byEmail = new Map(users.map((u) => [String(u.email).toLowerCase(), u]));
+    const now = new Date();
+    const next = new Map();
+    for (const [email, parentEmail] of pairs) {
+      seen.add(email);
+      const parent = frontier.get(parentEmail) ?? null;
+      const user = (claimedBy.has(email) ? byId.get(claimedBy.get(email)) : null) ?? byEmail.get(email) ?? null;
+      if (user && realKeyById.has(Number(user.id))) {
+        next.set(email, realKeyById.get(Number(user.id))); // already in the real team: shown there
+        continue;
+      }
+      if (Number(user?.id) === Number(userId) || out.length >= OLD_TEAM_LIMIT) continue;
+      const key = `o${out.length + 1}`;
+      out.push({
+        key,
+        parent,
+        label: user?.username ?? maskEmail(email),
+        generation,
+        status: !user ? 'not_joined' : claimedBy.has(email) ? 'other_team' : 'joined',
+        active: !!user?.membership_expires_at && new Date(user.membership_expires_at) > now,
+      });
+      next.set(email, key);
+    }
+    frontier = next;
+  }
+  return out;
 }

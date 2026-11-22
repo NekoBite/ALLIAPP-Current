@@ -16,7 +16,7 @@ import { startRun, checkpointRun, finishRun, activeRun, starsEarnedToday } from 
 import { swapStars, swapInfo, alliHistory } from '../services/swap.js';
 import { SHOE_TIER_NAMES } from '../services/settings.js';
 import {
-  memberLegacyStatus, claimByEmail, createLegacyRequest, memberLegacyMessage, dismissLegacyPrompt, markLegacyRead,
+  memberLegacyStatus, claimByEmail, createLegacyRequest, memberLegacyMessage, dismissLegacyPrompt, markLegacyRead, oldTeam,
 } from '../services/legacy.js';
 
 // Rate limits counted per signed-in member rather than per IP address: runners on one mobile network often share an IP,
@@ -159,6 +159,9 @@ export default async function meRoutes(app) {
         parent: sponsorId === req.user.id ? null : keyOf.get(sponsorId) ?? null,
         ...m,
       })),
+      // Their old AURA RUN team not here yet (stand-ins, with a status), once their old account was moved. Old
+      // clients ignore it; commission and team size count `members` only.
+      oldTeam: await oldTeam(ctx.db, req.user.id, new Map(members.map((m) => [Number(m.id), keyOf.get(m.id)])), depth),
     };
   });
 

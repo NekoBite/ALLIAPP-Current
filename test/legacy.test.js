@@ -352,6 +352,52 @@ test('an old account whose profile page the archive lacks: sponsor and team unkn
   assert.equal(status.request.status, 'open');
 });
 
+test('the downline shows the old AURA RUN team not here yet, with a status, once the old account was moved', async () => {
+  await importAs(legacyCookie, archive([
+    { email: 'team.boss@aura.test', tier: 'GOLD', kids: ['team.a@aura.test', 'team.b@aura.test', 'team.c@aura.test', 'team.d@aura.test', 'team.e@aura.test'] },
+    { email: 'team.a@aura.test', sponsor: 'team.boss@aura.test', kids: ['team.a1@aura.test'] },
+    { email: 'team.a1@aura.test', sponsor: 'team.a@aura.test' },
+    { email: 'team.b@aura.test', sponsor: 'team.boss@aura.test' },
+    { email: 'team.c@aura.test', sponsor: 'team.boss@aura.test' },
+    { email: 'team.d@aura.test', sponsor: 'team.boss@aura.test' },
+    { email: 'team.d1@aura.test', sponsor: 'team.d@aura.test' },
+    // team.e is only in the boss's own referral list.
+  ]));
+  const boss = await login(t, 'team.boss@aura.test');
+  const downline = async () => (await req('GET', '/api/me/downline', boss.cookie)).json();
+  assert.deepEqual((await downline()).oldTeam, [], 'nothing before the old account is moved');
+
+  await login(t, 'team.d@aura.test'); // signs up first, under the default sponsor: comes back under the boss
+  const c = await login(t, 'team.c@aura.test', 'inviter'); // joined with someone else's invite link, then moves theirs
+  await req('POST', '/api/me/legacy/claim', c.cookie);
+  const moved = (await req('POST', '/api/me/legacy/claim', boss.cookie)).json();
+  assert.equal(moved.claimed.email, 'team.boss@aura.test');
+  await login(t, 'team.b@aura.test'); // signs up after the boss moved, has not moved their own yet
+
+  const d = await downline();
+  const real = new Map(d.members.map((m) => [m.key, m]));
+  const dKey = [...real.values()].find((m) => m.generation === 1)?.key;
+  assert.ok(dKey, 'team.d is in the real team');
+  const by = new Map(d.oldTeam.map((m) => [m.label, m]));
+  const mask = (e) => `${e[0]}${'*'.repeat(Math.max(2, Math.min(5, e.split('@')[0].length - 1)))}@${e.split('@')[1]}`;
+  const a = by.get(mask('team.a@aura.test'));
+  // Masks collide (t*****@aura.test): check by status and shape instead of by label alone.
+  const statuses = d.oldTeam.map((m) => [m.generation, m.status, m.parent === null ? 'you' : real.has(m.parent) ? 'real' : 'stand-in']).sort();
+  assert.deepEqual(statuses, [
+    [1, 'joined', 'you'], // team.b
+    [1, 'not_joined', 'you'], // team.a
+    [1, 'not_joined', 'you'], // team.e
+    [1, 'other_team', 'you'], // team.c
+    [2, 'not_joined', 'real'], // team.d1, under team.d who is here
+    [2, 'not_joined', 'stand-in'], // team.a1, under team.a who is not
+  ].sort());
+  assert.ok(a, 'the old email is shown masked');
+  assert.equal(d.oldTeam.find((m) => m.generation === 2 && real.has(m.parent)).parent, dKey);
+  assert.ok(d.oldTeam.every((m) => /^o\d+$/.test(m.key) && m.active === false));
+  assert.ok(!JSON.stringify(d).includes('team.'), 'no full email in the answer');
+  assert.equal(d.members.length, 1, 'stand-ins are not counted as team members');
+});
+
 test('rejecting a request tells the member why, and they may start a new one; dismissing hides the onboarding step', async () => {
   const { cookie } = await login(t, 'wrong.person@x.com');
   const r = (await req('POST', '/api/me/legacy/requests', cookie, { oldEmail: 'oldkid2@aura.test', contact: 'line: wp' })).json();
