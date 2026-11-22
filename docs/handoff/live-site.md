@@ -1,13 +1,16 @@
 # Handoff — the live ALLI Run site (server side), for whoever builds the next feature
 
-_Verified 2026-11-20 on `main` @ `a798fb2`: `npm test` 145 passed (MariaDB), and CI is green. #29 (the
-garden tree on the web) was deployed by the owner. #30 (compressed assets) is merged, but its deployment
-was not confirmed._
+_Verified 2026-11-22 on `main` @ `9c300f7`: `npm test` 188 passed (MariaDB), and CI is green. The owner merged
+and deployed everything through #45 (ALLI withdrawals plus a fresh `web/` built from alli-app `d745bfc`).
+Member accounts were cleared for launch with `npm run reset-for-launch`. Google sign-in is configured on the
+server._
 
-_The next assignment is **Garden v2**:_
-- _First read `alli-app/docs/handoff/garden.md`._
-- _Then read `docs/garden-design.md` here, the server design: migrations, services, routes, the back
-  office and tests._
+_The next assignment is **native app downloads** (Android APK from alliapp.io; iPhone via TestFlight or the App
+Store). Read `alli-app/docs/handoff/native-apps.md` first. The server part, which comes first, is native sessions
+(a bearer token next to the cookie) and a one-time-code handoff for Google sign-in._
+
+_**Garden v2** is still designed but not started: `alli-app/docs/handoff/garden.md`, then
+`docs/garden-design.md` here. Its migrations must now start at **019** (018 is ALLI withdrawals)._
 
 _This file is about how this repo works._
 
@@ -15,7 +18,8 @@ _This file is about how this repo works._
 
 **What runs where:**
 - This repo is production: Fastify 5 + mysql2/MariaDB, Node ESM, plain JS.
-- **allirun.allicoin.io** is the member site: the Expo app's web build, committed under `web/app`.
+- **alliapp.io** (`PUBLIC_URL`; formerly allirun.allicoin.io) is the member site: the Expo app's web build,
+  committed under `web/app`.
 - `/demo/` is the same app on sample data.
 - `/classic` is the old member page.
 - **admin.allicoin.io/admin/** is the back office, a single file: `public/admin/index.html`.
@@ -29,7 +33,15 @@ _This file is about how this repo works._
 - Buy extra run cycles.
 - Use the genealogy team tree and invite links.
 - Earn stars from runs: 1 star per 200 steps, live star counter, auto-stop.
-- Swap stars for ALLI held in-app.
+- Swap stars for ALLI held in-app, and withdraw it as the ALLI token (Settings → Withdrawals, off by default;
+  always reviewed).
+- Sign in with Google (`GOOGLE_CLIENT_ID` and `GOOGLE_CLIENT_SECRET` in `.env`).
+- Old AURA RUN accounts: archive import, moves with sponsor and team (balances never move), a Silver/Gold free
+  month on move (`legacyFreeMembershipDays`), and old-team stand-ins in the member's downline (`oldTeam`).
+
+**Switches that limit free accounts:**
+- `freeTierWithdrawals`: off means a member who never bought a membership withdraws only USDT they deposited,
+  and no ALLI.
 
 The README's "What works today" table and its sections are current. They were rewritten for the
 step rewards.
@@ -152,7 +164,8 @@ npm run make-superadmin -- you@example.com
   - `/demo/garden` shows the old v1 tree scene.
 - **Long-term caching for `/demo/` assets.** Repeat visits revalidate (304), which is acceptable for a
   pitch demo.
-- **Sending ALLI on-chain.**
+- **Native app sessions.** Sessions are the `sid` cookie only (`src/app.js:57`). A native app needs bearer tokens
+  and a Google handoff. See alli-app's `native-apps.md`.
 - **A per-member timezone.**
 
 ## Traps
@@ -186,8 +199,15 @@ npm run make-superadmin -- you@example.com
 - **Checking the back office in a browser:** run Playwright Chromium with
   `--host-resolver-rules=MAP admin.allicoin.io 127.0.0.1`, and open `http://admin.allicoin.io:3000/admin/`.
   - Sign-in codes are in the server log.
-- **The sandbox cannot reach allirun.allicoin.io** (the proxy answers 403). Everything is verified
+- **The sandbox cannot reach the live site** (the proxy answers 403). Everything is verified
   locally, and the owner deploys and reports back.
+- **A deploy does not rebuild the member site.** `web/` is committed build output. After any alli-app change, run
+  `scripts/build-web.sh ../alli-app` and commit `web/`, or the site keeps the old app. It ran a 20 Nov build until
+  #45, and the owner reported "missing" features that were merged but never built. `web/BUILD` names the commit.
+- **Migration numbers:** 018 is ALLI withdrawals. `docs/garden-design.md` was written expecting 018–020; Garden
+  v2 must use 019 and up.
+- **`npm run reset-for-launch` already ran in production** (2026-11-22). It is a dry run without `--confirm`.
+  Only staff and the two member accounts the owner named were kept.
 - **The owner deploys PRs as merged to `main`.**
   - A draft PR is not deployed. The owner once deployed before merging and saw no change.
   - Say clearly which PR must be merged.
