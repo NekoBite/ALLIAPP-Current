@@ -149,13 +149,17 @@ export async function processNextTransfer(ctx, hot, opts = {}) {
     if (next.token === 'USDT') {
       if (usdt < amount) return fail(`The hot wallet has ${fromUnits(usdt)} USDT`);
       // Approved withdrawals are paid from the hot wallet: never move away what they need.
-      const [[q]] = await db.query("SELECT COALESCE(SUM(net_amount),0) AS total FROM withdrawals WHERE status IN ('approved','sending')");
+      const [[q]] = await db.query("SELECT COALESCE(SUM(net_amount),0) AS total FROM withdrawals WHERE currency = 'USDT' AND status IN ('approved','sending')");
       const owed = toUnits(q.total);
       if (usdt - amount < owed) return fail(`That would leave less than the ${fromUnits(owed)} USDT that approved withdrawals need`);
     }
     if (next.token === 'ALLI') {
       if (!hot.alliAddress || alli === null) return fail('No ALLI contract is set on this network');
       if (alli < amount) return fail(`The hot wallet has ${fromUnits(alli)} ALLI`);
+      // Approved ALLI withdrawals are paid from the hot wallet too.
+      const [[q]] = await db.query("SELECT COALESCE(SUM(net_amount),0) AS total FROM withdrawals WHERE currency = 'ALLI' AND status IN ('approved','sending')");
+      const owed = toUnits(q.total);
+      if (alli - amount < owed) return fail(`That would leave less than the ${fromUnits(owed)} ALLI that approved withdrawals need`);
     }
   }
 

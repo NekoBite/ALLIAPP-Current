@@ -19,10 +19,12 @@ const ZERO_ADDRESS = '0x0000000000000000000000000000000000000000';
  * old-account credits stay in the balance until they buy a membership. It stops accounts made only to farm free
  * credit from cashing it out. Returns null when no limit applies, else the most they may withdraw now (units).
  */
-export async function freeTierWithdrawable(conn, userId, config) {
+export async function freeTierWithdrawable(conn, userId, config, currency = 'USDT') {
   if (config.freeTierWithdrawals !== false) return null;
   const [[bought]] = await conn.query("SELECT 1 AS yes FROM purchases WHERE user_id = ? AND kind = 'membership' LIMIT 1", [userId]);
   if (bought) return null;
+  // ALLI cannot be deposited: all a free-tier member holds came from stars or old-account credit.
+  if (currency === 'ALLI') return 0n;
   const [[own]] = await conn.query(
     `SELECT COALESCE(SUM(CASE WHEN kind IN ('deposit','withdrawal','withdrawal_reversal') OR amount < 0 THEN amount ELSE 0 END), 0) AS own
        FROM ledger_entries WHERE user_id = ?`,
@@ -32,27 +34,52 @@ export async function freeTierWithdrawable(conn, userId, config) {
   return left > 0n ? left : 0n;
 }
 
-/** Amount requested by a user in the last 24 h that is still going out (or already went). */
-async function last24hTotal(conn, userId) {
+/** Amount of one currency requested by a user in the last 24 h that is still going out (or already went). */
+async function last24hTotal(conn, userId, currency = 'USDT') {
   const [[r]] = await conn.query(
     `SELECT COALESCE(SUM(amount), 0) AS total FROM withdrawals
-      WHERE user_id = ? AND created_at > UTC_TIMESTAMP() - INTERVAL 1 DAY
+      WHERE user_id = ? AND currency = ? AND created_at > UTC_TIMESTAMP() - INTERVAL 1 DAY
         AND status IN ('pending_review','approved','sending','sent')`,
-    [userId],
+    [userId, currency],
   );
   return toUnits(r.total);
 }
 
 /**
- * A user asks to withdraw `amount` USDT to `toAddress`. The amount leaves their balance at once
- * (so it cannot be spent twice); `amount - fee` is what arrives on chain.
+ * Moves ALLI held in ALLI Run (users.alli_balance) for a withdrawal: negative when requested, positive when it comes
+ * back. One alli_entries row per change. Refuses to go below zero. The user row must already be locked.
  */
-export async function requestWithdrawal(ctx, { userId, toAddress, amount, idempotencyKey = null }) {
+async function postAlli(conn, { userId, amount, kind, withdrawalId }) {
+  const [[u]] = await conn.query('SELECT alli_balance FROM users WHERE id = ?', [userId]);
+  const after = toUnits(u.alli_balance) + amount;
+  if (after < 0n) throw Object.assign(new Error('Not enough ALLI in your ALLI Run balance'), { statusCode: 402 });
+  await conn.query('UPDATE users SET alli_balance = ? WHERE id = ?', [fromUnits(after), userId]);
+  await conn.query(
+    'INSERT INTO alli_entries (user_id, kind, amount, balance_after, withdrawal_id) VALUES (?, ?, ?, ?, ?)',
+    [userId, kind, fromUnits(amount < 0n ? -amount : amount), fromUnits(after), withdrawalId],
+  );
+}
+
+/** The withdrawal rules for one currency, from the settings. */
+export function withdrawalRules(s, currency = 'USDT') {
+  return currency === 'ALLI'
+    ? { enabled: s.alliWithdrawalsEnabled === true, min: s.minAlliWithdrawal, fee: s.alliWithdrawalFee, dailyLimit: s.dailyAlliWithdrawalLimit, autoApproveBelow: '0' }
+    : { enabled: s.withdrawalsEnabled, min: s.minWithdrawal, fee: s.withdrawalFee, dailyLimit: s.dailyWithdrawalLimit, autoApproveBelow: s.autoApproveBelow };
+}
+
+/**
+ * A user asks to withdraw `amount` of `currency` (USDT from their balance, or ALLI held in ALLI Run) to `toAddress`.
+ * The amount leaves their balance at once (so it cannot be spent twice); `amount - fee` is what arrives on chain.
+ * ALLI withdrawals always wait for staff review.
+ */
+export async function requestWithdrawal(ctx, { userId, toAddress, amount, idempotencyKey = null, currency = 'USDT' }) {
   const { db, cfg } = ctx;
+  if (!['USDT', 'ALLI'].includes(currency)) throw new ValidationError('Choose USDT or ALLI');
+  if (currency === 'ALLI' && !cfg.chain.alliAddress) throw new ValidationError('ALLI withdrawals are not available on this network');
   const to = normaliseAddress(toAddress);
   if (!to || to === ZERO_ADDRESS) throw new ValidationError('Enter a valid BNB Chain (BEP-20) address');
-  if (to.toLowerCase() === cfg.chain.usdtAddress.toLowerCase()) {
-    throw new ValidationError('That is the USDT token contract, not a wallet. Funds sent there are lost.');
+  for (const token of [cfg.chain.usdtAddress, cfg.chain.alliAddress].filter(Boolean)) {
+    if (to.toLowerCase() === token.toLowerCase()) throw new ValidationError('That is a token contract, not a wallet. Funds sent there are lost.');
   }
 
   let amt;
@@ -68,12 +95,13 @@ export async function requestWithdrawal(ctx, { userId, toAddress, amount, idempo
 
     const settings = await currentSettings(conn);
     const s = settings.config;
-    if (!s.withdrawalsEnabled) throw new ValidationError('Withdrawals are paused at the moment. Please try again later.');
+    const rules = withdrawalRules(s, currency);
+    if (!rules.enabled) throw new ValidationError(`${currency} withdrawals are paused at the moment. Please try again later.`);
 
-    const min = toUnits(s.minWithdrawal);
-    const fee = toUnits(s.withdrawalFee);
-    if (amt < min) throw new ValidationError(`The minimum withdrawal is ${s.minWithdrawal} USDT`);
-    if (amt <= fee) throw new ValidationError(`The amount must be more than the ${s.withdrawalFee} USDT fee`);
+    const min = toUnits(rules.min);
+    const fee = toUnits(rules.fee);
+    if (amt < min) throw new ValidationError(`The minimum withdrawal is ${rules.min} ${currency}`);
+    if (amt <= fee) throw new ValidationError(`The amount must be more than the ${rules.fee} ${currency} fee`);
 
     // Sending to one of our own deposit addresses would just be re-credited as a deposit.
     const [[own]] = await conn.query('SELECT id FROM users WHERE deposit_address = ?', [to]);
@@ -81,12 +109,15 @@ export async function requestWithdrawal(ctx, { userId, toAddress, amount, idempo
 
     // Lock the user row so two simultaneous requests can't both pass the daily-limit check.
     await conn.query('SELECT id FROM users WHERE id = ? FOR UPDATE', [userId]);
-    const limit = toUnits(s.dailyWithdrawalLimit);
-    if (limit > 0n && (await last24hTotal(conn, userId)) + amt > limit) {
-      throw new ValidationError(`This would exceed the daily withdrawal limit of ${s.dailyWithdrawalLimit} USDT`);
+    const limit = toUnits(rules.dailyLimit);
+    if (limit > 0n && (await last24hTotal(conn, userId, currency)) + amt > limit) {
+      throw new ValidationError(`This would exceed the daily withdrawal limit of ${rules.dailyLimit} ${currency}`);
     }
 
-    const ownLeft = await freeTierWithdrawable(conn, userId, s);
+    const ownLeft = await freeTierWithdrawable(conn, userId, s, currency);
+    if (ownLeft !== null && currency === 'ALLI' && amt > ownLeft) {
+      throw new ValidationError('Until you buy a membership you cannot withdraw ALLI. ALLI from stars becomes withdrawable once you are a member.');
+    }
     if (ownLeft !== null && amt > ownLeft) {
       throw new ValidationError(
         ownLeft > 0n
@@ -95,23 +126,24 @@ export async function requestWithdrawal(ctx, { userId, toAddress, amount, idempo
       );
     }
 
-    const auto = toUnits(s.autoApproveBelow);
+    const auto = toUnits(rules.autoApproveBelow);
     const status = auto > 0n && amt <= auto ? 'approved' : 'pending_review';
 
     let id;
     try {
       const [res] = await conn.query(
-        `INSERT INTO withdrawals (user_id, to_address, amount, fee, net_amount, status, config_version_id, idempotency_key)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
-        [userId, to, fromUnits(amt), fromUnits(fee), fromUnits(amt - fee), status, settings.id, idempotencyKey],
+        `INSERT INTO withdrawals (user_id, currency, to_address, amount, fee, net_amount, status, config_version_id, idempotency_key)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        [userId, currency, to, fromUnits(amt), fromUnits(fee), fromUnits(amt - fee), status, settings.id, idempotencyKey],
       );
       id = Number(res.insertId);
     } catch (err) {
       if (err.code === 'ER_DUP_ENTRY') throw Object.assign(new Error('Duplicate request'), { statusCode: 409 });
       throw err;
     }
-    // Throws InsufficientFunds (402) and rolls everything back if the balance is too low.
-    await post(conn, { userId, amount: -amt, kind: 'withdrawal', refType: 'withdrawal', refId: id });
+    // Throws (402) and rolls everything back if the balance is too low.
+    if (currency === 'ALLI') await postAlli(conn, { userId, amount: -amt, kind: 'withdrawal', withdrawalId: id });
+    else await post(conn, { userId, amount: -amt, kind: 'withdrawal', refType: 'withdrawal', refId: id });
 
     const [[row]] = await conn.query('SELECT * FROM withdrawals WHERE id = ?', [id]);
     return publicView(row);
@@ -126,7 +158,12 @@ async function refund(conn, w, status, { reason = null, reviewerId = null, error
       WHERE id = ?`,
     [status, reason, error, reviewerId, reviewerId, w.id],
   );
-  await post(conn, { userId: w.user_id, amount: toUnits(w.amount), kind: 'withdrawal_reversal', refType: 'withdrawal', refId: w.id });
+  if (w.currency === 'ALLI') {
+    await conn.query('SELECT id FROM users WHERE id = ? FOR UPDATE', [w.user_id]);
+    await postAlli(conn, { userId: w.user_id, amount: toUnits(w.amount), kind: 'withdrawal_reversal', withdrawalId: w.id });
+  } else {
+    await post(conn, { userId: w.user_id, amount: toUnits(w.amount), kind: 'withdrawal_reversal', refType: 'withdrawal', refId: w.id });
+  }
 }
 
 export async function cancelWithdrawal(ctx, { userId, id }) {
@@ -173,7 +210,7 @@ export async function rejectWithdrawal(ctx, admin, { id, reason, ip = null }) {
   });
   await audit(ctx.db, { actorId: admin.id, ip, action: 'withdrawal.reject', details: { id, reason: text } });
   await notifyUser(ctx, result.user_id, 'Your ALLI Run withdrawal was not approved',
-    `Your withdrawal of ${fromUnits(toUnits(result.amount))} USDT was not approved and the amount is back in your balance.\n\nReason: ${text}`);
+    `Your withdrawal of ${fromUnits(toUnits(result.amount))} ${result.currency ?? 'USDT'} was not approved and the amount is back in your balance.\n\nReason: ${text}`);
   return { ok: true };
 }
 
@@ -193,6 +230,7 @@ export async function notifyUser({ db, log }, userId, subject, text) {
 export function publicView(w) {
   return {
     id: w.id,
+    currency: w.currency ?? 'USDT',
     toAddress: w.to_address,
     amount: w.amount,
     fee: w.fee,
@@ -205,8 +243,9 @@ export function publicView(w) {
   };
 }
 
-export async function listUserWithdrawals(db, userId) {
-  const [rows] = await db.query('SELECT * FROM withdrawals WHERE user_id = ? ORDER BY id DESC LIMIT 50', [userId]);
+/** A member's withdrawals of one currency (USDT by default, as apps before ALLI withdrawals expect). */
+export async function listUserWithdrawals(db, userId, currency = 'USDT') {
+  const [rows] = await db.query('SELECT * FROM withdrawals WHERE user_id = ? AND currency = ? ORDER BY id DESC LIMIT 50', [userId, currency]);
   return rows.map(publicView);
 }
 

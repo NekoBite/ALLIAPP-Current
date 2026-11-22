@@ -26,6 +26,11 @@ export const SETTING_DEFAULTS = Object.freeze({
   // (the member's own same-email move, or staff approving it). 0 = off.
   legacyFreeMembershipDays: 30,
   withdrawalsEnabled: false,
+  // ALLI withdrawals (ALLI held in ALLI Run, sent as the ALLI token from the hot wallet). Always reviewed by staff.
+  alliWithdrawalsEnabled: false,
+  minAlliWithdrawal: '1000',
+  alliWithdrawalFee: '0',
+  dailyAlliWithdrawalLimit: '0',
   // Off: a member who has never bought a membership may withdraw only USDT they deposited themselves (not commission,
   // adjustments or old-account credit). Stops accounts made only to farm free credit from cashing it out.
   freeTierWithdrawals: true,
@@ -181,6 +186,16 @@ export function validateSettings(cfg) {
   out.legacyFreeMembershipDays = freeDays;
   out.withdrawalsEnabled = w.withdrawalsEnabled === true;
   out.freeTierWithdrawals = w.freeTierWithdrawals !== false;
+  out.alliWithdrawalsEnabled = w.alliWithdrawalsEnabled === true;
+  for (const key of ['minAlliWithdrawal', 'alliWithdrawalFee', 'dailyAlliWithdrawalLimit']) {
+    let v;
+    try { v = toUnits(w[key]); } catch { throw new ValidationError(`${key} must be a number`); }
+    if (v < 0n) throw new ValidationError(`${key} cannot be negative`);
+    out[key] = fromUnits(v);
+  }
+  if (toUnits(out.alliWithdrawalFee) >= toUnits(out.minAlliWithdrawal) && toUnits(out.minAlliWithdrawal) > 0n) {
+    throw new ValidationError('The ALLI withdrawal fee must be less than the ALLI minimum withdrawal');
+  }
   let alertBnb;
   try { alertBnb = toUnits(w.hotWalletAlertBnb); } catch { throw new ValidationError('The BNB alert threshold must be a number'); }
   if (alertBnb < 0n || alertBnb > toUnits('1000')) throw new ValidationError('The BNB alert threshold must be between 0 and 1000');
