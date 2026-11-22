@@ -2,7 +2,6 @@ import { createHash } from 'node:crypto';
 import { isAddress } from 'ethers';
 import { withTx } from '../db.js';
 import { toUnits, fromUnits } from '../lib/money.js';
-import { post } from './ledger.js';
 import { audit } from './audit.js';
 import { currentSettings, ValidationError, SHOE_TIERS } from './settings.js';
 import { STAFF_ROLES } from './staff.js';
@@ -20,13 +19,15 @@ import { notify as notifyMember } from './notify.js';
  *     staff talk to them in the request's conversation (and by email to their new, verified address), find the old
  *     account in the archive and move it.
  * The old AURA RUN wallet never moves: its vendor held the keys and is gone. Its address is kept in the archive only
- * to help staff recognise a member. What moves is the member's team and recorded progress.
- * Moving (`applyLegacy`) happens once per old account and once per new account, in one transaction:
- *   ALLI balance → users.alli_balance (an alli_entries row), USDT balance → the ledger (kind legacy_import), the shoe
- *   tier if the old one was higher, and the sponsor tree (services/sponsor.js): the member goes back under their old
- *   sponsor's new account, and their old direct referrals already here come back under them, but only members placed
- *   under the default sponsor or under nobody: a sponsor chosen with an invite link is never replaced.
- * Commission the old system paid is history only (legacy_commissions): it is already inside the USDT balance.
+ * to help staff recognise a member. What moves is the member's team and their shoe.
+ * Old balances (ALLI and USDT) do NOT move: they are kept in the archive as a record only.
+ * Moving (`applyLegacy`) happens once per old account and once per new account, in one transaction: the shoe tier
+ * if the old one was higher, and the sponsor tree (services/sponsor.js): the member goes back under their old
+ * sponsor's new account, and their old direct referrals already here come back under them, but only members placed
+ * under the default sponsor or under nobody: a sponsor chosen with an invite link is never replaced.
+ * Sponsor and direct referrals come from the member's old profile page. When the archive has the member only from the
+ * Members list (profile not read), neither is known: such an account is not moved automatically, and staff are told.
+ * Commission the old system paid is history only (legacy_commissions).
  */
 
 const refuse = (statusCode, message) => Object.assign(new Error(message), { statusCode });
@@ -210,7 +211,8 @@ function memberView(l) {
     usdt: num(l.usdt_balance) ?? '0',
     referralEarned: num(l.referral_earned),
     questsDone: l.quests_done,
-    directReferrals: l.direct_referrals,
+    // null: the archive does not have this account's profile page, so the number is not known.
+    directReferrals: profileRead(l) ? l.direct_referrals : null,
   };
 }
 
@@ -240,13 +242,16 @@ async function newAccountFor(conn, email) {
 /** Whether a member's sponsor may be replaced by their old one: only no sponsor, or the default sponsor's placement. */
 const movable = (u) => !STAFF_ROLES.includes(u.role) && (!u.sponsor_id || u.sponsor_source === 'default');
 
+/** Whether the archive has this old account's profile page (where its sponsor and direct referrals are read). */
+const profileRead = (legacy) => (parseJson(legacy.profile) ?? {}).profileRead !== false;
+
 /**
- * The plan for moving old account `legacy` to member `user`: balances, tier, sponsor, downline. Read-only.
+ * The plan for moving old account `legacy` to member `user`: tier, sponsor, downline. Read-only.
+ * `profileRead` false: the archive has this account only from the Members list, so its sponsor and team are unknown.
  */
 export async function planApply(conn, user, legacy) {
   const plan = {
-    alli: num(legacy.alli_balance) ?? '0',
-    usdt: num(legacy.usdt_balance) ?? '0',
+    profileRead: profileRead(legacy),
     tier: null,
     sponsor: null,
     sponsorNote: null,
@@ -262,6 +267,8 @@ export async function planApply(conn, user, legacy) {
     else if (Number(s.id) === Number(user.sponsor_id)) plan.sponsorNote = 'Already under their old sponsor.';
     else if (!movable(user)) plan.sponsorNote = 'They joined with an invite link, so their sponsor stays as it is.';
     else plan.sponsor = { id: s.id, username: s.username, email: s.email, oldEmail: legacy.sponsor_email };
+  } else if (!plan.profileRead) {
+    plan.sponsorNote = 'Not known: the archive does not have this member\'s old profile page yet (that is where the sponsor is read). Import a newer archive first.';
   } else {
     plan.sponsorNote = 'The old account had no sponsor.';
   }
@@ -281,12 +288,13 @@ export async function planApply(conn, user, legacy) {
 }
 
 /**
- * Moves old account `legacyId` to member `userId`, once. `options` turn parts off: { balances, tier, sponsor, downline }
- * (all on by default). `actor` is the staff member, or null when the member moved their own (verified email match).
- * Returns { applied, legacy }.
+ * Moves old account `legacyId` to member `userId`, once. `options` turn parts off: { tier, sponsor, downline }
+ * (all on by default). Old balances never move. An account whose profile page the archive does not have (sponsor and
+ * team unknown) is refused unless `options.incomplete` is true. `actor` is the staff member, or null when the member
+ * moved their own (verified email match). Returns { applied, legacy }.
  */
 export async function applyLegacy(ctx, actor, { userId, legacyId, requestId = null, options = {}, note = null, ip = null }) {
-  const want = { balances: true, tier: true, sponsor: true, downline: true, ...options };
+  const want = { tier: true, sponsor: true, downline: true, incomplete: false, ...options };
   const result = await withTx(ctx.db, async (conn) => {
     const [[user]] = await conn.query('SELECT * FROM users WHERE id = ? FOR UPDATE', [userId]);
     if (!user) throw refuse(404, 'Member not found');
@@ -300,26 +308,12 @@ export async function applyLegacy(ctx, actor, { userId, legacyId, requestId = nu
     if (already) throw refuse(409, `This member already has an old account (${already.email}) moved over`);
 
     const plan = await planApply(conn, user, legacy);
-    const applied = { legacyEmail: legacy.email, alli: '0', usdt: '0', tier: null, sponsor: null, downline: [], notes: [] };
+    if (!plan.profileRead && !want.incomplete) {
+      throw refuse(409, 'The archive does not have this old account\'s profile page yet, so its sponsor and team are unknown. Import a newer archive first, or move it anyway without them.');
+    }
+    const applied = { legacyEmail: legacy.email, tier: null, sponsor: null, downline: [], notes: [] };
     const reason = `Old AURA RUN account ${legacy.email}`;
 
-    if (want.balances) {
-      const alli = toUnits(plan.alli);
-      if (alli > 0n) {
-        const after = toUnits(user.alli_balance) + alli;
-        await conn.query('UPDATE users SET alli_balance = ? WHERE id = ?', [fromUnits(after), userId]);
-        await conn.query(
-          "INSERT INTO alli_entries (user_id, kind, amount, balance_after, idempotency_key) VALUES (?, 'legacy_import', ?, ?, ?)",
-          [userId, fromUnits(alli), fromUnits(after), `legacy:${legacy.id}`],
-        );
-        applied.alli = fromUnits(alli);
-      }
-      const usdt = toUnits(plan.usdt);
-      if (usdt > 0n) {
-        await post(conn, { userId, amount: usdt, kind: 'legacy_import', refType: 'legacy_member', refId: legacy.id });
-        applied.usdt = fromUnits(usdt);
-      }
-    }
     if (want.tier && plan.tier) {
       await conn.query('UPDATE users SET shoe_tier = ? WHERE id = ?', [plan.tier.to, userId]);
       applied.tier = plan.tier;
@@ -362,15 +356,11 @@ export async function applyLegacy(ctx, actor, { userId, legacyId, requestId = nu
 }
 
 function describeApplied(a) {
-  const parts = [];
-  if (toUnits(a.alli) > 0n) parts.push(`${Number(a.alli).toLocaleString('en-US', { maximumFractionDigits: 8 })} ALLI`);
-  if (toUnits(a.usdt) > 0n) parts.push(`${Number(a.usdt).toLocaleString('en-US', { maximumFractionDigits: 8 })} USDT`);
   const lines = [`Your old AURA RUN account (${a.legacyEmail}) has been moved to this account.`];
-  lines.push(parts.length ? `Added: ${parts.join(' and ')}.` : 'It had no balance to add.');
   if (a.tier) lines.push(`Shoe: ${a.tier.to[0].toUpperCase()}${a.tier.to.slice(1)}.`);
   if (a.sponsor) lines.push(`You are back under your old sponsor${a.sponsor.username ? ` @${a.sponsor.username}` : ''}.`);
   if (a.downline.length) lines.push(`${a.downline.length} member${a.downline.length === 1 ? '' : 's'} from your old team ${a.downline.length === 1 ? 'is' : 'are'} back in your team.`);
-  lines.push('Your old AURA RUN wallet does not move: use your ALLI Run wallet.');
+  lines.push('Your old AURA RUN balances and wallet do not move: use your ALLI Run wallet.');
   return lines.join('\n');
 }
 
@@ -403,7 +393,7 @@ export async function memberLegacyStatus(db, user) {
   const [[req]] = await db.query('SELECT * FROM legacy_requests WHERE user_id = ? ORDER BY id DESC LIMIT 1', [user.id]);
   return {
     prompt: !user.legacy_prompted_at && !STAFF_ROLES.includes(user.role) && !claimed,
-    match: match ? { ...memberView(match), movesNow: config.legacyAutoClaim && match.verified !== 0 } : null,
+    match: match ? { ...memberView(match), movesNow: config.legacyAutoClaim && match.verified !== 0 && profileRead(match) } : null,
     claimed: claimed ? { ...memberView(claimed), movedAt: claimed.claimed_at } : null,
     request: req ? await requestView(db, req) : null,
   };
@@ -424,15 +414,16 @@ export async function claimByEmail(ctx, user, { ip = null } = {}) {
     const [[legacy]] = await conn.query('SELECT * FROM legacy_members WHERE email = ? AND claimed_user_id IS NULL FOR UPDATE', [user.email]);
     if (!legacy) throw refuse(404, 'There is no old AURA RUN account with your email to move');
     const [[open]] = await conn.query("SELECT id FROM legacy_requests WHERE user_id = ? AND status IN ('open','needs_info') FOR UPDATE", [user.id]);
-    if (open) return { requestId: open.id, legacyId: legacy.id, verified: legacy.verified, existing: true };
+    if (open) return { requestId: open.id, legacyId: legacy.id, verified: legacy.verified, profileRead: profileRead(legacy), existing: true };
     const [res] = await conn.query(
       "INSERT INTO legacy_requests (user_id, kind, old_email, legacy_member_id) VALUES (?, 'email_match', ?, ?)",
       [user.id, legacy.email, legacy.id],
     );
     await conn.query('UPDATE users SET legacy_prompted_at = COALESCE(legacy_prompted_at, UTC_TIMESTAMP()) WHERE id = ?', [user.id]);
-    return { requestId: res.insertId, legacyId: legacy.id, verified: legacy.verified, existing: false };
+    return { requestId: res.insertId, legacyId: legacy.id, verified: legacy.verified, profileRead: profileRead(legacy), existing: false };
   });
-  if (config.legacyAutoClaim && opened.verified !== 0) {
+  // Moves at once only when the archive knows the account's sponsor and team; otherwise staff move it later.
+  if (config.legacyAutoClaim && opened.verified !== 0 && opened.profileRead) {
     await applyLegacy(ctx, null, { userId: user.id, legacyId: opened.legacyId, requestId: opened.requestId, note: 'Moved by the member: same email', ip });
   } else if (!opened.existing) {
     await ctx.db.query(

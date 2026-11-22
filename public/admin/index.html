@@ -976,22 +976,24 @@ async function legacyMove({ userId, legacyId, requestId = null }) {
   const v = await modal({
     title: 'Move old account',
     wide: true,
-    text: `Old AURA RUN account <b class="mono">${esc(p.legacy.email)}</b> → ALLI Run member <b class="mono">${esc(p.member.email)}</b>${p.member.username ? ` (@${esc(p.member.username)})` : ''}. This happens once: the old account cannot be moved again, and this member cannot receive another.<br><b>The old AURA RUN wallet does not move</b>: its address is only for recognising the member. The member uses their ALLI Run wallet.`,
+    text: `Old AURA RUN account <b class="mono">${esc(p.legacy.email)}</b> → ALLI Run member <b class="mono">${esc(p.member.email)}</b>${p.member.username ? ` (@${esc(p.member.username)})` : ''}. This happens once: the old account cannot be moved again, and this member cannot receive another.<br><b>Old balances (ALLI, USDT) and the old wallet do not move.</b> They stay in the archive as a record. The member uses their ALLI Run wallet.`
+      + (plan.profileRead ? '' : `<br><span class="warn"><b>Sponsor and team unknown.</b> The archive has this account only from the Members list: its old profile page (sponsor, direct referrals) has not been read yet. Import a newer archive before moving it. Once moved, this member's own sponsor cannot be set from the archive later.</span>`),
     fields: [
-      { name: 'balances', type: 'checkbox', label: 'Balances', value: true, hint: `Add ${num(plan.alli, 6)} ALLI (held in ALLI Run) and ${usdt(plan.usdt)} USDT (to their balance, in the ledger)` },
       { name: 'tier', type: 'checkbox', label: 'Shoe tier', value: !!plan.tier, disabled: !plan.tier, hint: plan.tier ? `${plan.tier.from} → ${plan.tier.to}` : `No change (old tier ${p.legacy.tier || 'unknown'} is not higher)` },
       { name: 'sponsor', type: 'checkbox', label: 'Sponsor', value: !!plan.sponsor, disabled: !plan.sponsor, hint: plan.sponsor ? `Move them under their old sponsor: ${plan.sponsor.username || plan.sponsor.email} (old ${plan.sponsor.oldEmail})` : plan.sponsorNote || 'No change' },
       { name: 'downline', type: 'checkbox', label: 'Old team', value: plan.downline.length > 0, disabled: !plan.downline.length, hint: plan.downline.length ? `Bring ${plan.downline.length} of their old direct referrals back under them: ${plan.downline.map((d) => d.username || d.email).join(', ')}${plan.downlineSkipped.length ? `. Not moved: ${plan.downlineSkipped.map((d) => `${d.username || d.email} (${d.why})`).join(', ')}` : ''}` : `None to bring back${plan.downlineSkipped.length ? ` (${plan.downlineSkipped.length} joined with an invite link and stay where they are)` : ''}` },
+      ...(plan.profileRead ? [] : [{ name: 'incomplete', type: 'checkbox', label: 'Sponsor and team unknown', value: false, hint: 'Move it anyway, without the old sponsor and team' }]),
       { name: 'note', type: 'textarea', label: 'How you confirmed this member owns the old account (staff only, required)', placeholder: 'e.g. ID card on LINE matches; sponsor and join date match' },
     ],
     confirm: 'Move it',
   });
   if (!v) return false;
   const r = await api('/admin/legacy/apply', { method: 'POST', body: {
-    userId, legacyId, requestId, note: v.note, options: { balances: !!v.balances, tier: !!v.tier, sponsor: !!v.sponsor, downline: !!v.downline },
+    userId, legacyId, requestId, note: v.note, options: { tier: !!v.tier, sponsor: !!v.sponsor, downline: !!v.downline, incomplete: !!v.incomplete },
   } }).catch(fail);
   if (!r) return false;
-  toast(`Moved: ${num(r.applied.alli, 4)} ALLI, ${usdt(r.applied.usdt)} USDT${r.applied.downline.length ? `, ${r.applied.downline.length} team members back` : ''}`);
+  const done = [r.applied.tier ? `shoe ${r.applied.tier.to}` : null, r.applied.sponsor ? `under ${r.applied.sponsor.username || 'their old sponsor'}` : null, r.applied.downline.length ? `${r.applied.downline.length} team members back` : null].filter(Boolean);
+  toast(`Moved${done.length ? `: ${done.join(', ')}` : ''}`);
   return true;
 }
 

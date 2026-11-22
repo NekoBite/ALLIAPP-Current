@@ -38,7 +38,7 @@ Admin settings are versioned and audited. The treasury address is protected.
 | Step rewards: 1 star per 200 steps (per shoe tier), one run cycle per reward, leftover steps saved, auto-stop when cycles or the daily star limit run out (see **Runs and step rewards**) | Done |
 | Alli stars: earned by runs, changed by staff with the `members.stars` permission, swapped for ALLI held in ALLI Run at a staff-set rate (see **Alli stars and the ALLI swap**) | Done |
 | **Sending ALLI on-chain to members' wallets, buying NFT shoes, Gold position, quests, tournaments, the Garden** | **Not built** (ALLI payout needs the token contract and a funded payout wallet) |
-| **Old AURA RUN accounts**: archive read from the old admin panel (browser-console script), imported in the back office; members move their own (same email) or ask staff (made-up email); staff talk to them, check who they are and move the old account: ALLI, USDT, shoe, sponsor and team (see **Old AURA RUN accounts**) | Done |
+| **Old AURA RUN accounts**: archive read from the old admin panel (browser-console script), imported in the back office; members move their own (same email) or ask staff (made-up email); staff talk to them, check who they are and move the old account: shoe, sponsor and team; old ALLI and USDT balances do not move (see **Old AURA RUN accounts**) | Done |
 
 ## How the money works
 
@@ -83,7 +83,8 @@ updates the figures; an old account already moved keeps the figures it was moved
 "Were you an AURA RUN member?":
 - **Same email.** The sign-in code proved the email, so the member presses **Move it to this account** and it moves
   at once (`legacyAutoClaim`, Settings). It waits for staff instead when the old panel did not mark that account
-  Verified, or with the setting off.
+  Verified, when the archive does not have that account's profile page yet (sponsor and team unknown), or with the
+  setting off.
 - **Another email** (the old site took made-up addresses with no inbox). The member sends what they remember: the old
   email, the old wallet, who invited them, a phone or LINE ID. Account → Old AURA RUN account has the same form later.
 
@@ -94,14 +95,18 @@ member sees it in the app and gets it by email at their new, real address, and t
 **Move to this member…** shows exactly what will happen and needs a note on how ownership was confirmed. **Reject**
 tells the member why. An old account can also be moved from the Archive tab without a request.
 
-**What moves, and what does not.** The member's **team** (sponsor and downline) and **progress** (ALLI and USDT
-balances, shoe tier) move. **The AURA RUN wallet does not**: the old vendor held its keys and is gone, so nothing
-held there can be moved, and the member uses their ALLI Run wallet. The old wallet address stays in the archive only
-to help staff recognise a member. The app and the move dialog say this on every screen.
+**What moves, and what does not.** The member's **team** (sponsor and downline) and **shoe tier** move. **Old
+balances (ALLI and USDT) do not move**: they stay in the archive as a record only. **The AURA RUN wallet does not
+move either**: the old vendor held its keys and is gone, and the member uses their ALLI Run wallet. The old wallet
+address stays in the archive only to help staff recognise a member. The app and the move dialog say this.
+
+**Sponsor and team come from the old profile page.** An archive read only partly (the console script's **Download
+now**) has some members from the Members list alone: their sponsor and direct referrals are unknown, and the move
+dialog says so. Import a fuller archive before moving such an account; the server refuses it unless staff tick
+**Move it anyway**, and a member's own same-email move waits for staff. Once moved, a member's own sponsor cannot be
+set from the archive later (their old team still comes back under them as those members move).
 
 **What moving does** (`src/services/legacy.js`, one transaction, once per old account and once per member):
-- ALLI balance → `users.alli_balance` (an `alli_entries` row, kind `legacy_import`). Held in ALLI Run, like swapped stars.
-- USDT balance → the ledger (kind `legacy_import`). It includes the commission the old site paid.
 - Shoe tier, if the old one was higher.
 - **Sponsor:** the member goes back under their old sponsor's ALLI account, if that person is here.
 - **Team:** their old direct referrals who are already here come back under them.
