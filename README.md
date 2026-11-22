@@ -115,6 +115,12 @@ set from the archive later (their old team still comes back under them as those 
   `sponsor_changes` row, shown on the member in the back office.
 - Commission already paid stays where it was paid; later purchases follow the new tree. Old commissions are not paid again.
 
+**The old team in the app.** Once a member's old account is moved, their downline (`GET /api/me/downline`, field
+`oldTeam`) also lists their old AURA RUN team that is not in their ALLI Run team yet, as stand-ins with a status:
+not on ALLI Run yet; signed up but old account not moved yet; or in another team (joined with someone else's invite
+link). Each shows their username, or the old email masked, and whether their membership is active. Stand-ins are drawn
+in the tree, but not counted in the team and earn nothing until the person is placed in the team.
+
 Staff can untick any part in the dialog. Every move, message, import and rejection is in the audit log.
 
 ## Default sponsor
