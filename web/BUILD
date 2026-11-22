@@ -1,2 +1,2 @@
-alli-app acea00a5e7508f39812138fa63c1af12688daf0e
-built 2026-11-20T16:19:12Z
+alli-app d745bfcdf1c06d5bc8c7b8db41804ef3ea531b8f
+built 2026-11-22T13:58:05Z
