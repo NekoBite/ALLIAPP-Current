@@ -6,7 +6,7 @@ import { balanceOf } from '../services/ledger.js';
 import { buyMembership, buyExtraRuns, extraRunsThisMonth } from '../services/purchase.js';
 import { downline } from '../services/referral.js';
 import { setPassword } from '../services/auth.js';
-import { SESSION_COOKIE } from '../constants.js';
+import { sessionToken } from '../lib/session.js';
 import { currentSettings } from '../services/settings.js';
 import { STAFF_ROLES } from '../services/staff.js';
 import { requestWithdrawal, cancelWithdrawal, listUserWithdrawals, freeTierWithdrawable } from '../services/withdrawals.js';
@@ -22,7 +22,7 @@ import {
 // Rate limits counted per signed-in member rather than per IP address: runners on one mobile network often share an IP,
 // and a run saves its steps every 30 seconds.
 const perMember = (max) => ({
-  rateLimit: { max, timeWindow: '1 minute', keyGenerator: (req) => (req.cookies?.[SESSION_COOKIE] ? `s:${req.cookies[SESSION_COOKIE]}` : req.ip) },
+  rateLimit: { max, timeWindow: '1 minute', keyGenerator: (req) => { const s = sessionToken(req); return s ? `s:${s}` : req.ip; } },
 });
 
 export default async function meRoutes(app) {
@@ -151,7 +151,7 @@ export default async function meRoutes(app) {
   });
 
   app.put('/password', { config: { rateLimit: { max: ctx.cfg.authRateLimit, timeWindow: '10 minutes' } } }, async (req) => {
-    await setPassword(ctx, req.user, req.cookies[SESSION_COOKIE], req.body?.password);
+    await setPassword(ctx, req.user, req.sessionToken, req.body?.password);
     return { ok: true };
   });
 

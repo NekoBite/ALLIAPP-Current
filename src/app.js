@@ -12,7 +12,7 @@ import authRoutes from './routes/auth.js';
 import meRoutes from './routes/me.js';
 import adminRoutes from './routes/admin.js';
 import { googleEnabled } from './services/google.js';
-import { SESSION_COOKIE } from './constants.js';
+import { sessionToken } from './lib/session.js';
 
 const ROOT_DIR = path.join(path.dirname(fileURLToPath(import.meta.url)), '..');
 const PUBLIC_DIR = path.join(ROOT_DIR, 'public');
@@ -29,6 +29,7 @@ export async function buildApp(ctx, { logger = true } = {}) {
   ctx.log = app.log;
   app.decorate('ctx', ctx);
   app.decorateRequest('user', null);
+  app.decorateRequest('sessionToken', null);
   app.decorateRequest('isAdminHost', false);
 
   await app.register(cookie);
@@ -54,7 +55,9 @@ export async function buildApp(ctx, { logger = true } = {}) {
       }
     }
 
-    req.user = await sessionUser(ctx.db, req.cookies[SESSION_COOKIE]);
+    // The web build's httpOnly cookie, or the native app's `Authorization: Bearer` header (src/lib/session.js).
+    req.sessionToken = sessionToken(req);
+    req.user = await sessionUser(ctx.db, req.sessionToken);
 
     // Maintenance mode closes the member API; sign-in, the back office and staff accounts stay open.
     if (url.startsWith('/api/me')) {

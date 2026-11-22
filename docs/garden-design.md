@@ -110,7 +110,7 @@ What follows from it:
      - Today's ALLI price plays no part.
    - lowers the pool's total value
 
-### Migrations (the next one is 019: 018 became ALLI withdrawals on 2026-11-22; renumber the plan below)
+### Migrations (the next one is 020: 018 became ALLI withdrawals and 019 the native app's sign-in codes on 2026-11-22; renumber the plan below)
 
 > **014 is taken** by old AURA RUN accounts and the default sponsor (`014_legacy_accounts.sql`). Number the files
 > below 018–020 (015 is sweeps, 016 the hot wallet, 017 notifications). 014 also widened `ledger_entries.kind` and `alli_entries.kind` with `legacy_import`: keep it in the
