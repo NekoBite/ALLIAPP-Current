@@ -10,7 +10,7 @@ Store). Read `alli-app/docs/handoff/native-apps.md` first. The server part, whic
 (a bearer token next to the cookie) and a one-time-code handoff for Google sign-in._
 
 _**Garden v2** is still designed but not started: `alli-app/docs/handoff/garden.md`, then
-`docs/garden-design.md` here. Its migrations must now start at **019** (018 is ALLI withdrawals)._
+`docs/garden-design.md` here. Its migrations must now start at **020** (018 is ALLI withdrawals, 019 the native app's Google sign-in codes)._
 
 _This file is about how this repo works._
 
@@ -85,7 +85,7 @@ npm run make-superadmin -- you@example.com
   - It is also the template for planting Cherries and paying Garden commission.
 - **`src/services/ledger.js`:** `post()`, the only way USDT moves. Use bigint units from
   `src/lib/money.js`.
-- **`migrations/`:** numbered SQL files, applied once in order. The next one is **018** (014 is old AURA RUN
+- **`migrations/`:** numbered SQL files, applied once in order. The next one is **020** (019 is `app_sign_in_codes`, the native app's Google handoff) (014 is old AURA RUN
   accounts and the default sponsor, 015 is sweeps, 016 the hot wallet, 017 notifications; Garden v2's plan below said
   014–016, so shift it to 018–020).
 - **`src/services/sweeps.js` + `src/workers/payouts.js`:** the treasury is the gas tank. The treasury worker pays
@@ -164,8 +164,8 @@ npm run make-superadmin -- you@example.com
   - `/demo/garden` shows the old v1 tree scene.
 - **Long-term caching for `/demo/` assets.** Repeat visits revalidate (304), which is acceptable for a
   pitch demo.
-- **Native app sessions.** Sessions are the `sid` cookie only (`src/app.js:57`). A native app needs bearer tokens
-  and a Google handoff. See alli-app's `native-apps.md`.
+- ~~Native app sessions.~~ Built: a bearer token next to the cookie, and a one-time-code Google handoff. README,
+  "Sessions in the native app".
 - **A per-member timezone.**
 
 ## Traps
@@ -204,8 +204,8 @@ npm run make-superadmin -- you@example.com
 - **A deploy does not rebuild the member site.** `web/` is committed build output. After any alli-app change, run
   `scripts/build-web.sh ../alli-app` and commit `web/`, or the site keeps the old app. It ran a 20 Nov build until
   #45, and the owner reported "missing" features that were merged but never built. `web/BUILD` names the commit.
-- **Migration numbers:** 018 is ALLI withdrawals. `docs/garden-design.md` was written expecting 018–020; Garden
-  v2 must use 019 and up.
+- **Migration numbers:** 018 is ALLI withdrawals, 019 is the native app's Google sign-in codes. `docs/garden-design.md`
+  was written expecting 018–020; Garden v2 must use 020 and up.
 - **`npm run reset-for-launch` already ran in production** (2026-11-22). It is a dry run without `--confirm`.
   Only staff and the two member accounts the owner named were kept.
 - **The owner deploys PRs as merged to `main`.**

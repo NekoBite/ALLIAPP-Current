@@ -121,8 +121,10 @@ export async function verifyLoginCode(ctx, { email: rawEmail, code, ref }) {
  * Signs a member in with a Google account whose email Google has verified. Creates the account on first sign-in
  * (with the referrer as sponsor, same as the emailed code) and links the Google id to it. Staff are refused:
  * they sign in with the emailed code only. Throws an error with .reason = 'staff' | 'suspended' | 'invite' | 'linked'.
+ * With `session: false` (the native app, which gets its session at the one-time-code exchange) no session is made and
+ * `token` is null.
  */
-export async function googleSignIn(ctx, { sub, email }, ref) {
+export async function googleSignIn(ctx, { sub, email }, ref, { session = true } = {}) {
   const { db, cfg } = ctx;
   const refuse = (reason) => Object.assign(new Error(reason), { reason });
   return withTx(db, async (conn) => {
@@ -145,6 +147,7 @@ export async function googleSignIn(ctx, { sub, email }, ref) {
       [[user]] = await conn.query('SELECT * FROM users WHERE id = ?', [id]);
       created = true;
     }
+    if (!session) return { token: null, user, created };
     const token = randomToken();
     await conn.query(
       'INSERT INTO sessions (token_hash, user_id, expires_at) VALUES (?, ?, UTC_TIMESTAMP() + INTERVAL ? DAY)',

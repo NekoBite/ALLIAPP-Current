@@ -397,6 +397,21 @@ Off until configured; until then the button is greyed out. To turn it on:
 
 It uses the authorisation code flow with PKCE and only accepts an email Google has verified. A new email creates an account (invite rules apply); an existing email signs in to the same account. **Staff cannot use Google**: they sign in with a password or the emailed code. The flow always runs on the `PUBLIC_URL` host, so a visitor on another domain is sent there first.
 
+### Sessions in the native app
+
+The web build's session is the httpOnly `sid` cookie and stays so. The native ALLI app (alli-app, `EXPO_PUBLIC_DATA_SOURCE=allirun`
+on Android or iPhone) uses the **same sessions** but carries the token itself:
+
+- It sends `X-Alli-Client: app` on sign-in (`/api/auth/verify`, `/api/auth/login`). Only then does the answer carry
+  `token` in the body, and no cookie is set. Without that header (the web build) the token is never in a body.
+- Every later call sends `Authorization: Bearer <token>`. The server reads a bearer header first, then the cookie
+  (`src/lib/session.js`). Sign-out, password changes and suspensions treat it exactly like a cookie session.
+- **Google:** the app opens `/api/auth/google?app=1&cc=<PKCE challenge>` in the phone's browser. The callback sets no
+  cookie; it sends the browser to `alli://auth?c=<one-time code>` (or `alli://auth?e=<key>` on a refusal or cancel). The
+  app swaps the code and its PKCE verifier for a token at `POST /api/auth/app/exchange`. Codes live two minutes and work
+  once; a wrong verifier burns the code (`app_sign_in_codes`, migration 019). It uses the same Web OAuth client: nothing
+  to change in Google Cloud Console.
+
 ## Back office
 
 The back office runs at **`https://admin.allicoin.io/`**, served by the same app.

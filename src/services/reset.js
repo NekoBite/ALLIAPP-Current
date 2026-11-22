@@ -109,6 +109,7 @@ export async function resetForLaunch(db, { keepEmails = [], confirm = false, for
       await run('sponsor_changes actor cleared', 'UPDATE sponsor_changes SET actor_id = NULL WHERE actor_id IN (?)', [ids]);
       await run('notifications', 'DELETE FROM notifications WHERE user_id IN (?)', [ids]);
       await run('sessions', 'DELETE FROM sessions WHERE user_id IN (?)', [ids]);
+      await run('app_sign_in_codes', 'DELETE FROM app_sign_in_codes WHERE user_id IN (?)', [ids]);
       await run('email_outbox', 'DELETE FROM email_outbox WHERE user_id IN (?)', [ids]);
       await run('login_codes', 'DELETE FROM login_codes WHERE email IN (?)', [deletedEmails]);
       await run('treasury_challenges', 'DELETE FROM treasury_challenges WHERE requested_by IN (?)', [ids]);
