@@ -299,14 +299,15 @@ export default async function adminRoutes(app) {
   }));
   // What moving an old account to a member would do. { userId, legacyId }.
   app.post('/legacy/preview', legacyPerm, async (req) => previewApply(db, { userId: Number(req.body?.userId), legacyId: Number(req.body?.legacyId) }));
-  // Moves it: { userId, legacyId, requestId?, options: { balances, tier, sponsor, downline }, note }. Once per old
-  // account and once per member; a second click is refused (409).
+  // Moves it: { userId, legacyId, requestId?, options: { tier, sponsor, downline, incomplete }, note }. Old balances
+  // never move. Once per old account and once per member; a second click is refused (409).
   app.post('/legacy/apply', legacyPerm, async (req) => {
     const b = req.body ?? {};
     const note = String(b.note ?? '').trim();
     if (!note) throw new ValidationError('Write how you confirmed this member owns the old account (staff only)');
     const opts = {};
-    for (const k of ['balances', 'tier', 'sponsor', 'downline']) if (b.options && k in b.options) opts[k] = b.options[k] !== false;
+    for (const k of ['tier', 'sponsor', 'downline']) if (b.options && k in b.options) opts[k] = b.options[k] !== false;
+    opts.incomplete = b.options?.incomplete === true;
     if (b.requestId) {
       const [[r]] = await db.query('SELECT user_id, status FROM legacy_requests WHERE id = ?', [Number(b.requestId)]);
       if (!r || Number(r.user_id) !== Number(b.userId)) throw new ValidationError('That request belongs to another member');
