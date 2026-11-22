@@ -7,6 +7,9 @@ import { currentSettings, saveSettings } from '../src/services/settings.js';
 import { requestWithdrawal, approveWithdrawals } from '../src/services/withdrawals.js';
 import { processNextPayout } from '../src/services/payouts.js';
 import { toUnits } from '../src/lib/money.js';
+import { post } from '../src/services/ledger.js';
+import { buyMembership } from '../src/services/purchase.js';
+import { withTx } from '../src/db.js';
 
 let t;
 const EXTERNAL = Wallet.createRandom().address;
@@ -67,7 +70,7 @@ before(async () => {
 after(async () => { await t.close(); });
 beforeEach(async () => {
   await t.db.query("UPDATE withdrawals SET status = 'cancelled' WHERE status IN ('pending_review','approved','sending')");
-  await settings({ withdrawalsEnabled: true, minWithdrawal: '10', withdrawalFee: '1', dailyWithdrawalLimit: '1000', autoApproveBelow: '0' });
+  await settings({ withdrawalsEnabled: true, minWithdrawal: '10', withdrawalFee: '1', dailyWithdrawalLimit: '1000', autoApproveBelow: '0', freeTierWithdrawals: true });
 });
 
 let n = 0;
@@ -152,6 +155,35 @@ test('auto-approve applies only at or below the threshold', async () => {
   const u = await newUser('200');
   assert.equal((await requestWithdrawal(t.ctx, { userId: u, toAddress: EXTERNAL, amount: '50' })).status, 'approved');
   assert.equal((await requestWithdrawal(t.ctx, { userId: u, toAddress: EXTERNAL, amount: '50.01' })).status, 'pending_review');
+});
+
+test('free tier switch off: a member who never bought a membership withdraws only what they deposited', async () => {
+  const u = await makeUser(t, { email: 'farmer@x.com', username: 'farmer' });
+  const credit = (amount, kind) => withTx(t.db, (conn) => post(conn, { userId: u, amount: toUnits(amount), kind }));
+  await credit('30', 'deposit');
+  await credit('70', 'commission'); // earned from a team: not theirs to cash out on the free tier
+  const req = (amount) => requestWithdrawal(t.ctx, { userId: u, toAddress: EXTERNAL, amount });
+
+  // On (the default): the whole balance, as before.
+  const w = await req('80');
+  assert.equal(w.status, 'pending_review');
+  await t.db.query("UPDATE withdrawals SET status = 'cancelled' WHERE id = ?", [w.id]);
+  await withTx(t.db, (conn) => post(conn, { userId: u, amount: toUnits('80'), kind: 'withdrawal_reversal' }));
+
+  await settings({ freeTierWithdrawals: false });
+  // That withdrawal came back, so 30 of their own is still withdrawable; commission is not.
+  await assert.rejects(req('31'), /only USDT you deposited yourself: up to 30 USDT/);
+  await req('20');
+  await assert.rejects(req('11'), /up to 10 USDT/);
+  await req('10');
+  await assert.rejects(req('10'), /only USDT you deposited yourself\. Commission/);
+  assert.equal(await balance(t, u), '70.000000000000000000');
+
+  // Once they buy a membership, no limit.
+  await credit('30', 'deposit');
+  await buyMembership(t.db, { userId: u });
+  await req('60');
+  await settings({ freeTierWithdrawals: true });
 });
 
 test('payout: signs, saves before broadcasting, confirms, and emails the user', async () => {

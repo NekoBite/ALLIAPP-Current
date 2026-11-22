@@ -882,7 +882,8 @@ async function pageSettings(el) {
           <label class="field">Fee per withdrawal (USDT)<input id="s-fee" value="${esc(c.withdrawalFee)}" ${editable ? '' : 'disabled'}></label>
           <label class="field">Limit per member per 24 h (USDT, 0 = none)<input id="s-limit" value="${esc(c.dailyWithdrawalLimit)}" ${editable ? '' : 'disabled'}></label>
           <label class="field">Auto-approve up to (USDT, 0 = review all)<input id="s-auto" value="${esc(c.autoApproveBelow)}" ${editable ? '' : 'disabled'}></label>
-        </div></div>
+        </div>
+        <div class="toggle" style="margin-top:14px"><div><h3 style="margin:0">Free tier may withdraw credit they did not deposit</h3><p class="note">Free tier: members who have never bought a membership. Off: they may withdraw only USDT they deposited themselves. Commission, staff adjustments and old-account credit stay in their balance until they buy a membership, so accounts made only to farm free credit cannot cash it out. On: no difference from paying members.</p></div>${sw('s-freewd', c.freeTierWithdrawals !== false)}</div></div>
       <div class="card"><h3 style="margin:0">Manual run-cycle changes</h3><p class="note">The most run cycles one change by staff can add or remove. It limits the damage from a typing mistake.</p>
         <label class="field">Limit per change<input id="s-maxrc" type="number" min="1" value="${c.maxRunCycleAdjustment}" ${editable ? '' : 'disabled'}></label></div>
       <div class="card"><div class="toggle"><div><h3 style="margin:0">Test run button on the member site</h3><p class="note">Lets a member without a membership start a free test run with their free run cycle. Off removes the button; the app is not affected.</p></div>${sw('s-testrun', c.webTestRun)}</div></div>
@@ -893,7 +894,7 @@ async function pageSettings(el) {
     </div>`;
   $('#s-save', el).onclick = () => api('/admin/settings', { method: 'PUT', body: { note: $('#s-note', el).value || null, config: {
     maintenanceMode: $('#s-maint', el).checked, maintenanceMessage: $('#s-msg', el).value, referralRequired: $('#s-ref', el).checked,
-    withdrawalsEnabled: $('#s-wd', el).checked, minWithdrawal: $('#s-min', el).value.trim(), withdrawalFee: $('#s-fee', el).value.trim(),
+    withdrawalsEnabled: $('#s-wd', el).checked, freeTierWithdrawals: $('#s-freewd', el).checked, minWithdrawal: $('#s-min', el).value.trim(), withdrawalFee: $('#s-fee', el).value.trim(),
     dailyWithdrawalLimit: $('#s-limit', el).value.trim(), autoApproveBelow: $('#s-auto', el).value.trim(),
     maxRunCycleAdjustment: Number($('#s-maxrc', el).value), webTestRun: $('#s-testrun', el).checked,
     maxStarAdjustment: Number($('#s-maxstar', el).value),

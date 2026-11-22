@@ -229,6 +229,11 @@ member requests ──► pending_review ──admin approves──► approved 
                                      (rejected, cancelled and failed are refunded in full)
 ```
 
+- **Free tier and credit they did not deposit** (Settings → Withdrawals, "Free tier may withdraw credit they did not
+  deposit"). Off: a member who has never bought a membership may withdraw only USDT they deposited themselves (their
+  deposits, less what they withdrew and spent). Commission, staff adjustments and old-account credit stay in their
+  balance until they buy a membership, so accounts made only to farm free credit cannot cash it out. A free month from
+  the migration campaign is not a purchase. On (the default) changes nothing.
 - **The amount leaves the balance when the request is made**, so the same money can't be spent
   or withdrawn twice. The user receives `amount − fee`, and the fee stays with the platform.
 - **Checks on each request:**
@@ -495,6 +500,20 @@ npm run migrate
 npm start                   # http://localhost:3000. Without SMTP_URL, sign-in codes are printed to the log
 npm test                    # needs a MariaDB user that can create the allirun_test database
 ```
+
+## Clearing member accounts before launch
+
+`npm run reset-for-launch -- --keep <email> --keep <email>` deletes every member account except the emails given;
+every staff account stays. It is a dry run until `--confirm`: it prints who stays, how many go, and the rows it would
+delete per table. Back the database up first. In one transaction it deletes each removed member's sessions,
+notifications, runs, run-cycle and star history, ALLI entries, purchases and the commission rows they paid, deposits,
+sweeps, withdrawals, ledger and balance, old-account requests and sponsor history; old AURA RUN accounts they had moved
+become movable again; a kept member whose sponsor goes is left with no sponsor. Kept accounts keep their own balance
+and ledger (the report says how much commission they earned from removed members). The audit log stays.
+
+It refuses, unless `--force`, while a member to be removed still holds USDT or ALLI, has a withdrawal in flight or a
+deposit never swept, and lists them: removing them strands that money. Deposit addresses come from the user id, which
+is never reused, so a removed member's address is never handed to someone else.
 
 ## Deploying on the allicoin.io server (CyberPanel)
 

@@ -26,6 +26,9 @@ export const SETTING_DEFAULTS = Object.freeze({
   // (the member's own same-email move, or staff approving it). 0 = off.
   legacyFreeMembershipDays: 30,
   withdrawalsEnabled: false,
+  // Off: a member who has never bought a membership may withdraw only USDT they deposited themselves (not commission,
+  // adjustments or old-account credit). Stops accounts made only to farm free credit from cashing it out.
+  freeTierWithdrawals: true,
   // Superadmins are emailed, and the back office turns red, when the hot wallet's BNB (gas) falls below this.
   hotWalletAlertBnb: '0.02',
   minWithdrawal: '10',
@@ -177,6 +180,7 @@ export function validateSettings(cfg) {
   if (!Number.isInteger(freeDays) || freeDays < 0 || freeDays > 365) throw new ValidationError('Free membership for old Silver and Gold accounts must be a whole number of days from 0 to 365');
   out.legacyFreeMembershipDays = freeDays;
   out.withdrawalsEnabled = w.withdrawalsEnabled === true;
+  out.freeTierWithdrawals = w.freeTierWithdrawals !== false;
   let alertBnb;
   try { alertBnb = toUnits(w.hotWalletAlertBnb); } catch { throw new ValidationError('The BNB alert threshold must be a number'); }
   if (alertBnb < 0n || alertBnb > toUnits('1000')) throw new ValidationError('The BNB alert threshold must be between 0 and 1000');
