@@ -57,11 +57,17 @@ export function decimalOrNull(v, { allowNegative = false } = {}) {
 
 const intOrNull = (v) => (Number.isInteger(v) && v >= 0 ? v : Number.isFinite(Number(v)) && Number(v) >= 0 && v !== null && v !== '' ? Math.floor(Number(v)) : null);
 
-/** "2026-06-11T13:54:27" (the old panel's wall-clock time) → "2026-06-11 13:54:27", or null. */
+/** "2026-06-11T13:54:27" (the old panel's wall-clock time) → "2026-06-11 13:54:27", or null (also for an impossible date). */
 const dateOrNull = (v) => {
   const m = /^(\d{4})-(\d{2})-(\d{2})(?:[T ](\d{2}):(\d{2})(?::(\d{2}))?)?/.exec(String(v ?? ''));
-  return m ? `${m[1]}-${m[2]}-${m[3]} ${m[4] ?? '00'}:${m[5] ?? '00'}:${m[6] ?? '00'}` : null;
+  if (!m) return null;
+  const [y, mo, d, h = '00', mi = '00', s = '00'] = m.slice(1);
+  const days = new Date(Date.UTC(Number(y), Number(mo), 0)).getUTCDate();
+  if (Number(mo) < 1 || Number(mo) > 12 || Number(d) < 1 || Number(d) > days || Number(h) > 23 || Number(mi) > 59 || Number(s) > 59) return null;
+  return `${y}-${mo}-${d} ${h}:${mi}:${s}`;
 };
+/** A date the file has but that cannot be a real one ("2026-21-11": day and month read the wrong way round). */
+const impossibleDate = (v) => v !== null && v !== undefined && v !== '' && dateOrNull(v) === null;
 
 const short = (v, n) => (v === null || v === undefined ? null : String(v).slice(0, n));
 const list = (v) => (Array.isArray(v) ? v.slice(0, MAX_LIST) : []);
@@ -122,6 +128,13 @@ export async function importArchive(ctx, actor, archive, { fileName = null, ip =
   }
   if (archive.version !== 1) throw new ValidationError(`This archive is version ${archive.version}; only version 1 is understood`);
   if (!Array.isArray(archive.members)) throw new ValidationError('The archive has no members list');
+  // An older console script read every date day first; in a browser that shows month first that gives
+  // dates like "2026-21-11". Refuse the file rather than store wrong dates (or none).
+  const badDates = archive.members.filter((m) => impossibleDate(m?.registered)).length
+    + (Array.isArray(archive.commissions) ? archive.commissions.filter((c) => impossibleDate(c?.at)).length : 0);
+  if (badDates) {
+    throw new ValidationError(`${badDates} dates in this file are impossible (day and month read the wrong way round by an older console script). Download the file again with the current console-archive.js (run window.AURA_ARCHIVE = { exportOnly: true } first, then paste the script) and import that one`);
+  }
 
   const rows = [];
   const skipped = [];

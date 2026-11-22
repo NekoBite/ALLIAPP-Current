@@ -116,6 +116,12 @@ test('importing the archive: only an aura-archive file; needs members.legacy; a 
   assert.equal((await importAs(superCookie, { hello: 1 })).statusCode, 400);
   const noPerm = await admin('plain@x.com', ['members.view']);
   assert.equal((await importAs(noPerm, archive([{ email: 'x@y.z' }]))).statusCode, 403);
+  // A file from the older console script in a month-first browser: day and month swapped. Refused, nothing stored.
+  const swapped = await importAs(legacyCookie, archive([{ email: 'swapped@aura.test', tier: 'GOLD', alli: 1, usdt: 0 }],
+    [{ at: '2026-21-11T06:33:46', atRaw: '11/21/2026, 6:33:46 PM', beneficiary: 'swapped@aura.test', source: 'oldrunner@aura.test', generation: 1, percent: 20, amount: 5, status: 'CREDITED' }]));
+  assert.equal(swapped.statusCode, 400, swapped.body);
+  assert.match(swapped.body, /impossible/);
+  assert.equal(await one("SELECT * FROM legacy_members WHERE email = 'swapped@aura.test'"), undefined);
 
   const commissions = [
     { at: '2026-11-13T12:32:24', atRaw: '13/11/2026, 12:32:24', beneficiary: 'oldboss@aura.test', source: 'oldrunner@aura.test', generation: 1, percent: 20, amount: 5, status: 'CREDITED' },
