@@ -13,6 +13,7 @@
     "worker:payouts": "node --env-file=.env.payout src/workers/payouts.js",
     "migrate": "node src/migrate.js",
     "make-superadmin": "node scripts/make-superadmin.js",
+    "reset-for-launch": "node scripts/reset-for-launch.js",
     "set-default-sponsor": "node scripts/set-default-sponsor.js",
     "set-initial-treasury": "node scripts/set-initial-treasury.js",
     "test": "node --test --test-concurrency=1 test/*.test.js",

@@ -12,6 +12,26 @@ class Forbidden extends Error {
 
 const ZERO_ADDRESS = '0x0000000000000000000000000000000000000000';
 
+/**
+ * Free tier: a member who has never bought a membership (a free month from the migration campaign does not count).
+ * With `freeTierWithdrawals` off, they may withdraw only USDT they deposited themselves: their deposits, less what they
+ * withdrew (a rejected or failed withdrawal comes back) and less anything they spent. Commission, staff adjustments and
+ * old-account credits stay in the balance until they buy a membership. It stops accounts made only to farm free
+ * credit from cashing it out. Returns null when no limit applies, else the most they may withdraw now (units).
+ */
+export async function freeTierWithdrawable(conn, userId, config) {
+  if (config.freeTierWithdrawals !== false) return null;
+  const [[bought]] = await conn.query("SELECT 1 AS yes FROM purchases WHERE user_id = ? AND kind = 'membership' LIMIT 1", [userId]);
+  if (bought) return null;
+  const [[own]] = await conn.query(
+    `SELECT COALESCE(SUM(CASE WHEN kind IN ('deposit','withdrawal','withdrawal_reversal') OR amount < 0 THEN amount ELSE 0 END), 0) AS own
+       FROM ledger_entries WHERE user_id = ?`,
+    [userId],
+  );
+  const left = toUnits(own.own);
+  return left > 0n ? left : 0n;
+}
+
 /** Amount requested by a user in the last 24 h that is still going out (or already went). */
 async function last24hTotal(conn, userId) {
   const [[r]] = await conn.query(
@@ -64,6 +84,15 @@ export async function requestWithdrawal(ctx, { userId, toAddress, amount, idempo
     const limit = toUnits(s.dailyWithdrawalLimit);
     if (limit > 0n && (await last24hTotal(conn, userId)) + amt > limit) {
       throw new ValidationError(`This would exceed the daily withdrawal limit of ${s.dailyWithdrawalLimit} USDT`);
+    }
+
+    const ownLeft = await freeTierWithdrawable(conn, userId, s);
+    if (ownLeft !== null && amt > ownLeft) {
+      throw new ValidationError(
+        ownLeft > 0n
+          ? `Until you buy a membership you can withdraw only USDT you deposited yourself: up to ${fromUnits(ownLeft)} USDT now. Commission and bonuses become withdrawable once you are a member.`
+          : 'Until you buy a membership you can withdraw only USDT you deposited yourself. Commission and bonuses become withdrawable once you are a member.',
+      );
     }
 
     const auto = toUnits(s.autoApproveBelow);
