@@ -44,13 +44,13 @@ export async function processNextPayout(ctx, payout, opts = {}) {
           [receipt.blockNumber, inflight.id],
         );
         await notifyUser(ctx, inflight.user_id, 'Your ALLI Run withdrawal was sent',
-          `${fromUnits(toUnits(inflight.net_amount))} USDT was sent to ${inflight.to_address}.\n\nTransaction: ${ctx.cfg?.chain?.explorerUrl ?? 'https://bscscan.com'}/tx/${inflight.tx_hash}`);
+          `${fromUnits(toUnits(inflight.net_amount))} ${inflight.currency ?? 'USDT'} was sent to ${inflight.to_address}.\n\nTransaction: ${ctx.cfg?.chain?.explorerUrl ?? 'https://bscscan.com'}/tx/${inflight.tx_hash}`);
         return { action: 'sent', id: inflight.id };
       }
       // Reverted: no USDT moved, so the user gets the full amount back.
       await withTx(db, (conn) => refundWithdrawal(conn, inflight, 'failed', { error: 'Transaction reverted on chain' }));
       await notifyUser(ctx, inflight.user_id, 'Your ALLI Run withdrawal failed',
-        `Your withdrawal of ${fromUnits(toUnits(inflight.amount))} USDT could not be completed. The full amount is back in your balance.`);
+        `Your withdrawal of ${fromUnits(toUnits(inflight.amount))} ${inflight.currency ?? 'USDT'} could not be completed. The full amount is back in your balance.`);
       return { action: 'failed', id: inflight.id };
     }
 
@@ -89,16 +89,24 @@ export async function processNextPayout(ctx, payout, opts = {}) {
   if (await treasuryBusyWithSweep(db)) return { action: 'waiting_sweep', id: next.id };
 
   const net = toUnits(next.net_amount);
-  if (usdt < net || native < minNative) {
-    const message = usdt < net
-      ? `The hot wallet needs more USDT (has ${fromUnits(usdt)}, next withdrawal needs ${fromUnits(net)})`
+  // An ALLI withdrawal is paid in the ALLI token from the same hot wallet.
+  const isAlli = next.currency === 'ALLI';
+  if (isAlli && !payout.alliAddress) {
+    const message = `Withdrawal #${next.id} is in ALLI, but no ALLI contract is set on this network`;
+    await setStatus(db, { address: payout.address, usdt: fromUnits(usdt), bnb: fromUnits(native), message });
+    return { action: 'insufficient', id: next.id, message };
+  }
+  const held = isAlli ? ((await payout.getAlliBalance()) ?? 0n) : usdt;
+  if (held < net || native < minNative) {
+    const message = held < net
+      ? `The hot wallet needs more ${next.currency ?? 'USDT'} (has ${fromUnits(held)}, next withdrawal needs ${fromUnits(net)})`
       : `The hot wallet needs more BNB for gas (has ${fromUnits(native)})`;
     await setStatus(db, { address: payout.address, usdt: fromUnits(usdt), bnb: fromUnits(native), message });
     return { action: 'insufficient', id: next.id, message };
   }
 
   const nonce = await payout.getNonce('pending');
-  const { raw, hash } = await payout.signTransfer({ to: next.to_address, amount: net, nonce });
+  const { raw, hash } = await payout.signTransfer({ to: next.to_address, amount: net, nonce, ...(isAlli ? { token: payout.alliAddress } : {}) });
 
   // Save the signed tx BEFORE broadcasting. If an admin rejected it in the meantime, nothing is sent.
   const [res] = await db.query(
@@ -115,6 +123,6 @@ export async function processNextPayout(ctx, payout, opts = {}) {
     await db.query('UPDATE withdrawals SET error = ? WHERE id = ?', [short(err), next.id]);
     return { action: 'broadcast_error', id: next.id, error: short(err) };
   }
-  await setStatus(db, { address: payout.address, usdt: fromUnits(usdt - net), bnb: fromUnits(native), message: `sending #${next.id}` });
+  await setStatus(db, { address: payout.address, usdt: fromUnits(isAlli ? usdt : usdt - net), bnb: fromUnits(native), message: `sending #${next.id}` });
   return { action: 'broadcast', id: next.id, hash };
 }

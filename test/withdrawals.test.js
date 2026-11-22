@@ -325,3 +325,64 @@ test('settings refuse a fee that would swallow the minimum withdrawal', async ()
   const { config } = await currentSettings(t.db);
   await assert.rejects(saveSettings(t.db, { actorId: null, config: { ...config, minWithdrawal: '5', withdrawalFee: '5' } }), /smaller than minWithdrawal/);
 });
+
+test('ALLI withdrawals: from ALLI held in ALLI Run, reviewed, paid in the ALLI token; refunded to the ALLI balance', async () => {
+  const u = await makeUser(t, { email: 'alli.w@x.com', username: 'alliw' });
+  await t.db.query('UPDATE users SET alli_balance = 5000 WHERE id = ?', [u]);
+  const req = (amount, extra = {}) => requestWithdrawal(t.ctx, { userId: u, toAddress: EXTERNAL, amount, currency: 'ALLI', ...extra });
+  const alliOf = async () => (await t.db.query('SELECT alli_balance FROM users WHERE id = ?', [u]))[0][0].alli_balance;
+
+  await assert.rejects(req('2000'), /ALLI withdrawals are paused/); // off by default
+  await settings({ alliWithdrawalsEnabled: true, minAlliWithdrawal: '1000', alliWithdrawalFee: '10', dailyAlliWithdrawalLimit: '0', autoApproveBelow: '1000000' });
+  await assert.rejects(req('999'), /minimum withdrawal is 1000 ALLI/);
+  await assert.rejects(req('2000', { toAddress: t.cfg.chain.usdtAddress }), /token contract/);
+  await assert.rejects(req('6000'), (e) => e.statusCode === 402);
+
+  const w = await req('2000');
+  assert.equal(w.currency, 'ALLI');
+  assert.equal(w.status, 'pending_review', 'ALLI always waits for review, whatever the USDT auto-approve says');
+  assert.equal(w.netAmount, '1990.000000000000000000');
+  assert.equal(await alliOf(), '3000.000000000000000000');
+  assert.equal(await balance(t, u), '0.000000000000000000', 'the USDT balance is not touched');
+  const [[entry]] = await t.db.query("SELECT kind, amount, balance_after, withdrawal_id FROM alli_entries WHERE user_id = ? AND kind = 'withdrawal'", [u]);
+  assert.equal(Number(entry.withdrawal_id), w.id);
+
+  // Listed apart from USDT withdrawals.
+  const { listUserWithdrawals } = await import('../src/services/withdrawals.js');
+  assert.deepEqual((await listUserWithdrawals(t.db, u, 'ALLI')).map((x) => x.id), [w.id]);
+  assert.deepEqual(await listUserWithdrawals(t.db, u), []);
+
+  // Rejected: the ALLI comes back.
+  const second = await req('1000');
+  const admin = { id: adminUser.id };
+  const { rejectWithdrawal } = await import('../src/services/withdrawals.js');
+  await rejectWithdrawal(t.ctx, admin, { id: second.id, reason: 'test' });
+  assert.equal(await alliOf(), '3000.000000000000000000');
+
+  // Approved and paid: the worker signs an ALLI token transfer, after checking the hot wallet's ALLI.
+  await approveWithdrawals(t.ctx, admin, { ids: [w.id] });
+  const chain = fakeChain({ usdt: '0' });
+  const ALLI_TOKEN = '0x00000000000000000000000000000000000a11e1';
+  chain.alliAddress = ALLI_TOKEN;
+  let alliHeld = toUnits('100');
+  chain.getAlliBalance = async () => alliHeld;
+  const sign = chain.signTransfer.bind(chain);
+  const tokens = [];
+  chain.signTransfer = async (args) => { tokens.push(args.token); return sign(args); };
+  const short = await processNextPayout(t.ctx, chain, { confirmations: 1 });
+  assert.equal(short.action, 'insufficient');
+  assert.match(short.message, /needs more ALLI/);
+  alliHeld = toUnits('5000');
+  const sent = await processNextPayout(t.ctx, chain, { confirmations: 1 });
+  assert.equal(sent.action, 'broadcast');
+  assert.deepEqual(tokens, [ALLI_TOKEN]);
+  chain.mine(sent.hash);
+  assert.equal((await processNextPayout(t.ctx, chain, { confirmations: 1 })).action, 'sent');
+  await sendOutbox(t.ctx);
+  assert.ok(t.sent.some((m) => m.to === 'alli.w@x.com' && /1990 ALLI was sent/.test(m.text ?? m.html ?? '')));
+
+  // The free-tier rule: a member who never bought a membership cannot withdraw ALLI while it is off.
+  await settings({ freeTierWithdrawals: false });
+  await assert.rejects(req('1000'), /cannot withdraw ALLI/);
+  await settings({ freeTierWithdrawals: true, alliWithdrawalsEnabled: false, autoApproveBelow: '0' });
+});

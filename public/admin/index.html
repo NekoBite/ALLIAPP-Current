@@ -612,7 +612,9 @@ async function drawMemberDrawer(id, refresh) {
 async function pageWithdrawals(el) {
   const f = { status: 'pending_review', q: '', page: 1 };
   const tabs = [['pending_review', 'Pending review'], ['approved', 'Approved'], ['sending', 'Sending'], ['sent', 'Sent'], ['failed', 'Failed'], ['rejected', 'Rejected'], ['cancelled', 'Cancelled']];
-  el.innerHTML = header('Withdrawals', 'Review requests; approved withdrawals are sent by the payout worker one at a time') + `
+  // Amounts in the withdrawal's own currency: USDT as before, ALLI (held in ALLI Run, sent as the ALLI token) marked.
+  const wamt = (w, v) => (w.currency === 'ALLI' ? `${num(v, 4)} <b>ALLI</b>` : usdt(v));
+  el.innerHTML = header('Withdrawals', 'Review requests (USDT and ALLI); approved withdrawals are sent by the payout worker one at a time') + `
     <div class="filters"><div class="seg" id="wt">${tabs.map(([k, l]) => `<button data-s="${k}">${l}</button>`).join('')}</div>
       <form id="wf" class="row"><input name="q" placeholder="email, username, address or tx" style="min-width:260px"><button>Search</button></form>
       <div style="margin-left:auto" class="row" id="wactions"></div></div>
@@ -624,11 +626,11 @@ async function pageWithdrawals(el) {
     const wrap = $('#wtab', el);
     wrap.innerHTML = `<div class="table-wrap"><table><thead><tr>${f.status === 'pending_review' && can('withdrawals.process') ? '<th><input type="checkbox" id="w-all"></th>' : ''}
       <th>Requested</th><th>Member</th><th>To address</th><th class="num">Amount</th><th class="num">Fee</th><th class="num">Sends</th>
-      <th class="num">Deposited</th><th class="num">Commissions</th><th class="num">Balance now</th><th>Status</th><th>Tx / note</th>${reviewable ? '<th></th>' : ''}</tr></thead><tbody>
+      <th class="num">Deposited (USDT)</th><th class="num">Commissions (USDT)</th><th class="num">Balance now</th><th>Status</th><th>Tx / note</th>${reviewable ? '<th></th>' : ''}</tr></thead><tbody>
       ${r.rows.map((w) => `<tr>${f.status === 'pending_review' && can('withdrawals.process') ? `<td><input type="checkbox" class="w-sel" value="${w.id}"></td>` : ''}
         <td>${dt(w.created_at)}</td><td><button class="link" data-member="${w.user_id}">${esc(w.username || w.email)}</button><div class="note mono">${esc(w.email)}</div></td>
-        <td>${addrLink(w.to_address)}</td><td class="num">${usdt(w.amount)}</td><td class="num">${usdt(w.fee)}</td><td class="num"><b>${usdt(w.net_amount)}</b></td>
-        <td class="num">${usdt(w.total_deposited)}</td><td class="num">${usdt(w.total_commissions)}</td><td class="num">${usdt(w.balance_now)}</td>
+        <td>${addrLink(w.to_address)}</td><td class="num">${wamt(w, w.amount)}</td><td class="num">${wamt(w, w.fee)}</td><td class="num"><b>${wamt(w, w.net_amount)}</b></td>
+        <td class="num">${usdt(w.total_deposited)}</td><td class="num">${usdt(w.total_commissions)}</td><td class="num">${w.currency === 'ALLI' ? `${num(w.alli_now, 4)} ALLI` : usdt(w.balance_now)}${Number(w.memberships_bought) ? '' : '<div class="note warn">never bought a membership</div>'}</td>
         <td>${pill(w.status)}${w.reviewed_by ? `<div class="note">by ${esc(w.reviewed_by)}</div>` : ''}</td>
         <td>${txLink(w.tx_hash)}${w.reason ? `<div class="note">${esc(w.reason)}</div>` : ''}${w.error ? `<div class="note error">${esc(w.error)}</div>` : ''}</td>
         ${reviewable ? `<td><button class="danger" data-reject="${w.id}">Reject</button></td>` : ''}</tr>`).join('') || '<tr><td colspan="13" class="empty">Nothing here</td></tr>'}
@@ -883,6 +885,12 @@ async function pageSettings(el) {
           <label class="field">Limit per member per 24 h (USDT, 0 = none)<input id="s-limit" value="${esc(c.dailyWithdrawalLimit)}" ${editable ? '' : 'disabled'}></label>
           <label class="field">Auto-approve up to (USDT, 0 = review all)<input id="s-auto" value="${esc(c.autoApproveBelow)}" ${editable ? '' : 'disabled'}></label>
         </div>
+        <div class="toggle" style="margin-top:14px"><div><h3 style="margin:0">ALLI withdrawals</h3><p class="note">Members send ALLI held in ALLI Run (from stars) to their own wallet. The hot wallet pays them in the ALLI token, so it needs ALLI and BNB for gas. Every ALLI withdrawal waits for review on <a href="#/withdrawals">Withdrawals</a>.${s.alliEnabled === false ? ' <span class="warn">No ALLI contract is set on this network.</span>' : ''}</p></div>${sw('s-awd', c.alliWithdrawalsEnabled)}</div>
+        <div class="grid g4" style="margin-top:12px">
+          <label class="field">Minimum (ALLI)<input id="s-amin" value="${esc(c.minAlliWithdrawal ?? '1000')}" ${editable ? '' : 'disabled'}></label>
+          <label class="field">Fee per withdrawal (ALLI)<input id="s-afee" value="${esc(c.alliWithdrawalFee ?? '0')}" ${editable ? '' : 'disabled'}></label>
+          <label class="field">Limit per member per 24 h (ALLI, 0 = none)<input id="s-alimit" value="${esc(c.dailyAlliWithdrawalLimit ?? '0')}" ${editable ? '' : 'disabled'}></label>
+        </div>
         <div class="toggle" style="margin-top:14px"><div><h3 style="margin:0">Free tier may withdraw credit they did not deposit</h3><p class="note">Free tier: members who have never bought a membership. Off: they may withdraw only USDT they deposited themselves. Commission, staff adjustments and old-account credit stay in their balance until they buy a membership, so accounts made only to farm free credit cannot cash it out. On: no difference from paying members.</p></div>${sw('s-freewd', c.freeTierWithdrawals !== false)}</div></div>
       <div class="card"><h3 style="margin:0">Manual run-cycle changes</h3><p class="note">The most run cycles one change by staff can add or remove. It limits the damage from a typing mistake.</p>
         <label class="field">Limit per change<input id="s-maxrc" type="number" min="1" value="${c.maxRunCycleAdjustment}" ${editable ? '' : 'disabled'}></label></div>
@@ -894,7 +902,9 @@ async function pageSettings(el) {
     </div>`;
   $('#s-save', el).onclick = () => api('/admin/settings', { method: 'PUT', body: { note: $('#s-note', el).value || null, config: {
     maintenanceMode: $('#s-maint', el).checked, maintenanceMessage: $('#s-msg', el).value, referralRequired: $('#s-ref', el).checked,
-    withdrawalsEnabled: $('#s-wd', el).checked, freeTierWithdrawals: $('#s-freewd', el).checked, minWithdrawal: $('#s-min', el).value.trim(), withdrawalFee: $('#s-fee', el).value.trim(),
+    withdrawalsEnabled: $('#s-wd', el).checked, freeTierWithdrawals: $('#s-freewd', el).checked,
+    alliWithdrawalsEnabled: $('#s-awd', el).checked, minAlliWithdrawal: $('#s-amin', el).value.trim(), alliWithdrawalFee: $('#s-afee', el).value.trim(),
+    dailyAlliWithdrawalLimit: $('#s-alimit', el).value.trim(), minWithdrawal: $('#s-min', el).value.trim(), withdrawalFee: $('#s-fee', el).value.trim(),
     dailyWithdrawalLimit: $('#s-limit', el).value.trim(), autoApproveBelow: $('#s-auto', el).value.trim(),
     maxRunCycleAdjustment: Number($('#s-maxrc', el).value), webTestRun: $('#s-testrun', el).checked,
     maxStarAdjustment: Number($('#s-maxstar', el).value),

@@ -84,7 +84,7 @@ export default async function adminRoutes(app) {
               (SELECT COUNT(*) FROM users WHERE role = 'user' AND membership_expires_at > UTC_TIMESTAMP()) AS activeMembers,
               (SELECT COUNT(*) FROM users WHERE suspended_at IS NOT NULL) AS suspended,
               (SELECT COUNT(*) FROM withdrawals WHERE status = 'pending_review') AS pendingWithdrawals,
-              (SELECT COALESCE(SUM(amount),0) FROM withdrawals WHERE status = 'pending_review') AS pendingWithdrawalsAmount,
+              (SELECT COALESCE(SUM(amount),0) FROM withdrawals WHERE status = 'pending_review' AND currency = 'USDT') AS pendingWithdrawalsAmount,
               (SELECT COALESCE(SUM(available),0) FROM balances) AS memberBalances`,
     );
     const periodSql = `SELECT (SELECT COUNT(*) FROM users WHERE role = 'user' AND created_at >= ? AND created_at < ?) AS newMembers,
@@ -96,8 +96,8 @@ export default async function adminRoutes(app) {
               (SELECT COUNT(*) FROM commissions WHERE created_at >= ? AND created_at < ?) AS commissionPayouts,
               (SELECT COALESCE(SUM(amount),0) FROM deposits WHERE created_at >= ? AND created_at < ?) AS deposits,
               (SELECT COUNT(*) FROM deposits WHERE created_at >= ? AND created_at < ?) AS depositCount,
-              (SELECT COALESCE(SUM(net_amount),0) FROM withdrawals WHERE status = 'sent' AND sent_at >= ? AND sent_at < ?) AS withdrawalsPaid,
-              (SELECT COUNT(*) FROM withdrawals WHERE status = 'sent' AND sent_at >= ? AND sent_at < ?) AS withdrawalsPaidCount,
+              (SELECT COALESCE(SUM(net_amount),0) FROM withdrawals WHERE status = 'sent' AND currency = 'USDT' AND sent_at >= ? AND sent_at < ?) AS withdrawalsPaid,
+              (SELECT COUNT(*) FROM withdrawals WHERE status = 'sent' AND currency = 'USDT' AND sent_at >= ? AND sent_at < ?) AS withdrawalsPaidCount,
               (SELECT COALESCE(SUM(fee),0) FROM withdrawals WHERE status = 'sent' AND sent_at >= ? AND sent_at < ?) AS withdrawalFees`;
     const [[period]] = await db.query(
       periodSql,
@@ -359,8 +359,10 @@ export default async function adminRoutes(app) {
     const p = page(req.query);
     const [[{ total }]] = await db.query(`SELECT COUNT(*) AS total FROM withdrawals w JOIN users u ON u.id = w.user_id WHERE ${where.join(' AND ')}`, args);
     const [rows] = await db.query(
-      `SELECT w.id, w.user_id, w.to_address, w.amount, w.fee, w.net_amount, w.status, w.reason, w.tx_hash, w.error,
-              w.created_at, w.reviewed_at, w.sent_at, u.email, u.username, b.available AS balance_now, r.email AS reviewed_by,
+      `SELECT w.id, w.user_id, w.currency, w.to_address, w.amount, w.fee, w.net_amount, w.status, w.reason, w.tx_hash, w.error,
+              w.created_at, w.reviewed_at, w.sent_at, u.email, u.username, b.available AS balance_now, u.alli_balance AS alli_now,
+              (SELECT COUNT(*) FROM purchases pu WHERE pu.user_id = w.user_id AND pu.kind = 'membership') AS memberships_bought,
+              r.email AS reviewed_by,
               (SELECT COALESCE(SUM(amount),0) FROM deposits d WHERE d.user_id = w.user_id) AS total_deposited,
               (SELECT COALESCE(SUM(amount),0) FROM commissions c WHERE c.beneficiary_id = w.user_id) AS total_commissions
          FROM withdrawals w JOIN users u ON u.id = w.user_id
@@ -379,7 +381,7 @@ export default async function adminRoutes(app) {
   }));
 
   // ======================= Settings =======================
-  app.get('/settings', need(null), async () => currentSettings(db));
+  app.get('/settings', need(null), async () => ({ ...(await currentSettings(db)), alliEnabled: !!cfg.chain.alliAddress }));
 
   app.put('/settings', need(null), async (req) => {
     const incoming = req.body?.config;

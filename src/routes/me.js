@@ -9,7 +9,7 @@ import { setPassword } from '../services/auth.js';
 import { SESSION_COOKIE } from '../constants.js';
 import { currentSettings } from '../services/settings.js';
 import { STAFF_ROLES } from '../services/staff.js';
-import { requestWithdrawal, cancelWithdrawal, listUserWithdrawals } from '../services/withdrawals.js';
+import { requestWithdrawal, cancelWithdrawal, listUserWithdrawals, freeTierWithdrawable } from '../services/withdrawals.js';
 import { memberRunCycleHistory } from '../services/runcycles.js';
 import { memberStarHistory } from '../services/stars.js';
 import { startRun, checkpointRun, finishRun, activeRun, starsEarnedToday } from '../services/runs.js';
@@ -90,6 +90,15 @@ export default async function meRoutes(app) {
         fee: config.withdrawalFee,
         dailyLimit: config.dailyWithdrawalLimit,
       },
+      // ALLI held in ALLI Run, withdrawn as the ALLI token. `allowed`: false while the free-tier rule keeps this member's
+      // ALLI in ALLI Run (they have never bought a membership).
+      alliWithdrawals: {
+        enabled: config.alliWithdrawalsEnabled && !!ctx.cfg.chain.alliAddress,
+        min: config.minAlliWithdrawal,
+        fee: config.alliWithdrawalFee,
+        dailyLimit: config.dailyAlliWithdrawalLimit,
+        allowed: (await freeTierWithdrawable(ctx.db, u.id, config, 'ALLI')) === null,
+      },
     };
   });
 
@@ -114,13 +123,14 @@ export default async function meRoutes(app) {
     });
   });
 
-  app.get('/withdrawals', async (req) => listUserWithdrawals(ctx.db, req.user.id));
+  app.get('/withdrawals', async (req) => listUserWithdrawals(ctx.db, req.user.id, req.query?.currency === 'ALLI' ? 'ALLI' : 'USDT'));
 
   app.post('/withdrawals', { config: { rateLimit: { max: 5, timeWindow: '1 minute' } } }, async (req) => {
     const key = req.headers['idempotency-key'];
     return requestWithdrawal(ctx, {
       userId: req.user.id,
       toAddress: req.body?.toAddress,
+      currency: req.body?.currency === 'ALLI' ? 'ALLI' : 'USDT',
       amount: req.body?.amount,
       idempotencyKey: typeof key === 'string' && key.length <= 64 ? key : null,
     });

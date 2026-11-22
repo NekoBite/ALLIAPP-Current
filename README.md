@@ -37,7 +37,8 @@ Admin settings are versioned and audited. The treasury address is protected.
 | Maintenance mode, invite-only sign-up, member suspension, superadmin balance adjustment | Done |
 | Step rewards: 1 star per 200 steps (per shoe tier), one run cycle per reward, leftover steps saved, auto-stop when cycles or the daily star limit run out (see **Runs and step rewards**) | Done |
 | Alli stars: earned by runs, changed by staff with the `members.stars` permission, swapped for ALLI held in ALLI Run at a staff-set rate (see **Alli stars and the ALLI swap**) | Done |
-| **Sending ALLI on-chain to members' wallets, buying NFT shoes, Gold position, quests, tournaments, the Garden** | **Not built** (ALLI payout needs the token contract and a funded payout wallet) |
+| ALLI withdrawals: ALLI held in ALLI Run sent to members' wallets as the ALLI token, after staff review (see **Withdrawals**) | Done |
+| **Buying NFT shoes, Gold position, quests, tournaments, the Garden** | **Not built** |
 | **Old AURA RUN accounts**: archive read from the old admin panel (browser-console script), imported in the back office; members move their own (same email) or ask staff (made-up email); staff talk to them, check who they are and move the old account: shoe, sponsor and team; old ALLI and USDT balances do not move (see **Old AURA RUN accounts**) | Done |
 
 ## How the money works
@@ -229,6 +230,12 @@ member requests ──► pending_review ──admin approves──► approved 
                                      (rejected, cancelled and failed are refunded in full)
 ```
 
+- **ALLI withdrawals.** Members send ALLI held in ALLI Run (from swapping stars) to their own wallet: Settings →
+  Withdrawals → "ALLI withdrawals" (off by default; minimum, fee and 24-hour limit in ALLI). Same table, review and
+  payout worker as USDT (`withdrawals.currency` = `ALLI`); the ALLI leaves and comes back through `alli_entries`, every
+  ALLI withdrawal waits for review (USDT auto-approve does not apply), and the worker pays it in the ALLI token from the
+  hot wallet, which needs ALLI and BNB for gas. Moving ALLI to the treasury keeps what approved ALLI withdrawals need.
+  With the free-tier switch off, a member who never bought a membership cannot withdraw ALLI (none of it is deposited).
 - **Free tier and credit they did not deposit** (Settings → Withdrawals, "Free tier may withdraw credit they did not
   deposit"). Off: a member who has never bought a membership may withdraw only USDT they deposited themselves (their
   deposits, less what they withdrew and spent). Commission, staff adjustments and old-account credit stay in their
