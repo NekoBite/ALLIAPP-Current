@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { Wallet, zeroPadValue, toBeHex } from 'ethers';
 import { setup, makeUser, login, balance, staffLogin } from './helpers.js';
 import { currentTreasury, setInitialTreasury } from '../src/services/treasury.js';
-import { scanDeposits, TRANSFER_TOPIC } from '../src/services/deposits.js';
+import { scanDeposits, TRANSFER_TOPIC, isRangeLimitError, resetDepositChunk } from '../src/services/deposits.js';
 
 let t;
 before(async () => { t = await setup(); });
@@ -109,4 +109,49 @@ test('deposit scanner credits USDT transfers to user addresses exactly once', as
   assert.equal(await scanDeposits({ db: t.db, provider, chain, log: {} }), null);
   head = 125;
   assert.deepEqual((await scanDeposits({ db: t.db, provider, chain, log: {} })).from, 111);
+});
+
+test('deposit scanner: a provider that caps the block range is asked for smaller ranges, and the deposit still lands', async () => {
+  resetDepositChunk();
+  const userId = await makeUser(t, { email: 'capped@x.com', username: 'capped' });
+  const [[u]] = await t.db.query('SELECT deposit_address FROM users WHERE id = ?', [userId]);
+  const sender = Wallet.createRandom().address;
+  const log = {
+    transactionHash: `0x${'c'.repeat(64)}`, index: 3, blockNumber: 5_370,
+    topics: [TRANSFER_TOPIC, zeroPadValue(sender, 32), zeroPadValue(u.deposit_address, 32)],
+    data: toBeHex(12n * 10n ** 18n, 32),
+  };
+  const asked = [];
+  // Like the live provider: eth_getLogs over more than 100 blocks fails with -32005 "limit exceeded".
+  const provider = {
+    async getBlockNumber() { return 6_015; },
+    async getLogs(f) {
+      asked.push(f.toBlock - f.fromBlock + 1);
+      if (f.toBlock - f.fromBlock + 1 > 100) {
+        throw Object.assign(new Error('could not coalesce error'), { code: 'UNKNOWN_ERROR', error: { code: -32005, message: 'limit exceeded' } });
+      }
+      const wanted = new Set(f.topics[2]);
+      return log.blockNumber >= f.fromBlock && log.blockNumber <= f.toBlock && wanted.has(log.topics[2]) ? [log] : [];
+    },
+  };
+  await t.db.query("REPLACE INTO worker_state (name, value) VALUES ('deposits.last_block', '5000')");
+  const chain = { ...t.cfg.chain, confirmations: 15, blockChunk: 1000 };
+  const r = await scanDeposits({ db: t.db, provider, chain, log: {} });
+  assert.deepEqual([r.from, r.to, r.credited], [5_001, 6_000, 1]);
+  assert.equal(await balance(t, userId), '12.000000000000000000');
+  assert.deepEqual(asked.slice(0, 4), [1000, 500, 250, 125], 'halves until the provider accepts');
+  assert.ok(asked.slice(4).every((n) => n <= 100));
+  const [[cursor]] = await t.db.query("SELECT value FROM worker_state WHERE name = 'deposits.last_block'");
+  assert.equal(Number(cursor.value), 6_000);
+
+  // The next poll starts at the size that worked, not at 1000 again.
+  asked.length = 0;
+  const later = { ...provider, async getBlockNumber() { return 6_215; } };
+  await scanDeposits({ db: t.db, provider: later, chain, log: {} });
+  assert.ok(asked.every((n) => n <= 100), asked.join(','));
+
+  // Other errors are not mistaken for a range cap.
+  assert.equal(isRangeLimitError(new Error('connection refused')), false);
+  assert.equal(isRangeLimitError({ message: 'query returned more than 10000 results' }), true);
+  resetDepositChunk();
 });
