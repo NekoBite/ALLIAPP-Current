@@ -32,6 +32,19 @@ export function resetDepositChunk() {
   acceptedChunk = Infinity;
 }
 
+/** The error for a provider that refuses eth_getLogs even for one block: no range is small enough. */
+function refusesLogs(cause, block) {
+  const why = cause?.error?.message || cause?.info?.error?.message || cause?.shortMessage || cause?.message || 'refused';
+  return Object.assign(
+    new Error(
+      `The BSC RPC refuses eth_getLogs even for one block (block ${block}: "${why}"). It does not allow eth_getLogs, or ` +
+        'its plan limit is used up. No deposit can be seen until BSC_RPC_URL points to a provider that allows eth_getLogs ' +
+        '(for example NodeReal, QuickNode, Alchemy, or Ankr with an API key); then restart allirun-deposits.',
+    ),
+    { code: 'RPC_REFUSES_GETLOGS', cause },
+  );
+}
+
 async function getCursor(db, startBlock) {
   const [[row]] = await db.query('SELECT value FROM worker_state WHERE name = ?', [CURSOR]);
   return row ? Number(row.value) : startBlock - 1;
@@ -87,14 +100,33 @@ export async function scanDeposits({ db, provider, chain, log = console }) {
   let credited = 0;
   let from = last + 1;
   let chunk = Math.max(1, Math.min(chain.blockChunk, acceptedChunk));
+  const acceptedBefore = acceptedChunk;
+  let rangeCapSeen = acceptedChunk !== Infinity; // a smaller range already worked: refusals are the range
   while (from <= safeHead) {
     const to = Math.min(from + chunk - 1, safeHead);
     try {
       credited += await scanRange({ db, provider, chain, from, to, addrTopics, byAddress, log });
     } catch (err) {
-      // The provider caps eth_getLogs: ask for half the range and try the same blocks again. A deposit credited before
-      // the refusal is not credited twice (one row per transaction and log index).
-      if (!isRangeLimitError(err) || chunk <= 1) throw err;
+      if (!isRangeLimitError(err)) throw err;
+      if (chunk <= 1) {
+        acceptedChunk = acceptedBefore; // the provider refuses everything now; do not remember a range of one block
+        throw refusesLogs(err, from);
+      }
+      if (!rangeCapSeen) {
+        // A refusal that looks like a range cap may be the provider refusing eth_getLogs altogether, or a used-up plan.
+        // One block tells them apart: if that is refused too, shrinking the range cannot help, so stop and say why
+        // (rather than asking for ever-smaller ranges and remembering a range of one block). Checked once per scan.
+        try {
+          credited += await scanRange({ db, provider, chain, from, to: from, addrTopics, byAddress, log });
+        } catch (e) {
+          throw isRangeLimitError(e) ? refusesLogs(e, from) : e;
+        }
+        await setCursor(db, from);
+        from += 1;
+        rangeCapSeen = true;
+      }
+      // It is the range: ask for half and carry on. A deposit credited before the refusal is not credited twice (one
+      // row per transaction and log index).
       chunk = Math.max(1, Math.floor(chunk / 2));
       acceptedChunk = chunk;
       log.warn?.({ chunk }, 'the RPC refused the block range; scanning in smaller ranges');

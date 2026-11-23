@@ -139,8 +139,9 @@ test('deposit scanner: a provider that caps the block range is asked for smaller
   const r = await scanDeposits({ db: t.db, provider, chain, log: {} });
   assert.deepEqual([r.from, r.to, r.credited], [5_001, 6_000, 1]);
   assert.equal(await balance(t, userId), '12.000000000000000000');
-  assert.deepEqual(asked.slice(0, 4), [1000, 500, 250, 125], 'halves until the provider accepts');
-  assert.ok(asked.slice(4).every((n) => n <= 100));
+  // After the first refusal, one block is tried to tell a range cap from a provider that refuses eth_getLogs.
+  assert.deepEqual(asked.slice(0, 5), [1000, 1, 500, 250, 125], 'halves until the provider accepts');
+  assert.ok(asked.slice(5).every((n) => n <= 100));
   const [[cursor]] = await t.db.query("SELECT value FROM worker_state WHERE name = 'deposits.last_block'");
   assert.equal(Number(cursor.value), 6_000);
 
@@ -153,5 +154,52 @@ test('deposit scanner: a provider that caps the block range is asked for smaller
   // Other errors are not mistaken for a range cap.
   assert.equal(isRangeLimitError(new Error('connection refused')), false);
   assert.equal(isRangeLimitError({ message: 'query returned more than 10000 results' }), true);
+  resetDepositChunk();
+});
+
+test('deposit scanner: a provider that refuses eth_getLogs even for one block stops with a clear error and keeps its range', async () => {
+  resetDepositChunk();
+  const asked = [];
+  // Like the live provider on 23 Nov: -32005 "limit exceeded" for any range, one block included.
+  const refusing = {
+    async getBlockNumber() { return 7_015; },
+    async getLogs(f) {
+      asked.push(f.toBlock - f.fromBlock + 1);
+      throw Object.assign(new Error('could not coalesce error'), { code: 'UNKNOWN_ERROR', error: { code: -32005, message: 'limit exceeded' } });
+    },
+  };
+  await t.db.query("REPLACE INTO worker_state (name, value) VALUES ('deposits.last_block', '6500')");
+  const chain = { ...t.cfg.chain, confirmations: 15, blockChunk: 1000 };
+  await assert.rejects(scanDeposits({ db: t.db, provider: refusing, chain, log: {} }), (err) => {
+    assert.equal(err.code, 'RPC_REFUSES_GETLOGS');
+    assert.match(err.message, /even for one block .*limit exceeded.*BSC_RPC_URL/s);
+    return true;
+  });
+  assert.deepEqual(asked, [500, 1], 'two requests, not a halving down to one block');
+  const [[cursor]] = await t.db.query("SELECT value FROM worker_state WHERE name = 'deposits.last_block'");
+  assert.equal(Number(cursor.value), 6_500, 'nothing skipped');
+
+  // Once the provider works again, the scan uses the full range: the refusal was not remembered as a cap.
+  asked.length = 0;
+  const working = { async getBlockNumber() { return 7_015; }, async getLogs(f) { asked.push(f.toBlock - f.fromBlock + 1); return []; } };
+  const r = await scanDeposits({ db: t.db, provider: working, chain, log: {} });
+  assert.deepEqual([r.from, r.to], [6_501, 7_000]);
+  assert.deepEqual(asked, [500]);
+
+  // A provider that capped the range earlier and then refuses everything (plan used up) also stops, and the range it
+  // accepted before is kept: it is not left asking for one block at a time once it works again.
+  const capped = (headBlock) => ({
+    async getBlockNumber() { return headBlock; },
+    async getLogs(f) {
+      asked.push(f.toBlock - f.fromBlock + 1);
+      if (f.toBlock - f.fromBlock + 1 > 100) throw Object.assign(new Error('x'), { error: { code: -32005, message: 'limit exceeded' } });
+      return [];
+    },
+  });
+  await scanDeposits({ db: t.db, provider: capped(7_515), chain, log: {} });
+  await assert.rejects(scanDeposits({ db: t.db, provider: { ...refusing, async getBlockNumber() { return 8_015; } }, chain, log: {} }), { code: 'RPC_REFUSES_GETLOGS' });
+  asked.length = 0;
+  await scanDeposits({ db: t.db, provider: capped(8_015), chain, log: {} });
+  assert.ok(asked.length > 0 && asked.length <= 10 && asked.every((n) => n > 1 && n <= 100), asked.join(','));
   resetDepositChunk();
 });
