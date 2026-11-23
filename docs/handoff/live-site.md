@@ -208,6 +208,14 @@ npm run make-superadmin -- you@example.com
   was written expecting 018–020; Garden v2 must use 020 and up.
 - **`npm run reset-for-launch` already ran in production** (2026-11-22). It is a dry run without `--confirm`.
   Only staff and the two member accounts the owner named were kept.
+- **The BSC RPC must allow `eth_getLogs` over a useful range, or deposits stop being seen.**
+  - 2026-11-23: the free 1rpc.io plan ran out, then `bsc-dataseed.bnbchain.org` refused `eth_getLogs` outright, then
+    QuickNode's free (Discover) plan allowed only 5 blocks per request. The watcher fell ~445,000 blocks (days) behind.
+  - The watcher shrinks the range when refused, and stops with one clear line (`RPC_REFUSES_GETLOGS`) when even one
+    block is refused.
+  - A member who is waiting can be credited at once from the transaction hash:
+    `npm run credit-deposit -- 0xHASH` (dry run), then add `--confirm`. It reads the receipt, which no plan caps, and
+    the watcher skips the deposit when it gets there.
 - **The owner deploys PRs as merged to `main`.**
   - A draft PR is not deployed. The owner once deployed before merging and saw no change.
   - Say clearly which PR must be merged.

@@ -3,6 +3,7 @@ import { withTx } from '../db.js';
 import { fromUnits } from '../lib/money.js';
 import { post } from './ledger.js';
 import { notify } from './notify.js';
+import { audit } from './audit.js';
 
 export const TRANSFER_TOPIC = keccakId('Transfer(address,address,uint256)');
 const CURSOR = 'deposits.last_block';
@@ -20,7 +21,7 @@ export function isRangeLimitError(err) {
   const codes = [err?.code, err?.error?.code, err?.info?.error?.code];
   if (codes.includes(-32005)) return true;
   const text = [err?.message, err?.shortMessage, err?.error?.message, err?.info?.error?.message].filter(Boolean).join(' ');
-  return /limit exceeded|block range|range (is )?too|too (large|wide|many)|exceed|more than \d+ results/i.test(text);
+  return /limit exceeded|block range|range (is )?too|too (large|wide|many)|exceed|more than \d+ results|limited to (a )?\d+/i.test(text);
 }
 
 /**
@@ -168,4 +169,47 @@ async function scanRange({ db, provider, chain, from, to, addrTopics, byAddress,
     }
   }
   return credited;
+}
+
+/**
+ * Credits the USDT a single transaction sent to member deposit addresses, found by its hash (scripts/credit-deposit.js).
+ * For a deposit the watcher has not reached yet, e.g. while it catches up through a long backlog on a provider that
+ * allows only a few blocks per eth_getLogs. It reads the transaction receipt, which providers do not cap.
+ *
+ * Safe to run more than once and alongside the watcher: credits are one per (transaction, log index), so the watcher
+ * skips this deposit when it reaches the block. Only USDT Transfer logs into a member's deposit address count, and only
+ * once the transaction has the same confirmations the watcher waits for. Without `confirm` it reports and changes nothing.
+ * Returns { blockNumber, confirmations, transfers: [{ userId, email, to, from, amount, credited }] }.
+ */
+export async function creditDepositTx({ db, provider, chain, txHash, confirm = false }) {
+  if (!/^0x[0-9a-fA-F]{64}$/.test(String(txHash ?? ''))) throw new Error('Give the transaction hash: 0x followed by 64 hex characters.');
+  const receipt = await provider.getTransactionReceipt(txHash);
+  if (!receipt) throw new Error('This transaction was not found on the chain (yet). Check the hash, and that BSC_RPC_URL is BNB Smart Chain mainnet.');
+  if (Number(receipt.status) !== 1) throw new Error('This transaction failed on chain; it moved no USDT.');
+  const head = await provider.getBlockNumber();
+  const confirmations = head - Number(receipt.blockNumber) + 1;
+  if (confirmations < chain.confirmations) {
+    throw new Error(`This transaction has ${confirmations} confirmations; deposits are credited after ${chain.confirmations}. Try again in a minute.`);
+  }
+
+  const usdt = chain.usdtAddress.toLowerCase();
+  const transfers = [];
+  for (const lg of receipt.logs) {
+    if (String(lg.address).toLowerCase() !== usdt || lg.topics?.[0] !== TRANSFER_TOPIC || lg.topics.length !== 3) continue;
+    const to = topicToAddress(lg.topics[2]);
+    const [[user]] = await db.query('SELECT id, email FROM users WHERE deposit_address = ?', [to]);
+    if (!user) continue;
+    const amount = BigInt(lg.data);
+    const t = { userId: Number(user.id), email: user.email, to, from: topicToAddress(lg.topics[1]), amount: fromUnits(amount), credited: false };
+    if (confirm) {
+      t.credited = await creditDeposit(db, {
+        userId: t.userId, txHash: receipt.hash, logIndex: lg.index ?? lg.logIndex, blockNumber: Number(receipt.blockNumber), from: t.from, amount,
+      });
+    }
+    transfers.push(t);
+  }
+  if (confirm && transfers.some((t) => t.credited)) {
+    await audit(db, { action: 'deposits.credit_tx', details: { txHash: receipt.hash, credited: transfers.filter((t) => t.credited).map((t) => ({ userId: t.userId, amount: t.amount })) } });
+  }
+  return { blockNumber: Number(receipt.blockNumber), confirmations, transfers };
 }

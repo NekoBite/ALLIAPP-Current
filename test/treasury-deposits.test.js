@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { Wallet, zeroPadValue, toBeHex } from 'ethers';
 import { setup, makeUser, login, balance, staffLogin } from './helpers.js';
 import { currentTreasury, setInitialTreasury } from '../src/services/treasury.js';
-import { scanDeposits, TRANSFER_TOPIC, isRangeLimitError, resetDepositChunk } from '../src/services/deposits.js';
+import { scanDeposits, creditDepositTx, TRANSFER_TOPIC, isRangeLimitError, resetDepositChunk } from '../src/services/deposits.js';
 
 let t;
 before(async () => { t = await setup(); });
@@ -201,5 +201,59 @@ test('deposit scanner: a provider that refuses eth_getLogs even for one block st
   asked.length = 0;
   await scanDeposits({ db: t.db, provider: capped(8_015), chain, log: {} });
   assert.ok(asked.length > 0 && asked.length <= 10 && asked.every((n) => n > 1 && n <= 100), asked.join(','));
+  resetDepositChunk();
+});
+
+test('credit one deposit by transaction hash: dry run, credit, then the watcher and a second run skip it', async () => {
+  resetDepositChunk();
+  const userId = await makeUser(t, { email: 'bytx@x.com', username: 'bytx' });
+  const [[u]] = await t.db.query('SELECT deposit_address FROM users WHERE id = ?', [userId]);
+  const sender = Wallet.createRandom().address;
+  const hash = `0x${'d'.repeat(64)}`;
+  const usdt = t.cfg.chain.usdtAddress;
+  const transfer = (token, to, amount, index) => ({
+    address: token, index, transactionHash: hash, blockNumber: 9_000,
+    topics: [TRANSFER_TOPIC, zeroPadValue(sender, 32), zeroPadValue(to, 32)], data: toBeHex(amount, 32),
+  });
+  const receipt = {
+    hash, status: 1, blockNumber: 9_000,
+    logs: [
+      transfer(usdt.toLowerCase(), u.deposit_address, 25n * 10n ** 18n, 4), // the deposit
+      transfer(usdt, Wallet.createRandom().address, 7n * 10n ** 18n, 5), // USDT to someone else
+      transfer(Wallet.createRandom().address, u.deposit_address, 9n * 10n ** 18n, 6), // another token
+    ],
+  };
+  let head = 9_005;
+  const provider = {
+    async getBlockNumber() { return head; },
+    async getTransactionReceipt(h) { return h === hash ? receipt : null; },
+    async getLogs(f) { return f.fromBlock <= 9_000 && f.toBlock >= 9_000 ? receipt.logs.filter((l) => l.address.toLowerCase() === usdt.toLowerCase()) : []; },
+  };
+  const chain = { ...t.cfg.chain, confirmations: 15 };
+
+  await assert.rejects(creditDepositTx({ db: t.db, provider, chain, txHash: 'nope' }), /64 hex/);
+  await assert.rejects(creditDepositTx({ db: t.db, provider, chain, txHash: `0x${'e'.repeat(64)}` }), /not found/);
+  await assert.rejects(creditDepositTx({ db: t.db, provider, chain, txHash: hash }), /6 confirmations; deposits are credited after 15/);
+
+  head = 9_100;
+  const dry = await creditDepositTx({ db: t.db, provider, chain, txHash: hash });
+  assert.deepEqual(dry.transfers.map((x) => [x.userId, x.amount, x.credited]), [[userId, '25', false]]);
+  assert.equal(await balance(t, userId), '0.000000000000000000', 'a dry run credits nothing');
+
+  const done = await creditDepositTx({ db: t.db, provider, chain, txHash: hash, confirm: true });
+  assert.deepEqual(done.transfers.map((x) => x.credited), [true]);
+  assert.equal(await balance(t, userId), '25.000000000000000000');
+  assert.ok((await t.db.query("SELECT id FROM audit_log WHERE action = 'deposits.credit_tx'"))[0].length);
+
+  const again = await creditDepositTx({ db: t.db, provider, chain, txHash: hash, confirm: true });
+  assert.deepEqual(again.transfers.map((x) => x.credited), [false]);
+  // The watcher reaching the block later does not credit it again.
+  await t.db.query("REPLACE INTO worker_state (name, value) VALUES ('deposits.last_block', '8990')");
+  const r = await scanDeposits({ db: t.db, provider, chain: { ...chain, blockChunk: 1000 }, log: {} });
+  assert.equal(r.credited, 0);
+  assert.equal(await balance(t, userId), '25.000000000000000000');
+
+  // QuickNode's free-plan refusal is recognised as a range cap.
+  assert.equal(isRangeLimitError({ error: { code: -32615, message: 'eth_getLogs is limited to a 5 range, upgrade from discover plan' } }), true);
   resetDepositChunk();
 });
