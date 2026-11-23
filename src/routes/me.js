@@ -14,7 +14,8 @@ import { memberRunCycleHistory } from '../services/runcycles.js';
 import { memberStarHistory } from '../services/stars.js';
 import { startRun, checkpointRun, finishRun, activeRun, starsEarnedToday } from '../services/runs.js';
 import { swapStars, swapInfo, alliHistory } from '../services/swap.js';
-import { SHOE_TIER_NAMES } from '../services/settings.js';
+import { SHOE_TIER_NAMES, SHOE_TIERS } from '../services/settings.js';
+import { shoeTierOf } from '../services/shoes.js';
 import {
   memberLegacyStatus, claimByEmail, createLegacyRequest, memberLegacyMessage, dismissLegacyPrompt, markLegacyRead, oldTeam,
 } from '../services/legacy.js';
@@ -34,6 +35,7 @@ export default async function meRoutes(app) {
     const { config } = await currentSettings(ctx.db);
     let sponsor = null;
     if (u.sponsor_id) sponsor = (await getUser(ctx.db, u.sponsor_id))?.username ?? null;
+    const shoe = await shoeTierOf(ctx.db, u, config);
     return {
       email: u.email,
       username: u.username,
@@ -59,9 +61,9 @@ export default async function meRoutes(app) {
       alliBalance: u.alli_balance,
       // Step rewards for the member's shoe tier, and the run the app should pick up again, if one is open.
       rewards: (() => {
-        const tier = config.shoeTiers[u.shoe_tier] ?? config.shoeTiers.leather;
+        const tier = config.shoeTiers[shoe.tier];
         return {
-          tier: u.shoe_tier, tierName: SHOE_TIER_NAMES[u.shoe_tier] ?? 'Leather', active: tier.active,
+          tier: shoe.tier, tierName: SHOE_TIER_NAMES[shoe.tier], active: tier.active,
           stepsPerReward: tier.stepsPerReward, starsPerReward: tier.starsPerReward, dailyStarLimit: tier.dailyStarLimit,
           runsPerRenewal: tier.runsPerRenewal, stepCarry: Math.min(u.step_carry, tier.stepsPerReward - 1),
         };
@@ -71,7 +73,15 @@ export default async function meRoutes(app) {
       swap: swapInfo(config),
       // The test run button, and whether commission needs an active membership (so the page can say so only when it is true).
       webTestRun: config.webTestRun,
-      // Run cycles a membership purchase or renewal adds for this member's shoe tier.
+      // Every tier's step rewards, and how to reach the next one (src/services/shoes.js): a membership gives Silver, a
+      // membership and `goldDirectReferrals` direct referrals on Silver or better give Gold.
+      shoeTiers: SHOE_TIERS.map((key) => ({
+        tier: key, name: SHOE_TIER_NAMES[key], active: config.shoeTiers[key].active,
+        stepsPerReward: config.shoeTiers[key].stepsPerReward, starsPerReward: config.shoeTiers[key].starsPerReward,
+      })),
+      tierProgress: { membershipActive: shoe.membershipActive, silverDirects: shoe.silverDirects, goldDirectReferrals: shoe.goldDirectReferrals },
+      // Run cycles a membership purchase or renewal adds. These follow the shoe set on the member (by staff, or moved from
+      // an old AURA RUN account), not the tier earned with a membership and referrals.
       runCyclesPerMembership: (config.shoeTiers[u.shoe_tier] ?? config.shoeTiers.leather).runsPerRenewal,
       commissionNeedsMembership: config.requireActiveMembership,
       starValue: config.starValue,

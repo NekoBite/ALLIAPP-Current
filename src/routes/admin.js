@@ -21,6 +21,7 @@ import {
 } from '../services/legacy.js';
 import { sponsorOverview, placeUnsponsored } from '../services/sponsor.js';
 import { findUserByUsername } from '../services/users.js';
+import { shoeTierOf } from '../services/shoes.js';
 import { toUnits, fromUnits } from '../lib/money.js';
 import {
   PERMISSIONS, STAFF_ROLES, permissionsOf, listStaff, addStaff, updateStaff, setSuspended,
@@ -185,9 +186,11 @@ export default async function adminRoutes(app) {
          FROM sponsor_changes c LEFT JOIN users f ON f.id = c.from_sponsor_id LEFT JOIN users t ON t.id = c.to_sponsor_id
          LEFT JOIN users a ON a.id = c.actor_id WHERE c.user_id = ? ORDER BY c.id DESC LIMIT 20`, [id],
     );
+    // The tier the member runs with now: the stored one (set by staff) is a floor; a membership and referrals add to it.
+    const shoe = await shoeTierOf(db, u, (await currentSettings(db)).config);
     return {
       member: u, upline: await upline(db, id, 4), generations, totals: sums, ledger, withdrawals, runCycleEntries, starEntries,
-      legacy: legacy ?? null, sponsorChanges,
+      legacy: legacy ?? null, sponsorChanges, shoe,
     };
   });
 

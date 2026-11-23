@@ -68,6 +68,10 @@ export const SETTING_DEFAULTS = Object.freeze({
     silver: { stepsPerReward: 200, starsPerReward: 1, dailyStarLimit: 0, runsPerRenewal: 30, active: true },
     gold: { stepsPerReward: 200, starsPerReward: 2, dailyStarLimit: 0, runsPerRenewal: 30, active: true },
   },
+  // How a member moves up a tier (src/services/shoes.js): an active membership gives Silver; an active membership and
+  // this many direct referrals (Gen 1) on Silver or better gives Gold. The earned tier sets step rewards only: the run
+  // cycles a membership adds follow the shoe set on the member.
+  goldDirectReferrals: 5,
   // The most steps a run is credited per minute it lasted. 0 = no limit: every step the app counts is paid.
   maxStepsPerMinute: 0,
   // Star → ALLI swap. One star is worth `starValue` USDT of ALLI, at `alliPriceUsdt` USDT per ALLI.
@@ -236,6 +240,10 @@ export function validateSettings(cfg) {
   out.maxStarAdjustment = w.maxStarAdjustment;
   out.webTestRun = w.webTestRun !== false;
   out.shoeTiers = validateShoeTiers(w.shoeTiers);
+  if (!Number.isInteger(w.goldDirectReferrals) || w.goldDirectReferrals < 1 || w.goldDirectReferrals > 1000) {
+    throw new ValidationError('Gold needs a whole number of direct referrals from 1 to 1000');
+  }
+  out.goldDirectReferrals = w.goldDirectReferrals;
   if (!Number.isInteger(w.maxStepsPerMinute) || (w.maxStepsPerMinute !== 0 && (w.maxStepsPerMinute < 60 || w.maxStepsPerMinute > 1000))) {
     throw new ValidationError('maxStepsPerMinute must be 0 (no limit) or a whole number from 60 to 1000');
   }
