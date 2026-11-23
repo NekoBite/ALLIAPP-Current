@@ -1,5 +1,6 @@
 import { withTx } from '../db.js';
 import { currentSettings, ValidationError } from './settings.js';
+import { shoeTierOf } from './shoes.js';
 import { isActiveMember } from './users.js';
 
 /**
@@ -225,7 +226,9 @@ export async function startRun(ctx, userId, { source = 'app', idempotencyKey = n
       if (!config.webTestRun) throw refuse(403, 'Test runs are switched off right now.');
       if (active) throw refuse(403, 'Test runs are for accounts without a membership. Start your run in the app.');
     }
-    const tier = tierOf(config, u.shoe_tier);
+    // The tier now (membership and referrals, src/services/shoes.js). The run keeps it until it ends.
+    const { tier: shoeTier } = await shoeTierOf(conn, u, config);
+    const tier = tierOf(config, shoeTier);
     if (!tier.active) throw refuse(403, 'Runs with your shoe are paused right now. Please check back soon.');
     if (Number(u.run_cycles) < 1) {
       throw refuse(402, active
@@ -241,7 +244,7 @@ export async function startRun(ctx, userId, { source = 'app', idempotencyKey = n
     const [r] = await conn.query(
       `INSERT INTO runs (user_id, source, membership_active, status, shoe_tier, steps_per_reward, stars_per_reward, carry_start, idempotency_key)
        VALUES (?, ?, ?, 'active', ?, ?, ?, ?, ?)`,
-      [userId, source, active ? 1 : 0, u.shoe_tier, tier.stepsPerReward, tier.starsPerReward, carry, key],
+      [userId, source, active ? 1 : 0, shoeTier, tier.stepsPerReward, tier.starsPerReward, carry, key],
     );
     const [[run]] = await conn.query(`SELECT ${RUN_COLUMNS} FROM runs WHERE id = ?`, [r.insertId]);
     return {

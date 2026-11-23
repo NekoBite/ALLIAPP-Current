@@ -530,7 +530,7 @@ async function drawMemberDrawer(id, refresh) {
     <div class="card"><dl class="kv">
       <dt>Email</dt><dd class="mono">${esc(m.email)}</dd><dt>Username</dt><dd>${esc(m.username || '— (not chosen yet)')}</dd>
       <dt>Membership until</dt><dd>${dt(m.membership_expires_at)} · ${d.totals.memberships} purchased · ${d.totals.extraRunsBought} extra runs bought</dd><dt>Run cycles</dt><dd>${m.run_cycles}</dd><dt>Alli stars</dt><dd>${m.stars}</dd>
-      <dt>Shoe tier</dt><dd>${esc((TIERS.find((t) => t.key === m.shoe_tier) || TIERS[0]).name)} · ${num(m.step_carry, 0)} steps saved for the next run</dd>
+      <dt>Shoe tier</dt><dd>${shoeCell(d.shoe, m.shoe_tier)} · ${num(m.step_carry, 0)} steps saved for the next run</dd>
       <dt>ALLI held in ALLI Run</dt><dd>${num(m.alli_balance, 6)} <span class="note">(stars swapped, and any old AURA RUN balance)</span></dd>
       <dt>Deposit address</dt><dd>${addrLink(m.deposit_address)}</dd><dt>Registered</dt><dd>${dt(m.created_at)}</dd>
       <dt>Upline</dt><dd>${d.upline.length ? d.upline.map((u) => `Gen ${u.generation}: ${u.username ? esc(u.username) : `<span class="mono">${esc(u.email || '(no username)')}</span> <span class="note">(no username yet)</span>`}`).join(' · ') : '— (no sponsor)'}${m.sponsor_source ? ` <span class="note">· ${({ invite: 'joined with an invite link', default: 'placed under the default sponsor', legacy: 'back under their old AURA RUN sponsor' })[m.sponsor_source]}</span>` : ''}</dd>
@@ -579,7 +579,7 @@ async function drawMemberDrawer(id, refresh) {
   if (tierBtn) tierBtn.onclick = async () => {
     const v = await modal({
       title: 'Change shoe tier',
-      text: `${esc(m.username || m.email)} runs with the <b>${esc((TIERS.find((t) => t.key === m.shoe_tier) || TIERS[0]).name)}</b> shoe. The tier sets their star rewards and the run cycles each renewal adds. A run already under way keeps its rules.`,
+      text: `${esc(m.username || m.email)} runs with the <b>${esc(tierName(d.shoe?.tier || m.shoe_tier))}</b> shoe. The tier you set here sets the run cycles each renewal adds, and is the lowest tier they run with: an active membership gives Silver star rewards, and a membership with enough Silver referrals gives Gold, whatever is set here. A run already under way keeps its rules.`,
       fields: [
         { name: 'tier', label: 'Shoe tier', type: 'select', options: [...TIERS].sort((x) => (x.key === m.shoe_tier ? -1 : 0)).map((t) => [t.key, t.key === m.shoe_tier ? `${t.name} (now)` : t.name]) },
         { name: 'reason', label: 'Reason (kept in the audit log)', type: 'textarea', placeholder: 'e.g. Bought the gold NFT shoe' },
@@ -814,6 +814,17 @@ const TIERS = [
   { key: 'silver', name: 'Silver', star: 'Silver', color: '#c0c7d1' },
   { key: 'gold', name: 'Gold', star: 'Gold', color: '#f5c542' },
 ];
+const tierName = (key) => (TIERS.find((t) => t.key === key) || TIERS[0]).name;
+// The tier a member runs with, and why: set by staff (the floor), or earned with a membership and referrals.
+function shoeCell(shoe, stored) {
+  if (!shoe) return esc(tierName(stored));
+  const why = shoe.tier === shoe.stored
+    ? (shoe.stored === 'leather' ? 'no membership' : 'set by staff')
+    : shoe.tier === 'gold' ? `membership and ${shoe.silverDirects} Silver direct referrals` : 'membership';
+  const progress = shoe.membershipActive && shoe.tier !== 'gold'
+    ? ` · ${shoe.silverDirects} / ${shoe.goldDirectReferrals} Silver direct referrals for Gold` : '';
+  return `<b>${esc(tierName(shoe.tier))}</b> <span class="note">(${esc(why)}${shoe.stored !== 'leather' && shoe.tier !== shoe.stored ? `; set: ${esc(tierName(shoe.stored))}` : ''})${progress}</span>`;
+}
 const plural = (n, word) => `${num(n, 0)} ${word}${Number(n) === 1 ? '' : 's'}`;
 async function pageQuests(el) {
   const { config: c } = await api('/admin/settings');
@@ -848,6 +859,11 @@ async function pageQuests(el) {
         <div class="toggle"><div><b>Swap open</b><div class="note">Needs an ALLI price above 0.</div></div>
           <label class="switch"><input type="checkbox" id="q-on" ${c.swapEnabled ? 'checked' : ''} ${dis}><span></span></label></div>
         <div class="row" style="justify-content:flex-end;margin-top:12px">${saveBtn('q-save-swap')}</div>
+      </div>
+      <div class="card"><h3>Moving up a tier</h3>
+        <p class="note">Everyone starts on <b>Leather</b>. An active membership gives <b>Silver</b>. An active membership and the number of direct referrals (Gen 1) below on Silver or better gives <b>Gold</b>. A tier set on a member by staff is the lowest they run with. When a membership lapses, the member drops back. The earned tier sets star rewards only: the run cycles a membership adds follow the tier set on the member.</p>
+        <label class="field">Direct Silver referrals for Gold<input id="q-gold" type="number" min="1" max="1000" value="${c.goldDirectReferrals}" ${dis}></label>
+        <div class="row" style="justify-content:flex-end;margin-top:12px">${saveBtn('q-save-gold')}</div>
       </div>
       <div class="card"><h3>Step counting</h3>
         <p class="note">Optional limit on the steps a run is credited per minute it lasted, against faked step counts. <b>0 = no limit</b>: every step the app counts is paid. If you set one, 240 matches the fastest the app counts (4 steps a second); allowed 60 to 1000.</p>
@@ -888,6 +904,7 @@ async function pageQuests(el) {
     starValue: $('#q-starvalue', el).value.trim(), alliPriceUsdt: $('#q-price', el).value.trim(),
     swapMinStars: Number($('#q-min', el).value), swapEnabled: $('#q-on', el).checked,
   }), 'Star swap').catch(fail);
+  $('#q-save-gold', el).onclick = () => save(() => ({ goldDirectReferrals: Number($('#q-gold', el).value) }), 'Gold rule').catch(fail);
   $('#q-save-steps', el).onclick = () => save(() => ({ maxStepsPerMinute: Number($('#q-spm', el).value) }), 'Step counting').catch(fail);
 }
 
