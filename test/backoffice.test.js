@@ -196,3 +196,19 @@ test('with ADMIN_HOST set, the back office answers only on that host', async () 
     await app.close();
   }
 });
+
+test('the members list names a sponsor without a username by their email, and the upline does too', async () => {
+  const sponsor = await makeUser(t, { email: 'nameless.sponsor@x.com' }); // no username yet
+  const member = await makeUser(t, { email: 'under.nameless@x.com', username: 'undernameless', sponsorId: sponsor });
+  const lone = await makeUser(t, { email: 'no.sponsor.at.all@x.com', username: 'nosponsoratall' });
+  await makeUser(t, { email: 'sponsor.viewer@x.com', username: 'sponsorviewer' });
+  const { cookie } = await staffLogin(t, 'sponsor.viewer@x.com', { permissions: ['members.view'] });
+  const rows = (await req('GET', '/api/admin/members?q=nameless', cookie)).json().rows;
+  const row = rows.find((r) => Number(r.id) === member);
+  assert.equal(row.sponsor, null);
+  assert.equal(row.sponsor_email, 'nameless.sponsor@x.com');
+  const loneRow = (await req('GET', '/api/admin/members?q=no.sponsor.at.all', cookie)).json().rows.find((r) => Number(r.id) === lone);
+  assert.equal(loneRow.sponsor_email, null, 'no sponsor at all');
+  const d = (await req('GET', `/api/admin/members/${member}`, cookie)).json();
+  assert.equal(d.upline[0].email, 'nameless.sponsor@x.com');
+});

@@ -145,7 +145,7 @@ export default async function adminRoutes(app) {
     const [[{ total }]] = await db.query(`SELECT COUNT(*) AS total FROM users u WHERE ${where.join(' AND ')}`, args);
     const [rows] = await db.query(
       `SELECT u.id, u.email, u.username, u.membership_expires_at, u.run_cycles, u.created_at, u.suspended_at,
-              s.username AS sponsor, b.available AS balance,
+              s.username AS sponsor, s.email AS sponsor_email, b.available AS balance,
               (SELECT COUNT(*) FROM users d WHERE d.sponsor_id = u.id) AS directs
          FROM users u LEFT JOIN users s ON s.id = u.sponsor_id LEFT JOIN balances b ON b.user_id = u.id
         WHERE ${where.join(' AND ')} ORDER BY u.id DESC LIMIT ? OFFSET ?`,

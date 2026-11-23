@@ -153,6 +153,8 @@ const exact = (v) => {
   return `${m[1]}${m[2].replace(/\B(?=(\d{3})+(?!\d))/g, ',')}${frac ? `.${frac}` : ''}`;
 };
 const dt = (s) => (s ? new Date(s).toLocaleString(undefined, { year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit' }) : '—');
+/** Who a sponsor is: their username, else their email (they have not picked a username yet), else "no sponsor". */
+const sponsorCell = (username, email) => (username ? esc(username) : email ? `<span class="mono" title="No username yet">${esc(email)}</span>` : '<span class="note">no sponsor</span>');
 const day = (s) => (s ? new Date(s).toLocaleDateString(undefined, { year: 'numeric', month: '2-digit', day: '2-digit' }) : '—');
 const short = (a) => (a ? `${a.slice(0, 6)}…${a.slice(-4)}` : '—');
 const isoDay = (d) => d.toISOString().slice(0, 10);
@@ -476,7 +478,7 @@ async function pageMembers(el) {
     const pageIds = r.rows.map((m) => m.id);
     const allOnPage = pageIds.length > 0 && pageIds.every((id) => sel.has(id));
     wrap.innerHTML = `<div class="table-wrap"><table><thead><tr>${bulkOn ? `<th class="pick"><input type="checkbox" data-all title="Select everyone on this page" ${allOnPage ? 'checked' : ''}></th>` : ''}<th>Email</th><th>Username</th><th>Sponsor</th><th>Status</th><th>Membership until</th><th class="num">Runs</th><th class="num">Directs</th><th class="num">Balance (USDT)</th><th>Registered</th></tr></thead><tbody>
-      ${r.rows.map((m) => `<tr class="clickable" data-id="${m.id}">${bulkOn ? `<td class="pick"><input type="checkbox" data-pick="${m.id}" ${sel.has(m.id) ? 'checked' : ''} aria-label="Select ${esc(m.username || m.email)}"></td>` : ''}<td class="mono">${esc(m.email)}</td><td>${esc(m.username || '—')}</td><td>${esc(m.sponsor || '—')}</td>
+      ${r.rows.map((m) => `<tr class="clickable" data-id="${m.id}">${bulkOn ? `<td class="pick"><input type="checkbox" data-pick="${m.id}" ${sel.has(m.id) ? 'checked' : ''} aria-label="Select ${esc(m.username || m.email)}"></td>` : ''}<td class="mono">${esc(m.email)}</td><td>${esc(m.username || '—')}</td><td>${sponsorCell(m.sponsor, m.sponsor_email)}</td>
         <td>${pill(memberStatus(m))}</td><td>${day(m.membership_expires_at)}</td><td class="num">${m.run_cycles}</td><td class="num">${m.directs}</td>
         <td class="num">${usdt(m.balance)}</td><td>${day(m.created_at)}</td></tr>`).join('') || `<tr><td colspan="${bulkOn ? 10 : 9}" class="empty">No members match</td></tr>`}
     </tbody></table></div>`;
@@ -531,7 +533,7 @@ async function drawMemberDrawer(id, refresh) {
       <dt>Shoe tier</dt><dd>${esc((TIERS.find((t) => t.key === m.shoe_tier) || TIERS[0]).name)} · ${num(m.step_carry, 0)} steps saved for the next run</dd>
       <dt>ALLI held in ALLI Run</dt><dd>${num(m.alli_balance, 6)} <span class="note">(stars swapped, and any old AURA RUN balance)</span></dd>
       <dt>Deposit address</dt><dd>${addrLink(m.deposit_address)}</dd><dt>Registered</dt><dd>${dt(m.created_at)}</dd>
-      <dt>Upline</dt><dd>${d.upline.length ? d.upline.map((u) => `Gen ${u.generation}: ${esc(u.username || '(no username)')}`).join(' · ') : '— (no sponsor)'}${m.sponsor_source ? ` <span class="note">· ${({ invite: 'joined with an invite link', default: 'placed under the default sponsor', legacy: 'back under their old AURA RUN sponsor' })[m.sponsor_source]}</span>` : ''}</dd>
+      <dt>Upline</dt><dd>${d.upline.length ? d.upline.map((u) => `Gen ${u.generation}: ${u.username ? esc(u.username) : `<span class="mono">${esc(u.email || '(no username)')}</span> <span class="note">(no username yet)</span>`}`).join(' · ') : '— (no sponsor)'}${m.sponsor_source ? ` <span class="note">· ${({ invite: 'joined with an invite link', default: 'placed under the default sponsor', legacy: 'back under their old AURA RUN sponsor' })[m.sponsor_source]}</span>` : ''}</dd>
       ${d.sponsorChanges?.length ? `<dt>Sponsor changes</dt><dd>${d.sponsorChanges.map((c) => `${day(c.created_at)}: ${esc(c.from_sponsor || 'none')} → <b>${esc(c.to_sponsor || '?')}</b> <span class="note">(${esc(c.reason || c.source)}${c.actor ? `, ${esc(c.actor)}` : ''})</span>`).join('<br>')}</dd>` : ''}
       ${d.legacy ? `<dt>Old AURA RUN account</dt><dd class="mono">${esc(d.legacy.email)} <span class="note">moved ${dt(d.legacy.claimed_at)} · ${num(d.legacy.alli_balance, 4)} ALLI · ${usdt(d.legacy.usdt_balance)} USDT</span></dd>` : ''}
       <dt>Team members</dt><dd>${d.generations.length ? d.generations.map((g) => `Gen ${g.generation}: ${g.members}`).join(' · ') : 'none'}</dd>
@@ -1165,7 +1167,7 @@ async function legacyRequestDrawer(id, refresh) {
     <div class="grid g2">
       <div class="card"><h3>New ALLI Run account</h3><dl class="kv" style="grid-template-columns:110px 1fr">
         <dt>Email</dt><dd class="mono">${esc(m.email)}</dd><dt>Username</dt><dd>${esc(m.username || '—')}</dd>
-        <dt>Joined</dt><dd>${dt(m.created_at)}</dd><dt>Sponsor</dt><dd>${esc(m.sponsor || '—')} <span class="note">${esc(m.sponsor_source || '')}</span></dd>
+        <dt>Joined</dt><dd>${dt(m.created_at)}</dd><dt>Sponsor</dt><dd>${sponsorCell(m.sponsor, m.sponsor_email)} <span class="note">${esc(m.sponsor_source || '')}</span></dd>
         <dt>Now holds</dt><dd>${usdt(m.balance)} USDT · ${num(m.alli_balance, 4)} ALLI · ${esc(m.shoe_tier)}</dd></dl>
         <p><button class="link" data-member="${m.id}">Open member</button></p></div>
       <div class="card"><h3>What they told us</h3><dl class="kv" style="grid-template-columns:110px 1fr">
