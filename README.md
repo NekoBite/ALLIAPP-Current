@@ -111,9 +111,16 @@ set from the archive later (their old team still comes back under them as those 
 - Shoe tier, if the old one was higher.
 - **Sponsor:** the member goes back under their old sponsor's ALLI account, if that person is here.
 - **Team:** their old direct referrals who are already here come back under them.
-- Sponsor and team changes touch only members with **no sponsor or the default sponsor**: a sponsor someone chose
-  with their invite link is never replaced. A change that would make a loop is skipped. Each change is a
-  `sponsor_changes` row, shown on the member in the back office.
+- Sponsor and team changes touch only members the system placed: **no sponsor, the default sponsor** (also when they
+  joined with the default sponsor's own invite link, the house link), or **an earlier old-account move**. A sponsor
+  someone chose with anyone else's invite link is never replaced. A change that would make a loop is skipped. Each
+  change is a `sponsor_changes` row, shown on the member in the back office.
+- **When the old panel disagrees**, the member's own "Referred by" wins over another account's list of direct
+  referrals: moving that other account does not pull them in.
+- **Old sponsors to fix** (top of Old accounts, shown only when there is something): members who are not under their
+  old sponsor although that sponsor is here now. This happens when the upline joins after them and never moves their
+  own old account, or their move waits for staff. A superadmin puts them all back with one button, after a preview;
+  members the rules above protect are listed separately with the reason.
 - Commission already paid stays where it was paid; later purchases follow the new tree. Old commissions are not paid again.
 
 **Migration campaign: a free month for Silver and Gold.** An old account whose AURA RUN tier was Silver or Gold

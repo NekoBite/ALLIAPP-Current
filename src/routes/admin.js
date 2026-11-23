@@ -17,7 +17,7 @@ import { adjustStars, staffStarHistory } from '../services/stars.js';
 import { withTx } from '../db.js';
 import {
   importArchive, legacyOverview, searchArchive, archiveMember, listRequests, getRequest, staffLegacyMessage,
-  rejectRequest, previewApply, applyLegacy,
+  rejectRequest, previewApply, applyLegacy, repairOldSponsors,
 } from '../services/legacy.js';
 import { sponsorOverview, placeUnsponsored } from '../services/sponsor.js';
 import { findUserByUsername } from '../services/users.js';
@@ -298,6 +298,10 @@ export default async function adminRoutes(app) {
   app.post('/legacy/requests/:id/reject', legacyPerm, async (req) => rejectRequest(ctx, req.user, Number(req.params.id), {
     reason: req.body?.reason, ip: req.ip,
   }));
+  // Members not under their old AURA RUN sponsor although that sponsor is here now (see findSponsorRepairs), and
+  // putting them back. Applying is superadmin only: it changes who earns commission on their future purchases.
+  app.get('/legacy/sponsor-repairs', legacyPerm, async () => repairOldSponsors(ctx, null, { dryRun: true }));
+  app.post('/legacy/sponsor-repairs', need('superadmin'), async (req) => repairOldSponsors(ctx, req.user, { ip: req.ip }));
   // What moving an old account to a member would do. { userId, legacyId }.
   app.post('/legacy/preview', legacyPerm, async (req) => previewApply(db, { userId: Number(req.body?.userId), legacyId: Number(req.body?.legacyId) }));
   // Moves it: { userId, legacyId, requestId?, options: { tier, sponsor, downline, incomplete }, note }. Old balances

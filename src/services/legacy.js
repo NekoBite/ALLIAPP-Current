@@ -5,7 +5,7 @@ import { toUnits, fromUnits } from '../lib/money.js';
 import { audit } from './audit.js';
 import { currentSettings, ValidationError, SHOE_TIERS } from './settings.js';
 import { STAFF_ROLES } from './staff.js';
-import { moveSponsor } from './sponsor.js';
+import { moveSponsor, defaultSponsorUser } from './sponsor.js';
 import { notify as notifyMember, maskEmail } from './notify.js';
 
 /**
@@ -241,8 +241,20 @@ async function newAccountFor(conn, email) {
   return byEmail ?? null;
 }
 
-/** Whether a member's sponsor may be replaced by their old one: only no sponsor, or the default sponsor's placement. */
-const movable = (u) => !STAFF_ROLES.includes(u.role) && (!u.sponsor_id || u.sponsor_source === 'default');
+/**
+ * Whether a member's sponsor may be replaced by their old AURA RUN sponsor: not staff, and placed there by the system
+ * rather than by someone the member chose. That is: no sponsor; the default sponsor's placement; an earlier old-account
+ * move (`legacy`), which may have come from another member's referral list rather than the member's own "Referred by";
+ * or the default sponsor's own invite link (`defaultId`): the house link says nothing about who really brought them.
+ * A personal invite link from anyone else is never replaced.
+ */
+const movable = (u, defaultId = null) => !STAFF_ROLES.includes(u.role) && (
+  !u.sponsor_id
+  || u.sponsor_source === 'default'
+  || u.sponsor_source === 'legacy'
+  || (u.sponsor_source === 'invite' && defaultId !== null && Number(u.sponsor_id) === Number(defaultId))
+);
+const notMovableWhy = (u) => (STAFF_ROLES.includes(u.role) ? 'staff' : 'joined with an invite link');
 
 /** Days of free membership moving this old account gives: the campaign's days for an old Silver or Gold account. */
 function freeMembershipDays(legacy, config) {
@@ -259,6 +271,7 @@ const profileRead = (legacy) => (parseJson(legacy.profile) ?? {}).profileRead !=
  */
 export async function planApply(conn, user, legacy) {
   const { config } = await currentSettings(conn);
+  const defaultId = (await defaultSponsorUser(conn, config))?.id ?? null;
   const plan = {
     profileRead: profileRead(legacy),
     // Days of free membership the move gives (the migration campaign), 0 when none.
@@ -276,7 +289,7 @@ export async function planApply(conn, user, legacy) {
     const s = await newAccountFor(conn, legacy.sponsor_email);
     if (!s) plan.sponsorNote = `Their old sponsor (${legacy.sponsor_email}) has no ALLI account yet. When that person moves their old account over, this member comes back under them.`;
     else if (Number(s.id) === Number(user.sponsor_id)) plan.sponsorNote = 'Already under their old sponsor.';
-    else if (!movable(user)) plan.sponsorNote = 'They joined with an invite link, so their sponsor stays as it is.';
+    else if (!movable(user, defaultId)) plan.sponsorNote = 'They joined with an invite link, so their sponsor stays as it is.';
     else plan.sponsor = { id: s.id, username: s.username, email: s.email, oldEmail: legacy.sponsor_email };
   } else if (!plan.profileRead) {
     plan.sponsorNote = 'Not known: the archive does not have this member\'s old profile page yet (that is where the sponsor is read). Import a newer archive first.';
@@ -292,8 +305,18 @@ export async function planApply(conn, user, legacy) {
     if (!c || Number(c.id) === Number(user.id)) continue;
     const item = { id: c.id, username: c.username, email: c.email, oldEmail: email };
     if (Number(c.sponsor_id) === Number(user.id)) continue;
-    if (movable(c)) plan.downline.push(item);
-    else plan.downlineSkipped.push({ ...item, why: STAFF_ROLES.includes(c.role) ? 'staff' : 'joined with an invite link' });
+    // The old panel's two records of a referral can disagree: this account's list of direct referrals, and the
+    // child's own "Referred by". The child's own record wins, so a child it names under someone else stays out of
+    // this move (they go to that sponsor instead). A child placed by an earlier move with no "Referred by" of their own
+    // also stays: two old lists claim them, and staff decide.
+    const [[own]] = await conn.query('SELECT sponsor_email FROM legacy_members WHERE email = ?', [email]);
+    const ownSponsor = own?.sponsor_email?.toLowerCase() ?? null;
+    if (ownSponsor && ownSponsor !== legacy.email.toLowerCase()) {
+      plan.downlineSkipped.push({ ...item, why: `their own old account names another sponsor (${ownSponsor})` });
+    } else if (!ownSponsor && c.sponsor_source === 'legacy') {
+      plan.downlineSkipped.push({ ...item, why: 'already placed under another old sponsor who lists them' });
+    } else if (movable(c, defaultId)) plan.downline.push(item);
+    else plan.downlineSkipped.push({ ...item, why: notMovableWhy(c) });
   }
   return plan;
 }
@@ -683,6 +706,74 @@ export async function previewApply(db, { userId, legacyId }) {
     blocked: legacy.claimed_user_id ? 'This old account was already moved' : already ? `This member already has ${already.email} moved over` : null,
     plan: await planApply(db, user, legacy),
   };
+}
+
+// ── repairing old sponsors ───────────────────────────────────────────────────────────────────
+
+/**
+ * Members who are not under their old AURA RUN sponsor although that sponsor is on ALLI Run now, and why.
+ *
+ * Moves only relink at the moment an old account is moved, so a member can be left under the default sponsor when the
+ * order was unlucky: their upline signed up but never moved their own old account, the upline's move waited for staff,
+ * or an earlier move pulled them in from another member's referral list (the old panel's two records disagreed).
+ * This looks at every member the archive knows (the old account moved to them, or not moved yet but with the same
+ * email) whose old account names a sponsor, and compares with the tree today. Read-only.
+ * Returns { fix: [...], skipped: [...] }, each { userId, username, email, oldEmail, now, oldSponsor: { id, username, oldEmail } }
+ * and, for skipped, `why`.
+ */
+export async function findSponsorRepairs(conn) {
+  const defaultId = (await defaultSponsorUser(conn))?.id ?? null;
+  const [rows] = await conn.query(
+    `SELECT l.email AS old_email, l.sponsor_email, u.id, u.username, u.email, u.role, u.sponsor_id, u.sponsor_source, s.username AS now
+       FROM legacy_members l JOIN users u ON u.id = l.claimed_user_id LEFT JOIN users s ON s.id = u.sponsor_id
+      WHERE l.sponsor_email IS NOT NULL
+     UNION ALL
+     SELECT l.email, l.sponsor_email, u.id, u.username, u.email, u.role, u.sponsor_id, u.sponsor_source, s.username
+       FROM legacy_members l JOIN users u ON u.email = l.email LEFT JOIN users s ON s.id = u.sponsor_id
+      WHERE l.claimed_user_id IS NULL AND l.sponsor_email IS NOT NULL
+        AND NOT EXISTS (SELECT 1 FROM legacy_members c WHERE c.claimed_user_id = u.id)
+      ORDER BY id`,
+  );
+  const fix = [];
+  const skipped = [];
+  for (const r of rows) {
+    const s = await newAccountFor(conn, r.sponsor_email);
+    if (!s || Number(s.id) === Number(r.sponsor_id) || Number(s.id) === Number(r.id)) continue; // not here yet, or right already
+    const item = {
+      userId: r.id, username: r.username, email: r.email, oldEmail: r.old_email, now: r.now ?? null,
+      nowSource: r.sponsor_id ? r.sponsor_source : null,
+      oldSponsor: { id: s.id, username: s.username, oldEmail: r.sponsor_email },
+    };
+    if (!movable(r, defaultId)) skipped.push({ ...item, why: notMovableWhy(r) });
+    else fix.push(item);
+  }
+  return { fix, skipped };
+}
+
+/**
+ * Puts every member `findSponsorRepairs` lists under their old AURA RUN sponsor. `dryRun` only lists them. One
+ * transaction; each change is a `sponsor_changes` row and the whole run one audit entry. A change that would make a
+ * loop is skipped. Commission already paid stays where it was paid. Returns { fix, skipped, moved, loops }.
+ */
+export async function repairOldSponsors(ctx, actor, { dryRun = false, ip = null } = {}) {
+  if (dryRun) return { ...(await findSponsorRepairs(ctx.db)), moved: 0, loops: [] };
+  return withTx(ctx.db, async (conn) => {
+    const { fix, skipped } = await findSponsorRepairs(conn);
+    const moved = [];
+    const loops = [];
+    for (const f of fix) {
+      const ok = await moveSponsor(conn, {
+        userId: f.userId, toSponsorId: f.oldSponsor.id, source: 'legacy',
+        reason: `Old AURA RUN sponsor ${f.oldSponsor.oldEmail} (repair)`, actorId: actor?.id ?? null,
+      });
+      (ok ? moved : loops).push(f);
+    }
+    await audit(conn, {
+      actorId: actor?.id ?? null, ip, action: 'legacy.repair_sponsors',
+      details: { moved: moved.map((f) => ({ userId: f.userId, to: f.oldSponsor.id, from: f.now })), loops: loops.map((f) => f.userId), skipped: skipped.length },
+    });
+    return { fix, skipped, moved: moved.length, loops };
+  });
 }
 
 // ── the old team, for the member's downline screen ────────────────────────────────────────────
