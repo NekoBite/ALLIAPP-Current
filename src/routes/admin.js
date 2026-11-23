@@ -17,7 +17,7 @@ import { adjustStars, staffStarHistory } from '../services/stars.js';
 import { withTx } from '../db.js';
 import {
   importArchive, legacyOverview, searchArchive, archiveMember, listRequests, getRequest, staffLegacyMessage,
-  rejectRequest, previewApply, applyLegacy, repairOldSponsors,
+  rejectRequest, previewApply, applyLegacy, repairOldSponsors, approveRequest, approveCertain, ASK_DETAILS,
 } from '../services/legacy.js';
 import { sponsorOverview, placeUnsponsored } from '../services/sponsor.js';
 import { findUserByUsername } from '../services/users.js';
@@ -295,6 +295,19 @@ export default async function adminRoutes(app) {
   app.post('/legacy/requests/:id/messages', legacyPerm, async (req) => staffLegacyMessage(ctx, req.user, Number(req.params.id), {
     body: req.body?.body, needsInfo: req.body?.needsInfo !== false, ip: req.ip,
   }));
+  // One click: move the request's matched old account with everything on; the note is written from the match.
+  // { legacyId } (optional) must be the match staff were shown.
+  app.post('/legacy/requests/:id/approve', legacyPerm, async (req) => approveRequest(ctx, req.user, Number(req.params.id), {
+    legacyId: req.body?.legacyId ?? null, ip: req.ip,
+  }));
+  // Every open request whose match is certain. { dryRun: true } only counts them.
+  app.post('/legacy/requests/approve-certain', legacyPerm, async (req) => approveCertain(ctx, req.user, {
+    dryRun: req.body?.dryRun === true, ip: req.ip,
+  }));
+  // The ready-made message asking the member for details, sent as a staff message that waits for their answer.
+  app.post('/legacy/requests/:id/ask-details', legacyPerm, async (req) => staffLegacyMessage(ctx, req.user, Number(req.params.id), {
+    body: ASK_DETAILS, needsInfo: true, ip: req.ip,
+  }));
   app.post('/legacy/requests/:id/reject', legacyPerm, async (req) => rejectRequest(ctx, req.user, Number(req.params.id), {
     reason: req.body?.reason, ip: req.ip,
   }));
@@ -309,17 +322,17 @@ export default async function adminRoutes(app) {
   app.post('/legacy/apply', legacyPerm, async (req) => {
     const b = req.body ?? {};
     const note = String(b.note ?? '').trim();
-    if (!note) throw new ValidationError('Write how you confirmed this member owns the old account (staff only)');
+    // The note is optional: without one, the move records who made it.
     const opts = {};
     for (const k of ['tier', 'sponsor', 'downline']) if (b.options && k in b.options) opts[k] = b.options[k] !== false;
-    opts.incomplete = b.options?.incomplete === true;
     if (b.requestId) {
       const [[r]] = await db.query('SELECT user_id, status FROM legacy_requests WHERE id = ?', [Number(b.requestId)]);
       if (!r || Number(r.user_id) !== Number(b.userId)) throw new ValidationError('That request belongs to another member');
       if (!['open', 'needs_info'].includes(r.status)) throw new ValidationError('That request is already closed');
     }
     return applyLegacy(ctx, req.user, {
-      userId: Number(b.userId), legacyId: Number(b.legacyId), requestId: b.requestId ? Number(b.requestId) : null, options: opts, note, ip: req.ip,
+      userId: Number(b.userId), legacyId: Number(b.legacyId), requestId: b.requestId ? Number(b.requestId) : null, options: opts,
+      note: note || `Moved by ${req.user.email}`, ip: req.ip,
     });
   });
 

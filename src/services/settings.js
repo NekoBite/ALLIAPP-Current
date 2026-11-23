@@ -20,8 +20,10 @@ export const SETTING_DEFAULTS = Object.freeze({
   // Username of the member every sign-up without an invite link is placed under. '' = none.
   defaultSponsor: '',
   // A member whose new email is an old AURA RUN account's email moves that account over themselves, at once.
-  // Off: staff review every one. Old accounts the old panel did not mark Verified always wait for staff.
+  // Off: staff review every one.
   legacyAutoClaim: true,
+  // Also for old accounts the old panel did not mark Verified (the sign-in code proved the email all the same).
+  legacyAutoClaimUnverified: true,
   // Migration campaign: days of free membership for an old Silver or Gold account, from the moment it is moved
   // (the member's own same-email move, or staff approving it). 0 = off.
   legacyFreeMembershipDays: 30,
@@ -181,6 +183,7 @@ export function validateSettings(cfg) {
   if (sponsor && !/^[A-Za-z0-9_]{3,20}$/.test(sponsor)) throw new ValidationError('The default sponsor must be a username (3–20 letters, numbers and _) or empty');
   out.defaultSponsor = sponsor;
   out.legacyAutoClaim = w.legacyAutoClaim !== false;
+  out.legacyAutoClaimUnverified = w.legacyAutoClaimUnverified !== false;
   const freeDays = Number(w.legacyFreeMembershipDays);
   if (!Number.isInteger(freeDays) || freeDays < 0 || freeDays > 365) throw new ValidationError('Free membership for old Silver and Gold accounts must be a whole number of days from 0 to 365');
   out.legacyFreeMembershipDays = freeDays;

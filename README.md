@@ -83,18 +83,28 @@ updates the figures; an old account already moved keeps the figures it was moved
 **3. Members bring their old account over.** After sign-up (and once for members already signed in), the app asks
 "Were you an AURA RUN member?":
 - **Same email.** The sign-in code proved the email, so the member presses **Move it to this account** and it moves
-  at once (`legacyAutoClaim`, Settings). It waits for staff instead when the old panel did not mark that account
-  Verified, when the archive does not have that account's profile page yet (sponsor and team unknown), or with the
-  setting off.
+  at once (`legacyAutoClaim`, Settings), also when the old panel did not mark it Verified (`legacyAutoClaimUnverified`,
+  on by default). It waits for staff instead when the archive does not have that account's profile page yet (sponsor
+  and team unknown), or with a setting off.
 - **Another email** (the old site took made-up addresses with no inbox). The member sends what they remember: the old
   email, the old wallet, who invited them, a phone or LINE ID. Account → Old AURA RUN account has the same form later.
 
-**4. Staff answer requests.** Old accounts → **Requests**: each request shows the new account, what the member said,
-the conversation, and the old accounts that may be theirs (by old email, new email, old wallet, the sponsor they
-named), with a search of the archive. **Send to member** asks for more (an ID photo on LINE, the join date): the
-member sees it in the app and gets it by email at their new, real address, and the request waits for their answer.
-**Move to this member…** shows exactly what will happen and needs a note on how ownership was confirmed. **Reject**
-tells the member why. An old account can also be moved from the Archive tab without a request.
+**4. Staff answer requests: one button each.** Old accounts → **Requests** finds each request's old account
+(`matchFor`) and shows one button in the row, with what the move will do under it ("Silver shoe · under @alli4289 ·
+3 team members back · 30 days free"):
+- **Approve & move** (green): a **certain** match. The old account has the member's own email, or the old email they
+  typed is in the archive and the old wallet or old sponsor they gave matches it too. One click moves everything; the
+  note is written for you ("Approved by …: old email and old wallet match").
+- **Check & move** (amber): a **likely** match (only the old email, or only the old wallet). It opens both accounts
+  side by side, with what matches marked; **Yes, move** moves it.
+- **Ask for details**: no match. Sends the member a ready-made message asking for their old email, wallet, sponsor,
+  join date and a screenshot, in the app and by email, and the request waits for their answer.
+
+**Approve all certain matches (N)** above the list moves every certain one at once, after a confirm. The request's own
+page has the same button at the top, plus the conversation, the other possible old accounts, a search of the archive,
+**Move to this member…** (any account, with the parts to move; the note is optional) and **Reject**. An old account
+can also be moved from the Archive tab without a request. An account whose profile page the archive lacks still moves
+(shoe and free month); the next import fills in its sponsor and team, and **Old sponsors to fix** places them.
 
 **What moves, and what does not.** The member's **team** (sponsor and downline) and **shoe tier** move. **Old
 balances (ALLI and USDT) do not move**: they stay in the archive as a record only. **The AURA RUN wallet does not

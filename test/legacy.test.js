@@ -197,14 +197,35 @@ test('same email: the member sees their old account at sign-up and moves it over
   assert.equal((await req('POST', '/api/me/legacy/claim', cookie)).statusCode, 404);
 });
 
-test('an old account the old panel did not mark Verified waits for staff, and so does every claim with auto-claim off', async () => {
+test('an old account the old panel did not mark Verified moves at once too, unless that setting is off; then staff approve it in one click', async () => {
+  // Off: it waits for staff.
+  await patch({ legacyAutoClaimUnverified: false });
   const { cookie } = await login(t, 'fake.unverified@nowhere.test');
+  assert.equal((await req('GET', '/api/me/legacy', cookie)).json().match.movesNow, false);
   const status = (await req('POST', '/api/me/legacy/claim', cookie)).json();
   assert.equal(status.request.status, 'open');
   assert.equal(status.claimed, null);
-  assert.equal((await userByEmail('fake.unverified@nowhere.test')).alli_balance, '0.000000000000000000');
   const list = (await req('GET', '/api/admin/legacy/requests', legacyCookie)).json();
-  assert.ok(list.rows.some((r) => r.email === 'fake.unverified@nowhere.test' && r.kind === 'email_match'));
+  const row = list.rows.find((r) => r.email === 'fake.unverified@nowhere.test' && r.kind === 'email_match');
+  assert.equal(row.match.confidence, 'certain');
+  assert.equal(row.match.reason, 'same email as the old account');
+  assert.match(row.match.summary, /Silver shoe/);
+  // One click, no note to type: it moves with everything on, and the note says who and why.
+  const ok = await req('POST', `/api/admin/legacy/requests/${row.id}/approve`, legacyCookie, { legacyId: row.match.legacyId });
+  assert.equal(ok.statusCode, 200, ok.body);
+  assert.equal((await userByEmail('fake.unverified@nowhere.test')).shoe_tier, 'silver');
+  const r = await one('SELECT status, decision_note FROM legacy_requests WHERE id = ?', [row.id]);
+  assert.equal(r.status, 'approved');
+  assert.match(r.decision_note, /^Approved by helper@x\.com: same email/);
+  assert.equal((await req('POST', `/api/admin/legacy/requests/${row.id}/approve`, legacyCookie, {})).statusCode, 409, 'closed');
+
+  // On (the default): an unverified same-email account moves at once.
+  await patch({ legacyAutoClaimUnverified: true });
+  await importAs(legacyCookie, archive([{ email: 'unverified.ok@aura.test', tier: 'SILVER', alli: 1, verified: false }]));
+  const me = await login(t, 'unverified.ok@aura.test');
+  assert.equal((await req('GET', '/api/me/legacy', me.cookie)).json().match.movesNow, true);
+  const moved = (await req('POST', '/api/me/legacy/claim', me.cookie)).json();
+  assert.equal(moved.claimed.email, 'unverified.ok@aura.test');
 });
 
 test('a member who used a non-existent email asks staff; staff ask for more, the member answers, staff move it with a note', async () => {
@@ -263,7 +284,6 @@ test('a member who used a non-existent email asks staff; staff ask for more, the
   assert.equal(preview.plan.alli, undefined, 'balances are not part of a move');
   assert.equal(preview.plan.profileRead, true);
   assert.equal(preview.plan.sponsor.username, bossUser.username);
-  assert.equal((await req('POST', '/api/admin/legacy/apply', legacyCookie, { userId: user.id, legacyId: cand.id, requestId })).statusCode, 400);
   const apply = await req('POST', '/api/admin/legacy/apply', legacyCookie, {
     userId: user.id, legacyId: cand.id, requestId, note: 'ID card matched on LINE; join date and sponsor match', options: { downline: true, balances: true },
   });
@@ -323,7 +343,7 @@ test('two staff moving the same old account at once: exactly one wins', async ()
   assert.equal(n, 1);
 });
 
-test('an old account whose profile page the archive lacks: sponsor and team unknown, staff must say move anyway, no self-move', async () => {
+test('an old account whose profile page the archive lacks: staff move it, no self-move, and the next import fills in its sponsor', async () => {
   await importAs(legacyCookie, archive([
     { email: 'listonly@aura.test', tier: 'GOLD', alli: 20122764, usdt: 7424.51, profileRead: false },
     { email: 'listonly.self@aura.test', tier: 'SILVER', alli: 5, profileRead: false },
@@ -333,11 +353,8 @@ test('an old account whose profile page the archive lacks: sponsor and team unkn
   const preview = (await req('POST', '/api/admin/legacy/preview', legacyCookie, { userId, legacyId: l.id })).json();
   assert.equal(preview.plan.profileRead, false);
   assert.match(preview.plan.sponsorNote, /Not known/);
-  const refused = await req('POST', '/api/admin/legacy/apply', legacyCookie, { userId, legacyId: l.id, note: 'checked' });
-  assert.equal(refused.statusCode, 409);
-  assert.match(refused.body, /profile page/);
-  assert.equal((await one('SELECT claimed_user_id FROM legacy_members WHERE id = ?', [l.id])).claimed_user_id, null);
-  const ok = await req('POST', '/api/admin/legacy/apply', legacyCookie, { userId, legacyId: l.id, note: 'checked', options: { incomplete: true } });
+  // No "move anyway" and no note needed: the shoe moves now.
+  const ok = await req('POST', '/api/admin/legacy/apply', legacyCookie, { userId, legacyId: l.id });
   assert.equal(ok.statusCode, 200, ok.body);
   const u = await one('SELECT alli_balance, shoe_tier FROM users WHERE id = ?', [userId]);
   assert.equal(u.alli_balance, '0.000000000000000000');
@@ -350,6 +367,71 @@ test('an old account whose profile page the archive lacks: sponsor and team unkn
   status = (await req('POST', '/api/me/legacy/claim', cookie)).json();
   assert.equal(status.claimed, null);
   assert.equal(status.request.status, 'open');
+
+  // A newer archive has the moved account's profile page: its sponsor is filled in (figures stay), and the member
+  // shows up in "Old sponsors to fix".
+  await makeUser(t, { email: 'listonly.boss@aura.test', username: 'listboss' });
+  const again = await importAs(legacyCookie, archive([
+    { email: 'listonly@aura.test', tier: 'LEATHER', alli: 1, sponsor: 'listonly.boss@aura.test' },
+  ]));
+  assert.equal(again.json().profilesFilled, 1);
+  const filled = await one("SELECT sponsor_email, alli_balance FROM legacy_members WHERE email = 'listonly@aura.test'");
+  assert.equal(filled.sponsor_email, 'listonly.boss@aura.test');
+  assert.equal(Number(filled.alli_balance), 20122764, 'a moved account keeps the figures it was moved with');
+  const repairs = (await req('GET', '/api/admin/legacy/sponsor-repairs', legacyCookie)).json();
+  assert.ok(repairs.fix.some((x) => Number(x.userId) === Number(userId) && x.oldSponsor.username === 'listboss'));
+});
+
+test('one button per request: certain moves in one click, likely needs a check, no match asks for details, and all certain at once', async () => {
+  await importAs(legacyCookie, archive([
+    { email: 'typed.wallet@aura.test', tier: 'SILVER', alli: 1, wallet: '0xAbCdEf0000000000000000000000000000000001' },
+    { email: 'typed.only@aura.test', tier: 'GOLD', alli: 1 },
+    { email: 'bulk.one@aura.test', tier: 'SILVER', alli: 1, sponsor: 'someone@aura.test' },
+  ]));
+  const ask = async (email, body) => {
+    const { cookie } = await login(t, email);
+    const r = await req('POST', '/api/me/legacy/requests', cookie, { contact: 'LINE @me', ...body });
+    assert.equal(r.statusCode, 200, r.body);
+    return (await one('SELECT id FROM legacy_requests WHERE user_id = ? ORDER BY id DESC LIMIT 1', [(await userByEmail(email)).id])).id;
+  };
+  const certainId = await ask('new.wallet@x.com', { oldEmail: 'Typed.Wallet@aura.test', oldWallet: '0xabcdef0000000000000000000000000000000001' });
+  const likelyId = await ask('new.only@x.com', { oldEmail: 'typed.only@aura.test' });
+  const noneId = await ask('new.none@x.com', { oldEmail: 'nobody@aura.test', contact: 'LINE @x' });
+  const bulkId = await ask('new.bulk@x.com', { oldEmail: 'bulk.one@aura.test', oldSponsor: 'someone@aura.test' });
+
+  const rows = (await req('GET', '/api/admin/legacy/requests', legacyCookie)).json().rows;
+  const by = (id) => rows.find((r) => r.id === id);
+  assert.equal(by(certainId).match.confidence, 'certain');
+  assert.equal(by(certainId).match.reason, 'old email and old wallet match');
+  assert.equal(by(likelyId).match.confidence, 'likely');
+  assert.equal(by(noneId).match, null);
+  assert.equal(by(bulkId).match.reason, 'old email and old sponsor match');
+
+  // A stale screen (the match changed) is refused; the shown match moves.
+  assert.equal((await req('POST', `/api/admin/legacy/requests/${likelyId}/approve`, legacyCookie, { legacyId: 999999 })).statusCode, 409);
+  const likely = await req('POST', `/api/admin/legacy/requests/${likelyId}/approve`, legacyCookie, { legacyId: by(likelyId).match.legacyId });
+  assert.equal(likely.statusCode, 200, likely.body);
+  assert.equal((await userByEmail('new.only@x.com')).shoe_tier, 'gold');
+
+  // No match: approving is refused; "Ask for details" sends the ready-made message and waits for the member.
+  assert.equal((await req('POST', `/api/admin/legacy/requests/${noneId}/approve`, legacyCookie, {})).statusCode, 409);
+  const asked = await req('POST', `/api/admin/legacy/requests/${noneId}/ask-details`, legacyCookie, {});
+  assert.equal(asked.statusCode, 200, asked.body);
+  assert.equal((await one('SELECT status FROM legacy_requests WHERE id = ?', [noneId])).status, 'needs_info');
+  assert.match((await one("SELECT body FROM legacy_request_messages WHERE request_id = ? AND author = 'staff' ORDER BY id DESC LIMIT 1", [noneId])).body, /old wallet address/);
+
+  // All certain matches at once (the preview first moves nobody).
+  const pre = (await req('POST', '/api/admin/legacy/requests/approve-certain', legacyCookie, { dryRun: true })).json();
+  assert.ok(pre.count >= 2);
+  assert.equal((await one('SELECT claimed_user_id FROM legacy_members WHERE email = ?', ['bulk.one@aura.test'])).claimed_user_id, null);
+  const all = (await req('POST', '/api/admin/legacy/requests/approve-certain', legacyCookie, {})).json();
+  assert.equal(all.moved, pre.count);
+  assert.deepEqual(all.failed, []);
+  for (const [id, email] of [[certainId, 'new.wallet@x.com'], [bulkId, 'new.bulk@x.com']]) {
+    assert.equal((await one('SELECT status FROM legacy_requests WHERE id = ?', [id])).status, 'approved');
+    assert.equal((await userByEmail(email)).shoe_tier, 'silver');
+  }
+  assert.equal((await req('POST', '/api/admin/legacy/requests/approve-certain', legacyCookie, { dryRun: true })).json().count, 0);
 });
 
 test('the downline shows the old AURA RUN team not here yet, with a status, once the old account was moved', async () => {

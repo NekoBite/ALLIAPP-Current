@@ -160,12 +160,21 @@ export async function importArchive(ctx, actor, archive, { fileName = null, ip =
     let added = 0;
     let updated = 0;
     let keptClaimed = 0;
+    let profilesFilled = 0;
     for (let i = 0; i < rows.length; i += CHUNK) {
       const chunk = rows.slice(i, i + CHUNK);
-      const [existing] = await conn.query('SELECT email, claimed_user_id FROM legacy_members WHERE email IN (?)', [chunk.map((r) => r.email)]);
+      const [existing] = await conn.query('SELECT email, claimed_user_id, profile FROM legacy_members WHERE email IN (?)', [chunk.map((r) => r.email)]);
       const known = new Map(existing.map((e) => [e.email.toLowerCase(), e]));
       const fresh = chunk.filter((r) => !known.has(r.email) || !known.get(r.email).claimed_user_id);
       keptClaimed += chunk.length - fresh.length;
+      // A moved account keeps its figures, but one moved before its profile page was read gets its sponsor and team
+      // now: "Old sponsors to fix" then puts the member (and their old team) in the right place.
+      for (const r of chunk) {
+        const e = known.get(r.email);
+        if (!e?.claimed_user_id || profileRead(e) || !parseJson(r.profile).profileRead) continue;
+        await conn.query('UPDATE legacy_members SET sponsor_email = ?, direct_referrals = ?, profile = ? WHERE email = ?', [r.sponsor_email, r.direct_referrals, r.profile, r.email]);
+        profilesFilled += 1;
+      }
       added += fresh.filter((r) => !known.has(r.email)).length;
       updated += fresh.filter((r) => known.has(r.email)).length;
       if (!fresh.length) continue;
@@ -187,7 +196,7 @@ export async function importArchive(ctx, actor, archive, { fileName = null, ip =
       commissionsAdded += res.affectedRows;
     }
     const result = {
-      importId, members: rows.length, added, updated, keptClaimed, skipped: skipped.length, skippedEmails: skipped.slice(0, 50),
+      importId, members: rows.length, added, updated, keptClaimed, profilesFilled, skipped: skipped.length, skippedEmails: skipped.slice(0, 50),
       commissions: commissions.length, commissionsAdded, fileCounts: archive.counts ?? null,
       fileChecks: archive.checks ? { noProfile: list(archive.checks.noProfile).length, sponsorMismatch: list(archive.checks.sponsorNotInSponsorsReferralList).length, problems: list(archive.checks.problems).length } : null,
     };
@@ -261,6 +270,13 @@ function freeMembershipDays(legacy, config) {
   const tier = String(legacy.tier ?? '').toLowerCase();
   return (tier === 'silver' || tier === 'gold') ? Math.max(0, Number(config.legacyFreeMembershipDays) || 0) : 0;
 }
+
+/**
+ * Whether a member's own same-email move happens at once (the sign-in code proved the email): with `legacyAutoClaim`
+ * on, when the archive knows the account's sponsor and team, and when the old panel marked it Verified or
+ * `legacyAutoClaimUnverified` is on. Otherwise staff move it.
+ */
+const selfMoves = (config, verified, read) => !!config.legacyAutoClaim && !!read && (verified !== 0 || config.legacyAutoClaimUnverified !== false);
 
 /** Whether the archive has this old account's profile page (where its sponsor and direct referrals are read). */
 const profileRead = (legacy) => (parseJson(legacy.profile) ?? {}).profileRead !== false;
@@ -342,7 +358,9 @@ export async function applyLegacy(ctx, actor, { userId, legacyId, requestId = nu
     if (already) throw refuse(409, `This member already has an old account (${already.email}) moved over`);
 
     const plan = await planApply(conn, user, legacy);
-    if (!plan.profileRead && !want.incomplete) {
+    // Staff may move an account the archive has only from the Members list: the shoe and the free month move now,
+    // and the next import fills in its sponsor and team ("Old sponsors to fix" then places them).
+    if (!plan.profileRead && !want.incomplete && !actor) {
       throw refuse(409, 'The archive does not have this old account\'s profile page yet, so its sponsor and team are unknown. Import a newer archive first, or move it anyway without them.');
     }
     const applied = { legacyEmail: legacy.email, tier: null, sponsor: null, downline: [], freeMembership: null, notes: [] };
@@ -443,7 +461,7 @@ export async function memberLegacyStatus(db, user) {
     prompt: !user.legacy_prompted_at && !STAFF_ROLES.includes(user.role) && !claimed,
     match: match ? {
       ...memberView(match),
-      movesNow: config.legacyAutoClaim && match.verified !== 0 && profileRead(match),
+      movesNow: selfMoves(config, match.verified, profileRead(match)),
       freeMembershipDays: freeMembershipDays(match, config),
     } : null,
     claimed: claimed ? { ...memberView(claimed), movedAt: claimed.claimed_at } : null,
@@ -475,7 +493,7 @@ export async function claimByEmail(ctx, user, { ip = null } = {}) {
     return { requestId: res.insertId, legacyId: legacy.id, verified: legacy.verified, profileRead: profileRead(legacy), existing: false };
   });
   // Moves at once only when the archive knows the account's sponsor and team; otherwise staff move it later.
-  if (config.legacyAutoClaim && opened.verified !== 0 && opened.profileRead) {
+  if (selfMoves(config, opened.verified, opened.profileRead)) {
     await applyLegacy(ctx, null, { userId: user.id, legacyId: opened.legacyId, requestId: opened.requestId, note: 'Moved by the member: same email', ip });
   } else if (!opened.existing) {
     await ctx.db.query(
@@ -624,6 +642,12 @@ export async function listRequests(db, { status = 'active', q = '', page = 1 } =
        ${w} ORDER BY r.staff_unread DESC, r.updated_at DESC LIMIT ? OFFSET ?`,
     [...args, PAGE, (p - 1) * PAGE],
   );
+  // Open requests carry their match, so staff can approve from the list. The full row is read for the match.
+  for (const row of rows) {
+    if (!['open', 'needs_info'].includes(row.status)) continue;
+    const [[r]] = await db.query('SELECT * FROM legacy_requests WHERE id = ?', [row.id]);
+    row.match = await matchView(db, r, { id: row.user_id, email: row.email });
+  }
   return { rows, total: Number(total), page: p, pageSize: PAGE };
 }
 
@@ -650,11 +674,112 @@ export async function getRequest(db, id) {
   );
   return {
     request: { ...r, applied: parseJson(r.applied) },
+    match: ['open', 'needs_info'].includes(r.status) ? await matchView(db, r, u) : null,
     member: { ...u, alli_balance: num(u.alli_balance), balance: num(u.balance) },
     messages: msgs,
     candidates: cands.map(staffView),
   };
 }
+
+// ── one-click approval ───────────────────────────────────────────────────────────────────────
+
+const lc = (v) => (v ? String(v).trim().toLowerCase() : null);
+
+/**
+ * The old account a request most likely is, and how sure: { legacy, confidence, reason } or null.
+ *   certain  the old account has the member's own (proved) email; or the old email they typed is in the archive and
+ *            the old wallet or the old sponsor they gave matches it too
+ *   likely   only the typed old email matches, or only the old wallet (one account)
+ * Accounts already moved are never offered.
+ */
+export async function matchFor(conn, r, member) {
+  const [[byId]] = r.legacy_member_id
+    ? await conn.query('SELECT * FROM legacy_members WHERE id = ? AND claimed_user_id IS NULL', [r.legacy_member_id])
+    : [[null]];
+  if (byId && lc(byId.email) === lc(member.email)) return { legacy: byId, confidence: 'certain', reason: 'same email as the old account' };
+  const [[own]] = await conn.query('SELECT * FROM legacy_members WHERE email = ? AND claimed_user_id IS NULL', [member.email]);
+  if (own) return { legacy: own, confidence: 'certain', reason: 'same email as the old account' };
+  const wallet = lc(r.old_wallet);
+  const sponsor = lc(r.old_sponsor);
+  const typed = lc(r.old_email);
+  if (typed) {
+    const [[l]] = await conn.query('SELECT * FROM legacy_members WHERE email = ? AND claimed_user_id IS NULL', [typed]);
+    if (l) {
+      if (wallet && lc(l.wallet) === wallet) return { legacy: l, confidence: 'certain', reason: 'old email and old wallet match' };
+      if (sponsor && lc(l.sponsor_email) === sponsor) return { legacy: l, confidence: 'certain', reason: 'old email and old sponsor match' };
+      return { legacy: l, confidence: 'likely', reason: 'old email matches' };
+    }
+  }
+  if (wallet) {
+    const [ls] = await conn.query('SELECT * FROM legacy_members WHERE LOWER(wallet) = ? AND claimed_user_id IS NULL LIMIT 2', [wallet]);
+    if (ls.length === 1) return { legacy: ls[0], confidence: 'likely', reason: 'old wallet matches' };
+  }
+  return null;
+}
+
+/** "Silver shoe · under @alli4289 · 3 team members back · 30 days free": what moving would do, in one line. */
+function planSummary(plan) {
+  const parts = [];
+  if (plan.tier) parts.push(`${plan.tier.to[0].toUpperCase()}${plan.tier.to.slice(1)} shoe`);
+  if (plan.sponsor) parts.push(`under @${plan.sponsor.username || plan.sponsor.email}`);
+  if (plan.downline.length) parts.push(`${plan.downline.length} team member${plan.downline.length === 1 ? '' : 's'} back`);
+  if (plan.freeMembershipDays) parts.push(`${plan.freeMembershipDays} days free`);
+  if (!plan.profileRead) parts.push('sponsor and team after the next import');
+  return parts.join(' · ') || 'Old account recorded; nothing else changes';
+}
+
+/** The match for one open request, for the list: { legacyId, oldEmail, tier, confidence, reason, summary } or null. */
+async function matchView(conn, r, member) {
+  const m = await matchFor(conn, r, member);
+  if (!m) return null;
+  const [[user]] = await conn.query('SELECT * FROM users WHERE id = ?', [member.id]);
+  const plan = await planApply(conn, user, m.legacy);
+  return { legacyId: m.legacy.id, oldEmail: m.legacy.email, tier: m.legacy.tier, confidence: m.confidence, reason: m.reason, summary: planSummary(plan), old: staffView(m.legacy) };
+}
+
+/**
+ * Approves a request in one step: moves its matched old account (or `legacyId`, which must be the match staff were
+ * shown) with everything on, and writes the note from the match. A request with no match is refused.
+ */
+export async function approveRequest(ctx, actor, id, { legacyId = null, ip = null } = {}) {
+  const [[r]] = await ctx.db.query('SELECT * FROM legacy_requests WHERE id = ?', [id]);
+  if (!r) throw refuse(404, 'Request not found');
+  if (!['open', 'needs_info'].includes(r.status)) throw refuse(409, 'That request is already closed');
+  const [[member]] = await ctx.db.query('SELECT id, email FROM users WHERE id = ?', [r.user_id]);
+  const m = await matchFor(ctx.db, r, member);
+  if (!m) throw refuse(409, 'No old account matches this request. Ask the member for details, or find it in the archive.');
+  if (legacyId !== null && Number(legacyId) !== Number(m.legacy.id)) throw refuse(409, 'The match changed. Reload the request.');
+  const note = `Approved by ${actor?.email ?? 'staff'}: ${m.reason}`;
+  const done = await applyLegacy(ctx, actor, { userId: r.user_id, legacyId: m.legacy.id, requestId: r.id, note, ip });
+  return { ...done, confidence: m.confidence, reason: m.reason };
+}
+
+/** Every open request whose match is certain. `dryRun` only counts them. Returns { count, moved, failed: [{ id, error }] }. */
+export async function approveCertain(ctx, actor, { dryRun = false, ip = null } = {}) {
+  const [open] = await ctx.db.query(
+    "SELECT r.*, u.email AS member_email FROM legacy_requests r JOIN users u ON u.id = r.user_id WHERE r.status IN ('open','needs_info') ORDER BY r.id",
+  );
+  const ids = [];
+  for (const r of open) {
+    const m = await matchFor(ctx.db, r, { id: r.user_id, email: r.member_email });
+    if (m?.confidence === 'certain') ids.push(r.id);
+  }
+  if (dryRun) return { count: ids.length, moved: 0, failed: [] };
+  let moved = 0;
+  const failed = [];
+  for (const id of ids) {
+    try {
+      await approveRequest(ctx, actor, id, { ip });
+      moved += 1;
+    } catch (err) {
+      failed.push({ id, error: err.message });
+    }
+  }
+  return { count: ids.length, moved, failed };
+}
+
+/** The ready-made "send us your details" message for a request no old account matches. */
+export const ASK_DETAILS = 'We could not find your old AURA RUN account yet. Please reply with your old email, your old wallet address, who invited you, and the date you joined. A screenshot of your old AURA RUN profile helps most. You can also send it to us on LINE.';
 
 /** Staff write to the member (a question, or the information they need). `needsInfo` waits for the member's answer. */
 export async function staffLegacyMessage(ctx, actor, id, { body, needsInfo = true, ip = null }) {
