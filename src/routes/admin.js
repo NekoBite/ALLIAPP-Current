@@ -9,6 +9,7 @@ import { sweepOverview } from '../services/sweeps.js';
 import { audit } from '../services/audit.js';
 import { approveWithdrawals, rejectWithdrawal } from '../services/withdrawals.js';
 import { payoutStatus } from '../services/payouts.js';
+import { depositStatus } from '../services/deposits.js';
 import { upline } from '../services/referral.js';
 import { post } from '../services/ledger.js';
 import { adjustRunCycles, bulkGiveRunCycles, MAX_BULK_MEMBERS, staffRunCycleHistory } from '../services/runcycles.js';
@@ -116,7 +117,7 @@ export default async function adminRoutes(app) {
     );
     return {
       range: r.label, totals, period: { ...period, revenue: fromUnits(revenue), net: fromUnits(net) }, daily,
-      payout: await payoutStatus(db), treasury: await currentTreasury(db),
+      payout: await payoutStatus(db), treasury: await currentTreasury(db), deposits: await depositStatus(db),
     };
   });
 

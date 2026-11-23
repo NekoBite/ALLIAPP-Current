@@ -354,6 +354,19 @@ function renderAuth(app) {
 }
 
 // ============================== Dashboard ==============================
+// Members' deposits not being credited promptly (the deposit watcher is failing, stopped or far behind), in red at the
+// top of the dashboard; a disconnected live feed is only a note, since the backstop check still credits.
+function depositHealth(dep) {
+  if (!dep) return '';
+  if (dep.warning) {
+    return `<div class="card" style="border-color:var(--red);margin-bottom:14px"><h3 class="error" style="margin:0 0 6px">Deposits need attention</h3>
+      <div>${esc(dep.warning)}</div>
+      <div class="note" style="margin-top:6px">${dep.okAt ? `Last finished check ${dt(dep.okAt)}. ` : ''}${dep.behind != null ? `${num(dep.behind, 0)} blocks behind. ` : ''}Check <span class="mono">pm2 logs allirun-deposits</span> on the server, and that BSC_RPC_URL allows eth_getLogs. A waiting member can be credited at once with <span class="mono">npm run credit-deposit -- 0xTX_HASH</span>.</div></div>`;
+  }
+  if (dep.liveNote) return `<p class="note warn" style="margin:0 0 14px">${esc(dep.liveNote)}</p>`;
+  return '';
+}
+
 async function pageDashboard(el) {
   const today = new Date();
   let range = { days: 30 };
@@ -366,7 +379,7 @@ async function pageDashboard(el) {
     const max = Math.max(1, ...d.daily.map((x) => Number(x.revenue)));
     el.innerHTML = header('Dashboard', 'Platform overview & financials', `
       <div class="seg">${[7, 30, 90].map((n) => `<button data-days="${n}" class="${!range.from && range.days === n ? 'on' : ''}">${n}D</button>`).join('')}</div>
-      <input type="date" id="d-from" value="${from}"> → <input type="date" id="d-to" value="${to}">`) + `
+      <input type="date" id="d-from" value="${from}"> → <input type="date" id="d-to" value="${to}">`) + depositHealth(d.deposits) + `
       <div class="grid g4">
         <div class="card stat"><div class="label">Total members</div><div class="value">${num(t.members, 0)}</div><div class="sub">${num(t.suspended, 0)} suspended</div></div>
         <div class="card stat"><div class="label">Active memberships</div><div class="value">${num(t.activeMembers, 0)}</div><div class="sub">${t.members ? num((t.activeMembers / t.members) * 100, 1) : 0}% of members</div></div>
