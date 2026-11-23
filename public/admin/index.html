@@ -975,13 +975,42 @@ async function pageLegacy(el) {
       <div class="card stat ${o.requests.open ? 'bad' : ''}"><div class="label">Requests waiting for staff</div><div class="value">${num(o.requests.open, 0)}</div><div class="sub">${num(o.requests.needsInfo, 0)} waiting for the member</div></div>
       <div class="card stat"><div class="label">ALLI / USDT in the archive</div><div class="value" style="font-size:20px">${num(o.archive.alli, 0)}</div><div class="sub">${usdt(o.archive.usdt)} USDT</div></div>
     </div>
+    <div id="lrep"></div>
     <div class="seg" id="lt">${[['requests', 'Requests'], ['archive', 'Archive'], ['import', 'Import archive']].map(([k, l]) => `<button data-t="${k}" class="${k === tab ? 'on' : ''}">${l}</button>`).join('')}</div>
     <div id="lb" style="margin-top:14px"></div>`;
   $('#lt', el).onclick = (e) => { const k = e.target.dataset?.t; if (k) { history.replaceState(null, '', `#/legacy?tab=${k}`); pageLegacy(el).catch(fail); } };
+  legacySponsorRepairs($('#lrep', el), () => pageLegacy(el).catch(fail));
   const body = $('#lb', el);
   if (tab === 'archive') return legacyArchiveTab(body);
   if (tab === 'import') return legacyImportTab(body, o, el);
   return legacyRequestsTab(body);
+}
+
+/**
+ * Members who are not under their old AURA RUN sponsor although that sponsor is on ALLI Run now (for example: the upline
+ * joined after them and their own move never pulled them back). Shown only when there is something to fix.
+ */
+async function legacySponsorRepairs(el, refresh) {
+  const r = await api('/admin/legacy/sponsor-repairs').catch(() => null);
+  if (!el || !r || (!r.fix.length && !r.skipped.length)) return;
+  const who = (x) => esc(x.username || x.email);
+  const row = (x, extra) => `<tr><td>${who(x)}<br><span class="note mono">${esc(x.oldEmail)}</span></td><td>${esc(x.now || '— (no sponsor)')}${x.nowSource ? ` <span class="note">${esc(x.nowSource)}</span>` : ''}</td><td>${esc(x.oldSponsor.username || '(no username)')}<br><span class="note mono">${esc(x.oldSponsor.oldEmail)}</span></td>${extra}</tr>`;
+  el.innerHTML = `<div class="card" style="margin-bottom:14px">
+    <h3>Old sponsors to fix</h3>
+    <p class="note">These members are not under their old AURA RUN sponsor, though that sponsor is on ALLI Run now. Usually the sponsor joined after them. Commission already paid stays where it was paid; later purchases follow the new sponsor.</p>
+    ${r.fix.length ? `<div class="table-wrap"><table><thead><tr><th>Member</th><th>Under now</th><th>Old sponsor</th></tr></thead><tbody>${r.fix.map((x) => row(x, '')).join('')}</tbody></table></div>
+      ${isSuper() ? `<p><button class="primary" id="lrep-go">Put ${r.fix.length} member${r.fix.length === 1 ? '' : 's'} back under their old sponsor…</button></p>` : '<p class="note">A superadmin can put them back.</p>'}` : ''}
+    ${r.skipped.length ? `<details><summary>${r.skipped.length} left as they are (not moved automatically)</summary><div class="table-wrap"><table><thead><tr><th>Member</th><th>Under now</th><th>Old sponsor</th><th>Why</th></tr></thead><tbody>${r.skipped.map((x) => row(x, `<td>${esc(x.why)}</td>`)).join('')}</tbody></table></div></details>` : ''}
+  </div>`;
+  const go = $('#lrep-go', el);
+  if (go) go.onclick = async () => {
+    const v = await modal({ title: 'Put members back under their old sponsor', text: `<b>${r.fix.length}</b> member${r.fix.length === 1 ? '' : 's'} will be moved under the sponsor their old AURA RUN account names. From now on their purchases pay commission up through that sponsor. Commission already paid does not move. Each change is recorded on the member and in the audit log.`, confirm: `Move ${r.fix.length}` });
+    if (!v) return;
+    const done = await api('/admin/legacy/sponsor-repairs', { method: 'POST', body: {} }).catch(fail);
+    if (!done) return;
+    toast(`${done.moved} moved${done.loops.length ? `, ${done.loops.length} skipped (would make a loop)` : ''}`);
+    refresh();
+  };
 }
 
 async function legacyRequestsTab(el) {

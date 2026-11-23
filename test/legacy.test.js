@@ -458,6 +458,80 @@ test('rejecting a request tells the member why, and they may start a new one; di
   assert.equal(staffMe.legacyPrompt, false, 'staff never see the step');
 });
 
+test('the old panel disagrees on a referral: the member\'s own "Referred by" wins over another account\'s list', async () => {
+  await patch({ legacyAutoClaim: true });
+  // rin's own old account says alli invited her; other's old list of direct referrals also names her.
+  await importAs(legacyCookie, archive([
+    { email: 'rin.old@aura.test', alli: 1, sponsor: 'alli.old@aura.test' },
+    { email: 'alli.old@aura.test', alli: 1 },
+    { email: 'other.old@aura.test', alli: 1, kids: ['rin.old@aura.test'] },
+  ]));
+  const rin = await login(t, 'rin.old@aura.test');
+  await req('POST', '/api/me/legacy/claim', rin.cookie);
+  const rinId = (await userByEmail('rin.old@aura.test')).id;
+  assert.equal(Number((await userByEmail('rin.old@aura.test')).sponsor_id), khomsan, 'alli is not here yet');
+
+  // other moves first: rin is not pulled under them, because her own old account names alli.
+  const other = await login(t, 'other.old@aura.test');
+  const claimOther = await req('POST', '/api/me/legacy/claim', other.cookie);
+  assert.equal(claimOther.statusCode, 200, claimOther.body);
+  assert.equal(Number((await userByEmail('rin.old@aura.test')).sponsor_id), khomsan);
+
+  // alli (the real upline) signs up after her and moves: rin comes back under alli.
+  const alli = await login(t, 'alli.old@aura.test');
+  await req('POST', '/api/me/legacy/claim', alli.cookie);
+  const alliId = (await userByEmail('alli.old@aura.test')).id;
+  assert.equal(Number((await userByEmail('rin.old@aura.test')).sponsor_id), alliId);
+  assert.equal((await one('SELECT COUNT(*) AS n FROM sponsor_changes WHERE user_id = ? AND to_sponsor_id = ?', [rinId, alliId])).n, 1);
+});
+
+test('fixing old sponsors: members left under the default sponsor go back under an upline who joined later', async () => {
+  await importAs(legacyCookie, archive([
+    { email: 'up.old@aura.test', alli: 1 },
+    { email: 'down.default@aura.test', alli: 1, sponsor: 'up.old@aura.test' },
+    { email: 'down.house@aura.test', alli: 1, sponsor: 'up.old@aura.test' },
+    { email: 'down.friend@aura.test', alli: 1, sponsor: 'up.old@aura.test' },
+    { email: 'down.pulled@aura.test', alli: 1, sponsor: 'up.old@aura.test' },
+  ]));
+  const pal = await makeUser(t, { email: 'pal@x.com', username: 'pal' });
+  const elsewhere = await makeUser(t, { email: 'elsewhere@x.com', username: 'elsewhere' });
+  await login(t, 'down.default@aura.test'); // no invite link: the default sponsor
+  await login(t, 'down.house@aura.test', 'khomsan'); // the default sponsor's own invite link
+  await login(t, 'down.friend@aura.test', 'pal'); // a personal invite link: never replaced
+  // Placed by an earlier move from someone else's list (before the fix above).
+  const pulled = await makeUser(t, { email: 'down.pulled@aura.test', sponsorId: elsewhere });
+  await t.db.query("UPDATE users SET sponsor_source = 'legacy' WHERE id = ?", [pulled]);
+  // The upline signs up after them and never moves their old account (or the move waits for staff).
+  await login(t, 'up.old@aura.test');
+  const up = (await userByEmail('up.old@aura.test')).id;
+
+  const pre = await req('GET', '/api/admin/legacy/sponsor-repairs', legacyCookie);
+  assert.equal(pre.statusCode, 200, pre.body);
+  const fixEmails = pre.json().fix.map((x) => x.email);
+  for (const e of ['down.default@aura.test', 'down.house@aura.test', 'down.pulled@aura.test']) assert.ok(fixEmails.includes(e), e);
+  const friend = pre.json().skipped.find((x) => x.email === 'down.friend@aura.test');
+  assert.equal(friend?.why, 'joined with an invite link');
+  assert.equal(pre.json().fix.find((x) => x.email === 'down.default@aura.test').oldSponsor.id, up);
+  assert.equal(Number((await userByEmail('down.default@aura.test')).sponsor_id), khomsan, 'the preview moves nobody');
+
+  assert.notEqual((await req('POST', '/api/admin/legacy/sponsor-repairs', legacyCookie, {})).statusCode, 200, 'superadmin only');
+  const done = await req('POST', '/api/admin/legacy/sponsor-repairs', superCookie, {});
+  assert.equal(done.statusCode, 200, done.body);
+  for (const e of ['down.default@aura.test', 'down.house@aura.test', 'down.pulled@aura.test']) {
+    const u = await userByEmail(e);
+    assert.equal(Number(u.sponsor_id), up, e);
+    assert.equal(u.sponsor_source, 'legacy');
+  }
+  assert.equal(Number((await userByEmail('down.friend@aura.test')).sponsor_id), pal);
+  const [[change]] = await t.db.query("SELECT from_sponsor_id, reason FROM sponsor_changes WHERE user_id = ? ORDER BY id DESC LIMIT 1", [(await userByEmail('down.house@aura.test')).id]);
+  assert.equal(Number(change.from_sponsor_id), khomsan);
+  assert.match(change.reason, /repair/);
+  assert.ok((await one("SELECT COUNT(*) AS n FROM audit_log WHERE action = 'legacy.repair_sponsors'")).n >= 1);
+
+  const after = (await req('GET', '/api/admin/legacy/sponsor-repairs', legacyCookie)).json();
+  assert.ok(!after.fix.some((x) => x.email.startsWith('down.')), 'nothing left to fix for them');
+});
+
 test('ledger still matches balances after everything moved', async () => {
   const [rows] = await t.db.query(
     `SELECT b.user_id, b.available, COALESCE(SUM(l.amount),0) AS total FROM balances b LEFT JOIN ledger_entries l ON l.user_id = b.user_id
