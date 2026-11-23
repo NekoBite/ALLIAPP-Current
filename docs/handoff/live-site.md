@@ -213,6 +213,11 @@ npm run make-superadmin -- you@example.com
     QuickNode's free (Discover) plan allowed only 5 blocks per request. The watcher fell ~445,000 blocks (days) behind.
   - The watcher shrinks the range when refused, and stops with one clear line (`RPC_REFUSES_GETLOGS`) when even one
     block is refused.
+  - Live deposits (`BSC_WS_URL`, `src/services/liveDeposits.js`): the RPC pushes USDT transfers into deposit addresses
+    over a WebSocket and each is credited once it has its confirmations. Polling stays as a backstop (every 60 s while
+    the feed is up). Not yet seen running against the live provider at the time of writing.
+  - The back office dashboard shows a red "Deposits need attention" card when the watcher fails, stops, or falls more
+    than 1,000 blocks behind (`depositStatus`).
   - A member who is waiting can be credited at once from the transaction hash:
     `npm run credit-deposit -- 0xHASH` (dry run), then add `--confirm`. It reads the receipt, which no plan caps, and
     the watcher skips the deposit when it gets there.

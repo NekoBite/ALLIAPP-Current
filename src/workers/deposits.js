@@ -1,8 +1,15 @@
 // Long-running deposit watcher. Run it as its own process (PM2), separate from the web server.
+//
+// Two ways in, both credit through the same idempotent path, so a deposit is never credited twice:
+//  - live (BSC_WS_URL set): the RPC pushes USDT transfers into deposit addresses over a WebSocket, and each is
+//    credited as soon as it has its confirmations: seconds;
+//  - polling (always): eth_getLogs over every block since the last check. With the live feed connected this is only a
+//    backstop for anything missed while the socket was down, so it runs less often (DEPOSIT_BACKSTOP_POLL_MS).
 import { JsonRpcProvider } from 'ethers';
 import { loadConfig } from '../config.js';
 import { createPool } from '../db.js';
-import { scanDeposits } from '../services/deposits.js';
+import { scanDeposits, recordDepositStatus } from '../services/deposits.js';
+import { startLiveDeposits } from '../services/liveDeposits.js';
 
 const cfg = loadConfig();
 if (!cfg.chain.rpcUrl) {
@@ -13,22 +20,42 @@ if (!cfg.chain.rpcUrl) {
 const db = createPool(cfg.db);
 const provider = new JsonRpcProvider(cfg.chain.rpcUrl, cfg.chain.chainId, { staticNetwork: true });
 const INTERVAL_MS = Number(process.env.DEPOSIT_POLL_MS || 15_000);
+const BACKSTOP_MS = Number(process.env.DEPOSIT_BACKSTOP_POLL_MS || 60_000);
+const log = {
+  info: (o, m) => console.log(m ?? o, m ? JSON.stringify(o) : ''),
+  warn: (o, m) => console.warn(m ?? o, m ? JSON.stringify(o) : ''),
+  error: (o, m) => console.error(m ?? o, m ? JSON.stringify(o) : ''),
+};
 let stopping = false;
 
+const live = cfg.chain.wsUrl
+  ? startLiveDeposits({ db, url: cfg.chain.wsUrl, chain: cfg.chain, provider, log })
+  : null;
+if (!live) console.log('BSC_WS_URL is not set: deposits are found by polling only (every', INTERVAL_MS / 1000, 's).');
+
+let okAt = null;
 async function loop() {
   while (!stopping) {
+    const seen = {};
+    let error = null;
     try {
-      const r = await scanDeposits({ db, provider, chain: cfg.chain });
+      const r = await scanDeposits({ db, provider, chain: cfg.chain, seen });
       if (r) console.log(`scanned ${r.from}-${r.to}, credited ${r.credited}`);
+      okAt = new Date().toISOString();
     } catch (err) {
-      // A provider that refuses eth_getLogs outright gets one clear line, not a stack trace every 15 seconds.
+      error = String(err?.shortMessage || err?.message || err).slice(0, 300);
+      // A provider that refuses eth_getLogs outright gets one clear line, not a stack trace every poll.
       if (err?.code === 'RPC_REFUSES_GETLOGS') console.error(`deposit scan failed; will retry. ${err.message}`);
       else console.error('deposit scan failed; will retry', err);
     }
-    await new Promise((res) => setTimeout(res, INTERVAL_MS));
+    const liveOn = live ? live.status().connected : null;
+    await recordDepositStatus(db, { okAt, error, head: seen.head ?? null, confirmations: cfg.chain.confirmations, live: liveOn })
+      .catch((err) => console.error('could not save the deposit status', err.message));
+    await new Promise((res) => setTimeout(res, liveOn ? BACKSTOP_MS : INTERVAL_MS));
   }
+  live?.stop();
   await db.end();
 }
 
-for (const sig of ['SIGINT', 'SIGTERM']) process.on(sig, () => { stopping = true; });
+for (const sig of ['SIGINT', 'SIGTERM']) process.on(sig, () => { stopping = true; live?.stop(); });
 loop();

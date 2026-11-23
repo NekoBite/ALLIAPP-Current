@@ -44,6 +44,9 @@ export function loadConfig(overrides = {}) {
 
     chain: {
       rpcUrl: process.env.BSC_RPC_URL || '',
+      // Optional WebSocket (wss://) endpoint of the same kind of provider: deposits are pushed live instead of waiting for
+      // the next poll. See src/workers/deposits.js.
+      wsUrl: process.env.BSC_WS_URL || '',
       // 56 = BNB Smart Chain mainnet, 97 = testnet (for a dry run with test USDT).
       chainId: int('CHAIN_ID', 56),
       // Where transaction links point, in emails and the back office.
