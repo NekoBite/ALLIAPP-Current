@@ -21,7 +21,9 @@ async function loop() {
       const r = await scanDeposits({ db, provider, chain: cfg.chain });
       if (r) console.log(`scanned ${r.from}-${r.to}, credited ${r.credited}`);
     } catch (err) {
-      console.error('deposit scan failed; will retry', err);
+      // A provider that refuses eth_getLogs outright gets one clear line, not a stack trace every 15 seconds.
+      if (err?.code === 'RPC_REFUSES_GETLOGS') console.error(`deposit scan failed; will retry. ${err.message}`);
+      else console.error('deposit scan failed; will retry', err);
     }
     await new Promise((res) => setTimeout(res, INTERVAL_MS));
   }
