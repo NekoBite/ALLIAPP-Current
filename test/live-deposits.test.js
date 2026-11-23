@@ -84,8 +84,10 @@ test('live deposits: a pushed transfer is credited once it has its confirmations
     await sleep(60);
     assert.equal(await balance(t, userId), '0.000000000000000000');
     head = 520;
-    await until(async () => (await balance(t, userId)) === '25.000000000000000000', 'the credit');
-    assert.equal(credited.length, 1);
+    // onCredited runs just after the credit commits (and its audit row), so wait for it rather than for the balance.
+    await until(() => credited.length === 1, 'the credit');
+    assert.equal(await balance(t, userId), '25.000000000000000000');
+    assert.deepEqual(credited[0].transfers.map((x) => x.credited), [true]);
 
     // Pushed again (a reconnect replays it): credited once only.
     sockets[0].push(lg);
