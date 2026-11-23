@@ -657,7 +657,7 @@ export async function getRequest(db, id) {
   if (!r) throw refuse(404, 'Request not found');
   await db.query('UPDATE legacy_requests SET staff_unread = 0 WHERE id = ?', [id]);
   const [[u]] = await db.query(
-    `SELECT u.id, u.email, u.username, u.created_at, u.shoe_tier, u.alli_balance, u.sponsor_source, s.username AS sponsor, b.available AS balance
+    `SELECT u.id, u.email, u.username, u.created_at, u.shoe_tier, u.alli_balance, u.sponsor_source, s.username AS sponsor, s.email AS sponsor_email, b.available AS balance
        FROM users u LEFT JOIN users s ON s.id = u.sponsor_id LEFT JOIN balances b ON b.user_id = u.id WHERE u.id = ?`, [r.user_id],
   );
   const [msgs] = await db.query(

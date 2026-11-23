@@ -27,14 +27,14 @@ export async function downline(db, userId, maxDepth = 4) {
   }));
 }
 
-/** The chain above a user: [{ generation, id, username }], nearest first. */
+/** The chain above a user: [{ generation, id, username, email }], nearest first. For staff only (it has emails). */
 export async function upline(db, userId, maxDepth = 4) {
   const out = [];
   let [[u]] = await db.query('SELECT sponsor_id FROM users WHERE id = ?', [userId]);
   for (let g = 1; g <= maxDepth && u?.sponsor_id; g++) {
-    const [[s]] = await db.query('SELECT id, username, sponsor_id FROM users WHERE id = ?', [u.sponsor_id]);
+    const [[s]] = await db.query('SELECT id, username, email, sponsor_id FROM users WHERE id = ?', [u.sponsor_id]);
     if (!s) break;
-    out.push({ generation: g, id: s.id, username: s.username });
+    out.push({ generation: g, id: s.id, username: s.username, email: s.email });
     u = s;
   }
   return out;
