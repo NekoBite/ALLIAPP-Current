@@ -12,6 +12,9 @@ Store). Read `alli-app/docs/handoff/native-apps.md` first. The server part, whic
 _**Garden v2** is still designed but not started: `alli-app/docs/handoff/garden.md`, then
 `docs/garden-design.md` here. Its migrations must now start at **020** (018 is ALLI withdrawals, 019 the native app's Google sign-in codes)._
 
+_Updated 2026-11-23 on `main` @ `6ab83f6` (`npm test` 203 passed): deposits run on NodeReal with live WebSocket
+deposits (#49–#52). See "The blockchain connection (RPC)" under Decisions, and the RPC trap._
+
 _This file is about how this repo works._
 
 ## Orientation
@@ -136,6 +139,35 @@ npm run make-superadmin -- you@example.com
 
 ## Decisions already made
 
+- **The blockchain connection (RPC) is NodeReal's free MegaNode plan** (since 2026-11-23).
+  - `.env` on the server: `BSC_RPC_URL=https://bsc-mainnet.nodereal.io/v1/<key>` and
+    `BSC_WS_URL=wss://bsc-mainnet.nodereal.io/ws/v1/<key>`, the same key in both. The key is only in the server's
+    `.env`, never in git. It was once pasted into a chat, so the owner may replace it: create a new key in NodeReal and
+    put it in both lines, then restart both workers.
+  - The plan, as the owner's NodeReal dashboard shows it: **10M CU a month, 150 CU a second**. `eth_getLogs` costs 50
+    CU, so at most 3 a second.
+  - Both workers use `BSC_RPC_URL`: the deposit watcher and the payout worker (balances, withdrawals, sweeps). Only the
+    deposit watcher uses `BSC_WS_URL`.
+  - `DEPOSIT_BLOCK_CHUNK` is **not set** (default 1,000 blocks per `eth_getLogs`). Leave it unset on NodeReal: a small
+    value made catching up take hours and cost far more CU.
+  - Budget: the deposit backstop check (once a minute while the live feed is up) is about 2.2M CU a month. The payout
+    worker's use was not measured yet. To stay within 10M a month, daily **CU Usage** on the NodeReal dashboard should
+    stay under about 300,000. If it is higher: `PAYOUT_POLL_MS=30000` and `WALLETS_POLL_MS=120000` in `.env`, then
+    `pm2 restart allirun-payouts --update-env`. Upgrade only if that is not enough (NodeReal Growth was $39 a month
+    for 500M CU in Nov 2026).
+  - Rejected: 1rpc.io free (ran out), BNB Chain's public `bsc-dataseed` (refuses `eth_getLogs`), QuickNode's free plan
+    (5 blocks per `eth_getLogs`; its webhooks need the $49 Build plan), and paid webhook services (Moralis, GetBlock):
+    the WebSocket subscription is as fast and costs nothing extra.
+- **Deposits are credited live** (`src/services/liveDeposits.js`, on when `BSC_WS_URL` is set).
+  - The RPC pushes each USDT transfer into a member's deposit address. It is credited once it has
+    `DEPOSIT_CONFIRMATIONS` (15, about 10 seconds), through `creditDepositTx`, which re-reads the receipt over HTTPS.
+  - Polling (`scanDeposits`) keeps running as the backstop: every 60 s (`DEPOSIT_BACKSTOP_POLL_MS`) while the feed is
+    connected, every 15 s (`DEPOSIT_POLL_MS`) when it is not.
+  - Both paths credit once per (transaction, log index), so nothing is credited twice.
+  - Seen working on the server on 2026-11-23: `live deposits: watching {"addresses":19,"subscriptions":1}` and
+    `live deposits: connected`. A small test deposit through the live path had not been confirmed yet at the time of
+    writing.
+
 - **Stars are integers.** They are earned whole, from runs, and swapped whole. Garden v2 pays its fruit
   in USDT through the ledger, not in stars, so it never touches them.
 - **Membership run cycles come from the member's shoe tier:**
@@ -208,19 +240,34 @@ npm run make-superadmin -- you@example.com
   was written expecting 018–020; Garden v2 must use 020 and up.
 - **`npm run reset-for-launch` already ran in production** (2026-11-22). It is a dry run without `--confirm`.
   Only staff and the two member accounts the owner named were kept.
-- **The BSC RPC must allow `eth_getLogs` over a useful range, or deposits stop being seen.**
-  - 2026-11-23: the free 1rpc.io plan ran out, then `bsc-dataseed.bnbchain.org` refused `eth_getLogs` outright, then
-    QuickNode's free (Discover) plan allowed only 5 blocks per request. The watcher fell ~445,000 blocks (days) behind.
-  - The watcher shrinks the range when refused, and stops with one clear line (`RPC_REFUSES_GETLOGS`) when even one
-    block is refused.
-  - Live deposits (`BSC_WS_URL`, `src/services/liveDeposits.js`): the RPC pushes USDT transfers into deposit addresses
-    over a WebSocket and each is credited once it has its confirmations. Polling stays as a backstop (every 60 s while
-    the feed is up). Not yet seen running against the live provider at the time of writing.
-  - The back office dashboard shows a red "Deposits need attention" card when the watcher fails, stops, or falls more
-    than 1,000 blocks behind (`depositStatus`).
-  - A member who is waiting can be credited at once from the transaction hash:
-    `npm run credit-deposit -- 0xHASH` (dry run), then add `--confirm`. It reads the receipt, which no plan caps, and
-    the watcher skips the deposit when it gets there.
+- **The BSC RPC must allow `eth_getLogs` over a useful range, or deposits stop being seen.** What happened on
+  2026-11-20 to 23:
+  - The free 1rpc.io plan ran out of requests. Deposits, balances and payouts all stopped, with no warning anywhere.
+  - `bsc-dataseed.bnbchain.org` then refused `eth_getLogs` outright, with `-32005 limit exceeded` even for one block.
+    That error looks like a range cap but is not one.
+  - QuickNode's free plan allowed only 5 blocks per request (`-32615 eth_getLogs is limited to a 5 range`).
+  - The watcher fell about 445,000 blocks (2–3 days) behind, and members' deposits waited. A member complained first.
+  - What exists now, so it cannot happen silently again:
+    - the watcher halves the range when refused, and stops with one clear line (`RPC_REFUSES_GETLOGS`) when even one
+      block is refused (#49, #50);
+    - the back office dashboard shows a red **Deposits need attention** card when the watcher keeps failing, has not
+      finished a check for 5 minutes, or is more than 1,000 blocks behind (`depositStatus`, #52);
+    - a waiting member can be credited at once from the transaction hash: `npm run credit-deposit -- 0xHASH` (dry
+      run), then add `--confirm`. It reads the receipt, which no plan caps, and the watcher skips that deposit when it
+      gets there (#51).
+  - **Test a new RPC before switching.** It asks for USDT transfers into the hot wallet over 1 block, then 1,000 blocks,
+    filtered by recipient as the watcher does. Both must answer with `"result"`; an `"error"` means it cannot run
+    deposits:
+    ```bash
+    RPC='https://new-provider/…'
+    for N in 1 1000; do TO=$(printf '0x%x' $((0x807f572+N-1))); curl -s -X POST -H 'content-type: application/json' \
+      --data "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"eth_getLogs\",\"params\":[{\"fromBlock\":\"0x807f572\",\"toBlock\":\"$TO\",\"address\":\"0x55d398326f99059ff775485246999027b3197955\",\"topics\":[\"0xddf252ad1be2c89b69c2b068fc378daa952ba7f163c4a11628f55a4df523b3ef\",null,\"0x00000000000000000000000031887643d8f8fd464ba9e3f54c551663d05299e2\"]}]}" \
+      "$RPC" | head -c 120; echo; done
+    ```
+  - The worker logs only `scanned A-B, credited N` when a whole catch-up finishes. Progress during a long one is the
+    `deposits.last_block` row in `worker_state`.
+  - `scripts/deploy.sh` restarts the workers only with `--workers`, and `.env` changes need
+    `pm2 restart <name> --update-env`.
 - **The owner deploys PRs as merged to `main`.**
   - A draft PR is not deployed. The owner once deployed before merging and saw no change.
   - Say clearly which PR must be merged.
