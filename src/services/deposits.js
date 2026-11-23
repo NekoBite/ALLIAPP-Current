@@ -11,6 +11,27 @@ const ADDRESS_BATCH = 200;
 
 const topicToAddress = (t) => getAddress(`0x${t.slice(-40)}`);
 
+/**
+ * True when an RPC provider refused eth_getLogs because the block range (or the result) was too big: providers cap it
+ * differently (NodeReal, Ankr, publicnode, 1rpc…), and the messages vary ("limit exceeded" -32005, "block range is too
+ * wide", "query returned more than 10000 results", …).
+ */
+export function isRangeLimitError(err) {
+  const codes = [err?.code, err?.error?.code, err?.info?.error?.code];
+  if (codes.includes(-32005)) return true;
+  const text = [err?.message, err?.shortMessage, err?.error?.message, err?.info?.error?.message].filter(Boolean).join(' ');
+  return /limit exceeded|block range|range (is )?too|too (large|wide|many)|exceed|more than \d+ results/i.test(text);
+}
+
+/**
+ * The widest range the current provider accepted after refusing a wider one; kept for the life of the process, so a
+ * provider with a small cap is not asked for too much on every poll.
+ */
+let acceptedChunk = Infinity;
+export function resetDepositChunk() {
+  acceptedChunk = Infinity;
+}
+
 async function getCursor(db, startBlock) {
   const [[row]] = await db.query('SELECT value FROM worker_state WHERE name = ?', [CURSOR]);
   return row ? Number(row.value) : startBlock - 1;
@@ -65,36 +86,54 @@ export async function scanDeposits({ db, provider, chain, log = console }) {
 
   let credited = 0;
   let from = last + 1;
+  let chunk = Math.max(1, Math.min(chain.blockChunk, acceptedChunk));
   while (from <= safeHead) {
-    const to = Math.min(from + chain.blockChunk - 1, safeHead);
-    for (let i = 0; i < addrTopics.length; i += ADDRESS_BATCH) {
-      const logs = await provider.getLogs({
-        address: chain.usdtAddress,
-        fromBlock: from,
-        toBlock: to,
-        topics: [TRANSFER_TOPIC, null, addrTopics.slice(i, i + ADDRESS_BATCH)],
-      });
-      for (const lg of logs) {
-        const toAddr = topicToAddress(lg.topics[2]);
-        const userId = byAddress.get(toAddr);
-        if (!userId) continue;
-        const ok = await creditDeposit(db, {
-          userId,
-          txHash: lg.transactionHash,
-          logIndex: lg.index ?? lg.logIndex,
-          blockNumber: lg.blockNumber,
-          from: topicToAddress(lg.topics[1]),
-          amount: BigInt(lg.data),
-        });
-        if (ok) {
-          credited++;
-          log.info?.({ userId, tx: lg.transactionHash, amount: fromUnits(BigInt(lg.data)) }, 'deposit credited');
-        }
-      }
+    const to = Math.min(from + chunk - 1, safeHead);
+    try {
+      credited += await scanRange({ db, provider, chain, from, to, addrTopics, byAddress, log });
+    } catch (err) {
+      // The provider caps eth_getLogs: ask for half the range and try the same blocks again. A deposit credited before
+      // the refusal is not credited twice (one row per transaction and log index).
+      if (!isRangeLimitError(err) || chunk <= 1) throw err;
+      chunk = Math.max(1, Math.floor(chunk / 2));
+      acceptedChunk = chunk;
+      log.warn?.({ chunk }, 'the RPC refused the block range; scanning in smaller ranges');
+      continue;
     }
     // Only advance after the whole range is processed, so a crash re-scans rather than skips.
     await setCursor(db, to);
     from = to + 1;
   }
   return { from: last + 1, to: safeHead, credited };
+}
+
+/** USDT transfers into deposit addresses in blocks `from`..`to`, credited; returns how many were new. */
+async function scanRange({ db, provider, chain, from, to, addrTopics, byAddress, log }) {
+  let credited = 0;
+  for (let i = 0; i < addrTopics.length; i += ADDRESS_BATCH) {
+    const logs = await provider.getLogs({
+      address: chain.usdtAddress,
+      fromBlock: from,
+      toBlock: to,
+      topics: [TRANSFER_TOPIC, null, addrTopics.slice(i, i + ADDRESS_BATCH)],
+    });
+    for (const lg of logs) {
+      const toAddr = topicToAddress(lg.topics[2]);
+      const userId = byAddress.get(toAddr);
+      if (!userId) continue;
+      const ok = await creditDeposit(db, {
+        userId,
+        txHash: lg.transactionHash,
+        logIndex: lg.index ?? lg.logIndex,
+        blockNumber: lg.blockNumber,
+        from: topicToAddress(lg.topics[1]),
+        amount: BigInt(lg.data),
+      });
+      if (ok) {
+        credited++;
+        log.info?.({ userId, tx: lg.transactionHash, amount: fromUnits(BigInt(lg.data)) }, 'deposit credited');
+      }
+    }
+  }
+  return credited;
 }
