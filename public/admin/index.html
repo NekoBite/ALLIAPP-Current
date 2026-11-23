@@ -28,6 +28,10 @@
   button.primary:hover { background: var(--accent-hot); }
   button.danger { color: var(--red); }
   button.link { background: none; border: 0; padding: 0; color: var(--accent-hot); }
+  button.big { font-size: 15px; font-weight: 700; padding: 11px 20px; border-radius: 10px; white-space: nowrap; }
+  button.amber { background: var(--amber); border-color: var(--amber); color: #1a1200; font-weight: 600; }
+  .bulkbar { display: flex; align-items: center; gap: 14px; flex-wrap: wrap; padding: 14px 16px; margin-bottom: 14px; border: 1px solid rgba(34,197,94,.35); background: var(--accent-soft); border-radius: 12px; }
+  .side2 { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; margin-top: 12px; } @media (max-width: 700px) { .side2 { grid-template-columns: 1fr; } }
   button:disabled { opacity: .5; cursor: default; }
   label.field { display: flex; flex-direction: column; gap: 4px; font-size: 12px; color: var(--muted); }
   [hidden] { display: none !important; }
@@ -901,7 +905,8 @@ async function pageSettings(el) {
       <div class="card"><h3 style="margin:0">Default sponsor</h3><p class="note">Everyone who signs up without an invite link is placed under this member (their username). Empty: they have no sponsor. Invite-only sign-up, when on, still refuses sign-ups without a link.</p>
         <div class="row" style="align-items:flex-end"><label class="field" style="flex:1;min-width:200px">Username<input id="s-dsp" value="${esc(c.defaultSponsor || '')}" placeholder="e.g. khomsan" ${editable ? '' : 'disabled'}></label></div>
         <p class="note" id="s-dsp-info"></p></div>
-      <div class="card"><div class="toggle"><div><h3 style="margin:0">Old AURA RUN accounts: members move their own</h3><p class="note">A member whose new email is an old AURA RUN account's email moves it over themselves, at once (the sign-in code proved the email). Off: staff review every one on <a href="#/legacy">Old accounts</a>. Old accounts the old panel did not mark Verified always wait for staff.</p></div>${sw('s-lauto', c.legacyAutoClaim)}</div></div>
+      <div class="card"><div class="toggle"><div><h3 style="margin:0">Old AURA RUN accounts: members move their own</h3><p class="note">A member whose new email is an old AURA RUN account's email moves it over themselves, at once (the sign-in code proved the email). Off: staff review every one on <a href="#/legacy">Old accounts</a>.</p></div>${sw('s-lauto', c.legacyAutoClaim)}</div></div>
+      <div class="card"><div class="toggle"><div><h3 style="margin:0">…also when the old panel did not mark it Verified</h3><p class="note">The sign-in code proves the member owns the email either way. Off: those wait for staff.</p></div>${sw('s-lunver', c.legacyAutoClaimUnverified !== false)}</div></div>
       <div class="card"><h3 style="margin:0">Migration campaign: free membership for old Silver and Gold accounts</h3><p class="note">Days of free membership an old AURA RUN Silver or Gold account gets when it is moved: from that moment (the member's own same-email move, or staff approving it), added to any membership already running. No money moves and no commission is paid. 0 = off.</p>
         <label class="field">Days<input id="s-lfree" type="number" min="0" max="365" value="${c.legacyFreeMembershipDays ?? 30}" ${editable ? '' : 'disabled'}></label></div>
       <div class="card"><div class="toggle"><div><h3 style="margin:0">Withdrawals</h3><p class="note">When off, members cannot request withdrawals. Already-approved ones still go out.</p></div>${sw('s-wd', c.withdrawalsEnabled)}</div>
@@ -934,7 +939,7 @@ async function pageSettings(el) {
     dailyWithdrawalLimit: $('#s-limit', el).value.trim(), autoApproveBelow: $('#s-auto', el).value.trim(),
     maxRunCycleAdjustment: Number($('#s-maxrc', el).value), webTestRun: $('#s-testrun', el).checked,
     maxStarAdjustment: Number($('#s-maxstar', el).value),
-    defaultSponsor: $('#s-dsp', el).value.trim(), legacyAutoClaim: $('#s-lauto', el).checked,
+    defaultSponsor: $('#s-dsp', el).value.trim(), legacyAutoClaim: $('#s-lauto', el).checked, legacyAutoClaimUnverified: $('#s-lunver', el).checked,
     legacyFreeMembershipDays: Number($('#s-lfree', el).value),
   } } }).then(() => { toast('Settings saved'); pageSettings(el); }).catch(fail);
   if (can('members.view')) {
@@ -1018,22 +1023,103 @@ async function legacyRequestsTab(el) {
   el.innerHTML = `<form class="filters" id="rf">
       <label class="field">Show<select name="status"><option value="active">Open (staff or member to act)</option><option value="open">Waiting for staff</option><option value="needs_info">Waiting for the member</option><option value="approved">Moved</option><option value="rejected">Rejected</option><option value="all">All</option></select></label>
       <label class="field" style="flex:1;min-width:220px">Search<input name="q" placeholder="new email, username, old email, wallet or phone/LINE"></label>
-      <button class="primary">Search</button></form><div id="rt"></div>`;
+      <button class="primary">Search</button></form><div id="rbulk"></div><div id="rt"></div>`;
   const draw = async () => {
     const r = await api(`/admin/legacy/requests?${new URLSearchParams(f)}`);
     const t = $('#rt', el);
-    t.innerHTML = `<div class="table-wrap"><table><thead><tr><th>Received</th><th>Member (new account)</th><th>Type</th><th>Old email / wallet</th><th>Contact</th><th>Status</th></tr></thead><tbody>
+    t.innerHTML = `<div class="table-wrap"><table><thead><tr><th>Received</th><th>Member (new account)</th><th>Type</th><th>Old email / wallet</th><th>Status</th><th>Action</th></tr></thead><tbody>
       ${r.rows.map((x) => `<tr class="clickable" data-id="${x.id}"><td>${dt(x.created_at)}${x.staff_unread ? ' <span class="pill p-amber">new</span>' : ''}</td>
         <td class="mono">${esc(x.email)}<br><span class="note">${esc(x.username || '')}</span></td>
         <td>${x.kind === 'email_match' ? 'Same email' : 'Asked staff'}</td>
-        <td class="mono">${esc(x.legacy_email || x.old_email || '—')}${x.old_wallet ? `<br>${esc(short(x.old_wallet))}` : ''}</td>
-        <td>${esc(x.contact || '—')}</td><td>${reqPill(x.status)}<br><span class="note">updated ${dt(x.updated_at)}</span></td></tr>`).join('') || '<tr><td colspan="6" class="empty">No requests</td></tr>'}
+        <td class="mono">${esc(x.legacy_email || x.old_email || '—')}${x.old_wallet ? `<br>${esc(short(x.old_wallet))}` : ''}${x.contact ? `<br><span class="note">${esc(x.contact)}</span>` : ''}</td>
+        <td>${reqPill(x.status)}<br><span class="note">updated ${dt(x.updated_at)}</span></td>
+        <td>${legacyAction(x)}</td></tr>`).join('') || '<tr><td colspan="6" class="empty">No requests</td></tr>'}
       </tbody></table></div>`;
     t.appendChild(pager(r, (p) => { f.page = p; draw().catch(fail); }));
     t.querySelectorAll('tr[data-id]').forEach((tr) => tr.onclick = () => legacyRequestDrawer(Number(tr.dataset.id), draw));
+    wireLegacyActions(t, r.rows, draw);
+    drawBulk().catch(() => {});
+  };
+  // "Approve all certain matches (N)": shown only when there are some.
+  const drawBulk = async () => {
+    const b = $('#rbulk', el);
+    const pre = await api('/admin/legacy/requests/approve-certain', { method: 'POST', body: { dryRun: true } });
+    if (!pre.count) { b.innerHTML = ''; return; }
+    b.innerHTML = `<div class="bulkbar"><div style="flex:1;min-width:220px"><b>${pre.count} request${pre.count === 1 ? '' : 's'} with a certain match</b><div class="note">Same email as the old account, or the old email plus the old wallet or sponsor they gave.</div></div>
+      <button class="primary big" id="rbulk-go">Approve all certain matches (${pre.count})</button></div>`;
+    $('#rbulk-go', b).onclick = async () => {
+      const v = await modal({ title: 'Approve all certain matches', text: `<b>${pre.count}</b> old account${pre.count === 1 ? '' : 's'} will be moved to the members who asked: shoe, sponsor, old team and any free month. Old balances and wallets do not move. Each move is recorded with the reason it matched.`, confirm: `Approve ${pre.count}` });
+      if (!v) return;
+      const done = await api('/admin/legacy/requests/approve-certain', { method: 'POST', body: {} }).catch(fail);
+      if (!done) return;
+      toast(`${done.moved} moved${done.failed.length ? `, ${done.failed.length} could not be moved (open them to see why)` : ''}`);
+      draw().catch(fail);
+    };
   };
   $('#rf', el).onsubmit = (e) => { e.preventDefault(); Object.assign(f, Object.fromEntries(new FormData(e.target)), { page: 1 }); draw().catch(fail); };
   await draw();
+}
+
+/** The one button for a request: Approve & move (certain), Check & move (likely), or Ask for details (no match). */
+function legacyAction(x) {
+  if (!['open', 'needs_info'].includes(x.status)) return '<span class="note">—</span>';
+  const m = x.match;
+  if (m?.confidence === 'certain') {
+    return `<button class="primary big" data-approve="${x.id}">Approve &amp; move</button><div class="note" style="margin-top:6px">${esc(m.summary)}</div><div class="note">${esc(m.reason)} · <span class="mono">${esc(m.oldEmail)}</span></div>`;
+  }
+  if (m?.confidence === 'likely') {
+    return `<button class="amber big" data-check="${x.id}">Check &amp; move</button><div class="note" style="margin-top:6px">${esc(m.summary)}</div><div class="note">${esc(m.reason)} · <span class="mono">${esc(m.oldEmail)}</span></div>`;
+  }
+  if (x.status === 'needs_info') return '<span class="note">Waiting for the member\'s answer</span>';
+  return '<button class="big" data-ask="' + x.id + '">Ask for details</button><div class="note" style="margin-top:6px">No old account matches yet</div>';
+}
+
+/** Wires the action buttons in `root` (rows: the requests with their match). `done` runs after any action. */
+function wireLegacyActions(root, rows, done) {
+  const byId = new Map(rows.map((x) => [Number(x.id), x]));
+  const stop = (fn) => (e) => { e.stopPropagation(); fn(e); };
+  root.querySelectorAll('[data-approve]').forEach((b) => b.onclick = stop(async () => {
+    const x = byId.get(Number(b.dataset.approve));
+    b.disabled = true;
+    const r = await api(`/admin/legacy/requests/${x.id}/approve`, { method: 'POST', body: { legacyId: x.match.legacyId } }).catch(fail);
+    if (r) toast(`Moved ${x.match.oldEmail} to ${x.username || x.email}`);
+    done();
+  }));
+  root.querySelectorAll('[data-check]').forEach((b) => b.onclick = stop(async () => {
+    const x = byId.get(Number(b.dataset.check));
+    const d = await api(`/admin/legacy/requests/${x.id}`).catch(fail);
+    if (!d?.match) { done(); return; }
+    const o = d.match.old, r = d.request, m = d.member;
+    const same = (a, b2) => a && b2 && String(a).toLowerCase() === String(b2).toLowerCase();
+    const mark = (ok) => (ok ? ' <span class="pill p-green">matches</span>' : '');
+    const v = await modal({
+      title: 'Check & move', wide: true, confirm: 'Yes, move',
+      text: `Is this old account theirs? <span class="note">${esc(d.match.reason)}</span>
+        <div class="side2">
+          <div class="card"><h3>What they told us</h3><dl class="kv" style="grid-template-columns:100px 1fr">
+            <dt>New account</dt><dd class="mono">${esc(m.email)}${m.username ? ` (@${esc(m.username)})` : ''}</dd>
+            <dt>Old email</dt><dd class="mono">${esc(r.old_email || '—')}${mark(same(r.old_email, o.email))}</dd>
+            <dt>Old wallet</dt><dd class="mono">${esc(r.old_wallet || '—')}${mark(same(r.old_wallet, o.wallet))}</dd>
+            <dt>Old sponsor</dt><dd class="mono">${esc(r.old_sponsor || '—')}${mark(same(r.old_sponsor, o.sponsorEmail))}</dd>
+            <dt>Contact</dt><dd>${esc(r.contact || '—')}</dd><dt>Details</dt><dd>${esc(r.details || '—')}</dd></dl></div>
+          <div class="card"><h3>Old AURA RUN account</h3><dl class="kv" style="grid-template-columns:100px 1fr">
+            <dt>Email</dt><dd class="mono">${esc(o.email)}</dd><dt>Wallet</dt><dd class="mono">${esc(o.wallet || '—')}</dd>
+            <dt>Sponsor</dt><dd class="mono">${esc(o.sponsorEmail || '—')}</dd><dt>Tier</dt><dd>${tierPill(o.tier)}${o.verified === false ? ' <span class="pill p-amber">unverified</span>' : ''}</dd>
+            <dt>Joined</dt><dd>${day(o.registeredAt)}</dd><dt>Team</dt><dd>${num(o.directReferrals, 0)} direct referrals</dd></dl></div>
+        </div>
+        <p style="margin-top:12px"><b>Moving does:</b> ${esc(d.match.summary)}. Old balances and the old wallet do not move.</p>`,
+    });
+    if (!v) return;
+    const res = await api(`/admin/legacy/requests/${x.id}/approve`, { method: 'POST', body: { legacyId: d.match.legacyId } }).catch(fail);
+    if (res) toast(`Moved ${o.email} to ${m.username || m.email}`);
+    done();
+  }));
+  root.querySelectorAll('[data-ask]').forEach((b) => b.onclick = stop(async () => {
+    b.disabled = true;
+    const r = await api(`/admin/legacy/requests/${b.dataset.ask}/ask-details`, { method: 'POST', body: {} }).catch(fail);
+    if (r) toast('Asked the member for their details (in the app and by email)');
+    done();
+  }));
 }
 
 /** The plan for moving an old account to a member, then the confirm dialog. Resolves true when moved. */
@@ -1047,19 +1133,18 @@ async function legacyMove({ userId, legacyId, requestId = null }) {
     wide: true,
     text: `Old AURA RUN account <b class="mono">${esc(p.legacy.email)}</b> → ALLI Run member <b class="mono">${esc(p.member.email)}</b>${p.member.username ? ` (@${esc(p.member.username)})` : ''}. This happens once: the old account cannot be moved again, and this member cannot receive another.<br><b>Old balances (ALLI, USDT) and the old wallet do not move.</b> They stay in the archive as a record. The member uses their ALLI Run wallet.`
       + (plan.freeMembershipDays ? `<br><b>Migration campaign:</b> this old ${esc(String(p.legacy.tier || '').toLowerCase())} account gets <b>${plan.freeMembershipDays} days of free membership</b>, starting when you move it.` : '')
-      + (plan.profileRead ? '' : `<br><span class="warn"><b>Sponsor and team unknown.</b> The archive has this account only from the Members list: its old profile page (sponsor, direct referrals) has not been read yet. Import a newer archive before moving it. Once moved, this member's own sponsor cannot be set from the archive later.</span>`),
+      + (plan.profileRead ? '' : `<br><span class="warn"><b>Sponsor and team not known yet.</b> The archive has this account only from the Members list. The shoe and any free month move now; the next archive import fills in the sponsor and team, and <b>Old sponsors to fix</b> then places them.</span>`),
     fields: [
       { name: 'tier', type: 'checkbox', label: 'Shoe tier', value: !!plan.tier, disabled: !plan.tier, hint: plan.tier ? `${plan.tier.from} → ${plan.tier.to}` : `No change (old tier ${p.legacy.tier || 'unknown'} is not higher)` },
       { name: 'sponsor', type: 'checkbox', label: 'Sponsor', value: !!plan.sponsor, disabled: !plan.sponsor, hint: plan.sponsor ? `Move them under their old sponsor: ${plan.sponsor.username || plan.sponsor.email} (old ${plan.sponsor.oldEmail})` : plan.sponsorNote || 'No change' },
       { name: 'downline', type: 'checkbox', label: 'Old team', value: plan.downline.length > 0, disabled: !plan.downline.length, hint: plan.downline.length ? `Bring ${plan.downline.length} of their old direct referrals back under them: ${plan.downline.map((d) => d.username || d.email).join(', ')}${plan.downlineSkipped.length ? `. Not moved: ${plan.downlineSkipped.map((d) => `${d.username || d.email} (${d.why})`).join(', ')}` : ''}` : `None to bring back${plan.downlineSkipped.length ? ` (${plan.downlineSkipped.length} joined with an invite link and stay where they are)` : ''}` },
-      ...(plan.profileRead ? [] : [{ name: 'incomplete', type: 'checkbox', label: 'Sponsor and team unknown', value: false, hint: 'Move it anyway, without the old sponsor and team' }]),
-      { name: 'note', type: 'textarea', label: 'How you confirmed this member owns the old account (staff only, required)', placeholder: 'e.g. ID card on LINE matches; sponsor and join date match' },
+      { name: 'note', type: 'textarea', label: 'How you confirmed this member owns the old account (optional, staff only)', placeholder: 'e.g. ID card on LINE matches; sponsor and join date match' },
     ],
     confirm: 'Move it',
   });
   if (!v) return false;
   const r = await api('/admin/legacy/apply', { method: 'POST', body: {
-    userId, legacyId, requestId, note: v.note, options: { tier: !!v.tier, sponsor: !!v.sponsor, downline: !!v.downline, incomplete: !!v.incomplete },
+    userId, legacyId, requestId, note: v.note, options: { tier: !!v.tier, sponsor: !!v.sponsor, downline: !!v.downline },
   } }).catch(fail);
   if (!r) return false;
   const done = [r.applied.freeMembership ? `${r.applied.freeMembership.days} days free membership` : null, r.applied.tier ? `shoe ${r.applied.tier.to}` : null, r.applied.sponsor ? `under ${r.applied.sponsor.username || 'their old sponsor'}` : null, r.applied.downline.length ? `${r.applied.downline.length} team members back` : null].filter(Boolean);
@@ -1076,6 +1161,7 @@ async function legacyRequestDrawer(id, refresh) {
   ov.innerHTML = `<div class="drawer-bg"></div><div class="drawer">
     <div class="row" style="justify-content:space-between"><h2 style="margin:0">Request #${r.id}</h2><button data-close>Close</button></div>
     <p>${reqPill(r.status)} <span class="note">${r.kind === 'email_match' ? 'Same email as the old account (proved by the sign-in code)' : 'Asked staff to find their old account'} · received ${dt(r.created_at)}</span></p>
+    ${open ? `<div class="bulkbar" id="dact">${legacyAction({ ...r, username: m.username, email: m.email, match: d.match })}</div>` : ''}
     <div class="grid g2">
       <div class="card"><h3>New ALLI Run account</h3><dl class="kv" style="grid-template-columns:110px 1fr">
         <dt>Email</dt><dd class="mono">${esc(m.email)}</dd><dt>Username</dt><dd>${esc(m.username || '—')}</dd>
@@ -1113,6 +1199,8 @@ async function legacyRequestDrawer(id, refresh) {
     root.querySelectorAll('[data-view]').forEach((b) => b.onclick = () => archiveDrawer(Number(b.dataset.view), () => legacyRequestDrawer(id, refresh)));
   };
   wire(ov);
+  const dact = $('#dact', ov);
+  if (dact) wireLegacyActions(dact, [{ ...r, username: m.username, email: m.email, match: d.match }], reopen);
   const form = $('#lm', ov);
   if (form) form.onsubmit = (e) => {
     e.preventDefault();

@@ -10,7 +10,7 @@ Store). Read `alli-app/docs/handoff/native-apps.md` first. The server part, whic
 (a bearer token next to the cookie) and a one-time-code handoff for Google sign-in._
 
 _**Garden v2** is still designed but not started: `alli-app/docs/handoff/garden.md`, then
-`docs/garden-design.md` here. Its migrations must now start at **020** (018 is ALLI withdrawals, 019 the native app's Google sign-in codes)._
+`docs/garden-design.md` here. Its migrations must now start at **021** (018 is ALLI withdrawals, 019 the native app's Google sign-in codes, 020 the unverified same-email setting)._
 
 _Updated 2026-11-23 on `main` @ `6ab83f6` (`npm test` 203 passed): deposits run on NodeReal with live WebSocket
 deposits (#49–#52). See "The blockchain connection (RPC)" under Decisions, and the RPC trap._
