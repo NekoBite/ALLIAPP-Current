@@ -84,14 +84,20 @@ export async function swapStars(ctx, userId, { stars, idempotencyKey, ip = null 
   return result;
 }
 
-/** The member's ALLI history. */
+/**
+ * The member's ALLI history: swaps, old-account credit, deposits and withdrawals (amounts unsigned; the kind gives the
+ * direction), with the on-chain transaction of a deposit or a sent withdrawal.
+ */
 export async function alliHistory(db, userId, limit = 100) {
   const [rows] = await db.query(
-    'SELECT id, kind, amount, balance_after, stars, created_at FROM alli_entries WHERE user_id = ? ORDER BY id DESC LIMIT ?',
+    `SELECT e.id, e.kind, e.amount, e.balance_after, e.stars, e.created_at, d.tx_hash AS deposit_tx, w.tx_hash AS withdrawal_tx
+       FROM alli_entries e LEFT JOIN alli_deposits d ON d.id = e.alli_deposit_id LEFT JOIN withdrawals w ON w.id = e.withdrawal_id
+      WHERE e.user_id = ? ORDER BY e.id DESC LIMIT ?`,
     [userId, limit],
   );
   return rows.map((r) => ({
     id: r.id, kind: r.kind, amount: fromUnits(toUnits(r.amount)), balanceAfter: fromUnits(toUnits(r.balance_after)), stars: r.stars, createdAt: r.created_at,
+    txHash: r.deposit_tx ?? r.withdrawal_tx ?? null,
   }));
 }
 

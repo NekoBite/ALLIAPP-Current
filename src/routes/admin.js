@@ -9,7 +9,8 @@ import { sweepOverview } from '../services/sweeps.js';
 import { audit } from '../services/audit.js';
 import { approveWithdrawals, rejectWithdrawal } from '../services/withdrawals.js';
 import { payoutStatus } from '../services/payouts.js';
-import { depositStatus } from '../services/deposits.js';
+import { depositStatus, creditDepositTx } from '../services/deposits.js';
+import { alliReport, memberAlli, onChainAlli } from '../services/alliReport.js';
 import { upline } from '../services/referral.js';
 import { post } from '../services/ledger.js';
 import { adjustRunCycles, bulkGiveRunCycles, MAX_BULK_MEMBERS, staffRunCycleHistory } from '../services/runcycles.js';
@@ -100,7 +101,7 @@ export default async function adminRoutes(app) {
               (SELECT COUNT(*) FROM deposits WHERE created_at >= ? AND created_at < ?) AS depositCount,
               (SELECT COALESCE(SUM(net_amount),0) FROM withdrawals WHERE status = 'sent' AND currency = 'USDT' AND sent_at >= ? AND sent_at < ?) AS withdrawalsPaid,
               (SELECT COUNT(*) FROM withdrawals WHERE status = 'sent' AND currency = 'USDT' AND sent_at >= ? AND sent_at < ?) AS withdrawalsPaidCount,
-              (SELECT COALESCE(SUM(fee),0) FROM withdrawals WHERE status = 'sent' AND sent_at >= ? AND sent_at < ?) AS withdrawalFees`;
+              (SELECT COALESCE(SUM(fee),0) FROM withdrawals WHERE status = 'sent' AND currency = 'USDT' AND sent_at >= ? AND sent_at < ?) AS withdrawalFees`;
     const [[period]] = await db.query(
       periodSql,
       // Every subquery filters on one [from, to) range, so repeat the pair once per subquery.
@@ -119,6 +120,8 @@ export default async function adminRoutes(app) {
     return {
       range: r.label, totals, period: { ...period, revenue: fromUnits(revenue), net: fromUnits(net) }, daily,
       payout: await payoutStatus(db), treasury: await currentTreasury(db), deposits: await depositStatus(db),
+      // ALLI across the system: deposited, withdrawn, held by members, swept (services/alliReport.js).
+      alli: await alliReport(db, r),
     };
   });
 
@@ -146,7 +149,7 @@ export default async function adminRoutes(app) {
     const [[{ total }]] = await db.query(`SELECT COUNT(*) AS total FROM users u WHERE ${where.join(' AND ')}`, args);
     const [rows] = await db.query(
       `SELECT u.id, u.email, u.username, u.membership_expires_at, u.run_cycles, u.created_at, u.suspended_at,
-              s.username AS sponsor, s.email AS sponsor_email, b.available AS balance,
+              s.username AS sponsor, s.email AS sponsor_email, b.available AS balance, u.alli_balance,
               (SELECT COUNT(*) FROM users d WHERE d.sponsor_id = u.id) AS directs
          FROM users u LEFT JOIN users s ON s.id = u.sponsor_id LEFT JOIN balances b ON b.user_id = u.id
         WHERE ${where.join(' AND ')} ORDER BY u.id DESC LIMIT ? OFFSET ?`,
@@ -159,7 +162,7 @@ export default async function adminRoutes(app) {
     const id = Number(req.params.id);
     const [[u]] = await db.query(
       `SELECT u.id, u.email, u.username, u.role, u.membership_expires_at, u.run_cycles, u.stars, u.shoe_tier, u.step_carry, u.alli_balance,
-              u.created_at, u.deposit_address,
+              u.created_at, u.deposit_address, u.wallet_address,
               u.suspended_at, u.suspended_reason, u.legacy, u.sponsor_source, b.available AS balance
          FROM users u LEFT JOIN balances b ON b.user_id = u.id WHERE u.id = ?`, [id],
     );
@@ -170,7 +173,7 @@ export default async function adminRoutes(app) {
        SELECT g AS generation, COUNT(*) AS members FROM t GROUP BY g ORDER BY g`, [id],
     );
     const [ledger] = await db.query('SELECT id, amount, kind, ref_type, ref_id, created_at FROM ledger_entries WHERE user_id = ? ORDER BY id DESC LIMIT 100', [id]);
-    const [withdrawals] = await db.query('SELECT id, to_address, amount, net_amount, status, tx_hash, created_at FROM withdrawals WHERE user_id = ? ORDER BY id DESC LIMIT 50', [id]);
+    const [withdrawals] = await db.query('SELECT id, currency, to_address, amount, net_amount, status, tx_hash, created_at FROM withdrawals WHERE user_id = ? ORDER BY id DESC LIMIT 50', [id]);
     const [[sums]] = await db.query(
       `SELECT (SELECT COALESCE(SUM(amount),0) FROM deposits WHERE user_id = ?) AS deposited,
               (SELECT COALESCE(SUM(amount),0) FROM commissions WHERE beneficiary_id = ?) AS commissionsEarned,
@@ -192,7 +195,20 @@ export default async function adminRoutes(app) {
     return {
       member: u, upline: await upline(db, id, 4), generations, totals: sums, ledger, withdrawals, runCycleEntries, starEntries,
       legacy: legacy ?? null, sponsorChanges, shoe,
+      // ALLI: totals by source and history, and what the member holds on chain (own wallet, deposit address).
+      alli: await memberAlli(db, id),
+      onChain: await onChainAlli(ctx.chainReader, { walletAddress: u.wallet_address, depositAddress: u.deposit_address }),
     };
+  });
+
+  // A deposit the watcher did not credit (for example ALLI sent before the watcher looked for ALLI), credited from its
+  // transaction hash: { txHash, confirm }. Without confirm it only shows what it would credit. Safe to repeat: a deposit
+  // is credited once per transaction and log, so the watcher skips it later.
+  app.post('/deposits/credit-tx', need('deposits.credit'), async (req) => {
+    if (!ctx.chainReader) throw Object.assign(new Error('BSC_RPC_URL is not set on the web server, so it cannot read the transaction.'), { statusCode: 409 });
+    const confirm = req.body?.confirm === true;
+    const r = await creditDepositTx({ db, provider: ctx.chainReader.provider, chain: cfg.chain, txHash: String(req.body?.txHash ?? '').trim(), confirm, actorId: req.user.id });
+    return { ...r, confirm };
   });
 
   app.post('/members/:id/suspend', need('members.manage'), async (req) => setSuspended(ctx, req.user, {
@@ -446,10 +462,11 @@ export default async function adminRoutes(app) {
          FROM withdrawals`,
     );
     const [[deposits]] = await db.query('SELECT COALESCE(SUM(amount),0) AS unswept, COUNT(*) AS n FROM deposits WHERE swept_at IS NULL');
+    const [[alliDeposits]] = await db.query('SELECT COALESCE(SUM(amount),0) AS unswept, COUNT(*) AS n FROM alli_deposits WHERE swept_at IS NULL');
     const { config } = await currentSettings(db);
     return {
       sweeps: await sweepOverview(db),
-      payout: await payoutStatus(db), queue, unsweptDeposits: deposits,
+      payout: await payoutStatus(db), queue, unsweptDeposits: deposits, unsweptAlliDeposits: alliDeposits,
       // The hot wallet (key on the server) and the watch-only treasury, as the worker last read them from the chain.
       wallets: await walletsStatus(db), transfers: await listTransfers(db),
       hotWalletAlertBnb: config.hotWalletAlertBnb, alliEnabled: !!cfg.chain.alliAddress,
