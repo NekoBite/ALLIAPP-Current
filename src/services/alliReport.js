@@ -64,3 +64,18 @@ export async function onChainAlli(reader, { walletAddress, depositAddress }) {
   const [w, d] = await Promise.all([reader.alliBalance(walletAddress), reader.alliBalance(depositAddress)]);
   return { available: w !== null || d !== null, wallet: w === null ? null : fromUnits(w), depositAddress: d === null ? null : fromUnits(d) };
 }
+
+/**
+ * Who deposited ALLI: the newest ALLI deposits with the member, the sending address, the transaction, and whether the
+ * ALLI has been swept into the hot wallet yet (and by which sweep).
+ */
+export async function recentAlliDeposits(db, limit = 100) {
+  const [rows] = await db.query(
+    `SELECT d.id, d.user_id, u.email, u.username, d.from_address, d.amount, d.tx_hash, d.block_number, d.created_at, d.swept_at,
+            d.sweep_id, s.sweep_tx_hash, s.status AS sweep_status
+       FROM alli_deposits d JOIN users u ON u.id = d.user_id LEFT JOIN sweeps s ON s.id = d.sweep_id
+      ORDER BY d.id DESC LIMIT ?`,
+    [Number(limit)],
+  );
+  return rows.map((r) => ({ ...r, amount: dec(r.amount) }));
+}

@@ -117,3 +117,26 @@ test('members: GET /api/me/alli-wallet gives the ALLI in their own wallet on cha
   delete t.ctx.chainReader;
   assert.deepEqual((await req('GET', '/api/me/alli-wallet', cookie)).json(), { available: false, walletAddress: u.wallet_address, wallet: null });
 });
+
+test('wallet page lists who deposited ALLI, and whether each deposit is swept into the hot wallet', async () => {
+  const id = await makeUser(t, { email: 'alli.who@x.com', username: 'alliwho' });
+  const sender = Wallet.createRandom().address;
+  const tx1 = hash();
+  const tx2 = hash();
+  await creditAlliDeposit(t.db, { userId: id, txHash: tx1, logIndex: 0, blockNumber: 10, from: sender, amount: toUnits('750') });
+  await creditAlliDeposit(t.db, { userId: id, txHash: tx2, logIndex: 0, blockNumber: 11, from: sender, amount: toUnits('250') });
+  await t.db.query("UPDATE alli_deposits SET swept_at = UTC_TIMESTAMP() WHERE tx_hash = ?", [tx1]);
+  await makeUser(t, { email: 'boss2@x.com', username: 'boss2' });
+  const { cookie } = await staffLogin(t, 'boss2@x.com');
+
+  const w = (await req('GET', '/api/admin/wallet', cookie)).json();
+  const mine = w.alliDeposits.filter((d) => d.email === 'alli.who@x.com');
+  assert.equal(mine.length, 2);
+  const [newest, oldest] = mine;
+  assert.equal(newest.tx_hash, tx2);
+  assert.equal(newest.amount, '250');
+  assert.equal(newest.from_address, sender);
+  assert.equal(newest.swept_at, null, 'not swept yet');
+  assert.equal(oldest.amount, '750');
+  assert.ok(oldest.swept_at, 'swept');
+});

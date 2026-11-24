@@ -10,7 +10,7 @@ import { audit } from '../services/audit.js';
 import { approveWithdrawals, rejectWithdrawal } from '../services/withdrawals.js';
 import { payoutStatus } from '../services/payouts.js';
 import { depositStatus, creditDepositTx } from '../services/deposits.js';
-import { alliReport, memberAlli, onChainAlli } from '../services/alliReport.js';
+import { alliReport, memberAlli, onChainAlli, recentAlliDeposits } from '../services/alliReport.js';
 import { upline } from '../services/referral.js';
 import { post } from '../services/ledger.js';
 import { adjustRunCycles, bulkGiveRunCycles, MAX_BULK_MEMBERS, staffRunCycleHistory } from '../services/runcycles.js';
@@ -465,7 +465,7 @@ export default async function adminRoutes(app) {
     const [[alliDeposits]] = await db.query('SELECT COALESCE(SUM(amount),0) AS unswept, COUNT(*) AS n FROM alli_deposits WHERE swept_at IS NULL');
     const { config } = await currentSettings(db);
     return {
-      sweeps: await sweepOverview(db),
+      sweeps: await sweepOverview(db), alliDeposits: await recentAlliDeposits(db),
       payout: await payoutStatus(db), queue, unsweptDeposits: deposits, unsweptAlliDeposits: alliDeposits,
       // The hot wallet (key on the server) and the watch-only treasury, as the worker last read them from the chain.
       wallets: await walletsStatus(db), transfers: await listTransfers(db),

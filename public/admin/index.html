@@ -1482,6 +1482,14 @@ async function pageWallet(el) {
           <td>${txLink(r.sweep_tx_hash || r.gas_tx_hash)}</td>
           <td><span class="pill ${(SWEEP[r.status] || [])[1] || 'p-grey'}">${esc((SWEEP[r.status] || [r.status])[0])}</span>${r.error ? `<br><span class="note">${esc(r.error)}</span>` : ''}</td></tr>`).join('')}
       </tbody></table></div>` : '<p class="note" style="margin-top:12px">No sweeps yet.</p>'}
+    </div>
+
+    <div class="card" style="margin-top:14px"><h3>ALLI deposits <small>who sent ALLI to their deposit address, newest 100</small></h3>
+      <p class="note">Each row is ALLI a member sent to their own deposit address and was credited. It is then swept into the hot wallet, so the hot wallet's ALLI includes it. Staff can credit a missed one from the Dashboard.</p>
+      ${w.alliDeposits && w.alliDeposits.length ? `<div class="table-wrap" style="margin-top:12px"><table><thead><tr><th>Date</th><th>Member</th><th>Sent from</th><th class="num">ALLI</th><th>Deposit tx</th><th>Hot wallet</th></tr></thead><tbody>
+        ${w.alliDeposits.map((d) => `<tr><td>${dt(d.created_at)}</td><td class="mono">${esc(d.email)}${d.username ? `<br><span class="note">@${esc(d.username)}</span>` : ''}</td><td>${addrLink(d.from_address)}</td><td class="num">${num(d.amount, 4)}</td><td>${txLink(d.tx_hash)}</td>
+          <td>${d.swept_at ? `<span class="pill p-green">Swept</span> <span class="note">${dt(d.swept_at)}</span>${d.sweep_tx_hash ? `<br>${txLink(d.sweep_tx_hash)}` : ''}` : '<span class="pill p-amber">Waiting to be swept</span>'}</td></tr>`).join('')}
+      </tbody></table></div>` : '<p class="note" style="margin-top:12px">No ALLI deposits yet.</p>'}
     </div>`;
 
   const reload = () => pageWallet(el).catch(fail);
