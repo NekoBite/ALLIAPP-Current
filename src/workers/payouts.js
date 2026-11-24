@@ -13,7 +13,7 @@ import { createMailer } from '../lib/mailer.js';
 import { createPayoutWallet } from '../lib/payout.js';
 import { createSweepChain, seedMatchesXpub } from '../lib/sweep.js';
 import { processNextPayout } from '../services/payouts.js';
-import { processNextSweep } from '../services/sweeps.js';
+import { processNextSweep, takeSweepRequest } from '../services/sweeps.js';
 import { processNextTransfer, recordWallets } from '../services/hotwallet.js';
 import { toUnits } from '../lib/money.js';
 
@@ -86,6 +86,8 @@ async function loop() {
           nextWalletsLook = Math.min(nextWalletsLook, Date.now() + 5_000);
         }
       }
+      // The back office's "Sweep now" button: look at once instead of waiting for the next poll.
+      if (sweeper && await takeSweepRequest(db)) { nextSweepLook = 0; console.log('sweep requested from the back office'); }
       // Sweep when no withdrawal needs the hot wallet. Sweeping also brings the USDT and ALLI that withdrawals are paid from.
       if (sweeper && ['idle', 'insufficient', 'waiting_sweep'].includes(r.action)) {
         const busy = await db.query("SELECT 1 FROM sweeps WHERE status IN ('ready','funding','sweeping') LIMIT 1").then(([x]) => x.length > 0);

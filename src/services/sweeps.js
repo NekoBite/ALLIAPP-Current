@@ -25,6 +25,22 @@ export async function sweepStatus(db) {
   return row ? JSON.parse(row.value) : null;
 }
 
+const REQUEST_KEY = 'sweep.request';
+
+/** Staff ask the sweeper to look now instead of waiting for its next poll. The worker (a separate process) takes it. */
+export async function requestSweep(db) {
+  await db.query(
+    'INSERT INTO worker_state (name, value) VALUES (?, ?) ON DUPLICATE KEY UPDATE value = VALUES(value)',
+    [REQUEST_KEY, new Date().toISOString()],
+  );
+}
+
+/** For the worker: true once per request (the request is cleared as it is taken). */
+export async function takeSweepRequest(db) {
+  const [res] = await db.query('DELETE FROM worker_state WHERE name = ?', [REQUEST_KEY]);
+  return res.affectedRows > 0;
+}
+
 /** The deposits table behind each sweepable token. */
 const DEPOSITS_TABLE = { USDT: 'deposits', ALLI: 'alli_deposits' };
 

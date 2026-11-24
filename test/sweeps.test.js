@@ -340,3 +340,12 @@ test('the first treasury address from the back office: superadmin only, typed tw
   assert.ok(await t.db.query("SELECT id FROM audit_log WHERE action = 'treasury.initial'").then(([r]) => r.length));
   assert.ok(t.sent.some((m) => /treasury address set/.test(m.subject) && m.text.includes(addr)));
 });
+
+test('Sweep now: a superadmin leaves a request the worker takes once', async () => {
+  const { requestSweep, takeSweepRequest } = await import('../src/services/sweeps.js');
+  assert.equal(await takeSweepRequest(t.db), false, 'nothing requested yet');
+  await requestSweep(t.db);
+  await requestSweep(t.db); // asking twice is one request
+  assert.equal(await takeSweepRequest(t.db), true);
+  assert.equal(await takeSweepRequest(t.db), false, 'taken once');
+});
