@@ -321,3 +321,59 @@ export async function creditDepositTx({ db, provider, chain, txHash, confirm = f
   }
   return { blockNumber: Number(receipt.blockNumber), confirmations, transfers };
 }
+
+/**
+ * Finds ALLI that was sent to member deposit addresses in blocks `fromBlock`..`toBlock` and was never recorded (for
+ * example ALLI sent before the watcher looked for ALLI, whose blocks it had already passed). Credits each one to the
+ * member the same way the watcher does (one row per transaction and log index, so nothing is credited twice and it is
+ * safe to re-run), but only with `confirm`; without it, it only reports. The watcher's own cursor is not touched.
+ * Returns { from, to, found: [{ userId, email, from, amount, txHash, blockNumber, alreadyCredited, credited }] }.
+ */
+export async function backfillAlliDeposits({ db, provider, chain, fromBlock, toBlock = null, confirm = false, log = console }) {
+  if (!chain.alliAddress) throw new Error('No ALLI contract is set (ALLI_ADDRESS).');
+  const head = await provider.getBlockNumber();
+  const safeHead = head - chain.confirmations;
+  const to = Math.min(toBlock ?? safeHead, safeHead);
+  const [users] = await db.query('SELECT id, email, deposit_address FROM users WHERE deposit_address IS NOT NULL');
+  const byAddress = new Map(users.map((u) => [u.deposit_address, u]));
+  const addrTopics = users.map((u) => zeroPadValue(u.deposit_address, 32));
+  const found = [];
+  let chunk = Math.max(1, chain.blockChunk);
+  let start = fromBlock;
+  while (start <= to) {
+    const end = Math.min(start + chunk - 1, to);
+    try {
+      for (let i = 0; i < addrTopics.length; i += ADDRESS_BATCH) {
+        const logs = await provider.getLogs({
+          address: chain.alliAddress, fromBlock: start, toBlock: end,
+          topics: [TRANSFER_TOPIC, null, addrTopics.slice(i, i + ADDRESS_BATCH)],
+        });
+        for (const lg of logs) {
+          const user = byAddress.get(topicToAddress(lg.topics[2]));
+          if (!user) continue;
+          const logIndex = lg.index ?? lg.logIndex;
+          const amount = BigInt(lg.data);
+          const [[had]] = await db.query('SELECT id FROM alli_deposits WHERE tx_hash = ? AND log_index = ?', [lg.transactionHash.toLowerCase(), logIndex]);
+          const row = {
+            userId: Number(user.id), email: user.email, from: topicToAddress(lg.topics[1]), amount: fromUnits(amount),
+            txHash: lg.transactionHash, blockNumber: lg.blockNumber, alreadyCredited: !!had, credited: false,
+          };
+          if (confirm && !had) {
+            row.credited = await creditAlliDeposit(db, { userId: row.userId, txHash: lg.transactionHash, logIndex, blockNumber: lg.blockNumber, from: row.from, amount });
+          }
+          found.push(row);
+        }
+      }
+    } catch (err) {
+      if (!isRangeLimitError(err) || chunk <= 1) throw err;
+      chunk = Math.max(1, Math.floor(chunk / 2));
+      log.warn?.({ chunk }, 'the RPC refused the block range; scanning in smaller ranges');
+      continue;
+    }
+    start = end + 1;
+  }
+  if (confirm && found.some((f) => f.credited)) {
+    await audit(db, { actorId: null, action: 'deposits.backfill_alli', details: { fromBlock, toBlock: to, credited: found.filter((f) => f.credited).map((f) => ({ userId: f.userId, amount: f.amount, txHash: f.txHash })) } });
+  }
+  return { from: fromBlock, to, found };
+}
