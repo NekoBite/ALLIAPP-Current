@@ -69,7 +69,7 @@
       <h2>How it works</h2>
       <p class="sub">Four simple steps from sign-up to your first reward.</p>
       <div class="cards c4">
-        <div class="card"><span class="step-n">01</span><span class="ico"><svg viewBox="0 0 24 24"><path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><line x1="19" x2="19" y1="8" y2="14"/><line x1="22" x2="16" y1="11" y2="11"/></svg></span><h3>Sign up free</h3><p id="how-1">Create an account with your email. We generate your wallet address automatically.</p></div>
+        <div class="card"><span class="step-n">01</span><span class="ico"><svg viewBox="0 0 24 24"><path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><line x1="19" x2="19" y1="8" y2="14"/><line x1="22" x2="16" y1="11" y2="11"/></svg></span><h3>Sign up free</h3><p id="how-1">Create an account with your email. Your deposit address is ready at once.</p></div>
         <div class="card"><span class="step-n">02</span><span class="ico"><svg viewBox="0 0 24 24"><path d="M12 17V3"/><path d="m6 11 6 6 6-6"/><path d="M19 21H5"/></svg></span><h3>Deposit USDT</h3><p>Send USDT (BEP-20) to your address. It appears in your balance after confirmation.</p></div>
         <div class="card"><span class="step-n">03</span><span class="ico"><svg viewBox="0 0 24 24"><path d="M4 14a1 1 0 0 1-.78-1.63l9.9-10.2a.5.5 0 0 1 .86.46l-1.92 6.02A1 1 0 0 0 13 10h7a1 1 0 0 1 .78 1.63l-9.9 10.2a.5.5 0 0 1-.86-.46l1.92-6.02A1 1 0 0 0 11 14z"/></svg></span><h3>Activate membership</h3><p id="how-3">Activate your membership from your balance to unlock run cycles and team commission.</p></div>
         <div class="card"><span class="step-n">04</span><span class="ico"><svg viewBox="0 0 24 24"><path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M22 21v-2a4 4 0 0 0-3-3.87"/><path d="M16 3.13a4 4 0 0 1 0 7.75"/></svg></span><h3>Invite &amp; earn more</h3><p id="how-4">Build a team and earn commission every time a member in your team activates.</p></div>
@@ -139,7 +139,7 @@
     <section class="block" style="padding-top:8px">
       <div class="cta-end">
         <h2>Ready to <span class="grad">Move, Glow &amp; Earn?</span></h2>
-        <p class="muted" style="margin:10px 0 20px">Join with your email and get your wallet address in seconds.</p>
+        <p class="muted" style="margin:10px 0 20px">Join with your email. It takes a minute.</p>
         <a class="btn primary" href="#signup">Create free account</a>
       </div>
     </section>
@@ -173,7 +173,7 @@
     <div class="eyebrow">Welcome to ALLI</div>
     <h2 class="display">Walk. <span class="grad">Grow. Earn.</span></h2>
     <p class="sub">Walk 6,000 GPS-verified steps a day, grow a tree, and earn ALLI on BNB Smart Chain.</p>
-    <div class="free">Free wallet on sign-up</div>
+    <div class="free">Free to sign up</div>
     <div class="invite" id="ref-card" hidden>Invited by <b id="ref-name"></b></div>
     <form id="f-email" novalidate>
       <label class="mlabel" for="email">Sign in with email</label>
@@ -294,7 +294,6 @@
     <h2>Account</h2>
     <div class="row"><span>Username</span><b id="p-username">—</b></div>
     <div class="row"><span>Email</span><b class="mono" id="p-email">—</b></div>
-    <div class="row"><span>Wallet</span><b class="mono" id="p-wallet">—</b></div>
     <div class="row"><span>Joined</span><b id="p-joined">—</b></div>
     <div class="row"><span>Invited by</span><b id="p-sponsor">—</b></div>
     <div class="row"><span>Membership</span><span id="p-membership"></span></div>
@@ -473,7 +472,7 @@ async function fillLanding() {
   const freeText = `${free} free run cycle${free === 1 ? '' : 's'}`;
   $('free-run').hidden = !free;
   $('free-run').textContent = free ? `Get ${freeText} when you sign up.` : '';
-  if (free) $('how-1').textContent = `Create an account with your email and get ${freeText}. We generate your wallet address automatically.`;
+  if (free) $('how-1').textContent = `Create an account with your email and get ${freeText}. Your deposit address is ready at once.`;
   $('how-3').textContent = `Pay ${fmt(p.membershipPrice)} USDT from your balance to unlock ${p.membershipDays} days of membership and ${p.runCyclesPerMembership} run cycles.`;
   const lv = p.commissionLevels;
   const total = lv.length;
@@ -491,7 +490,8 @@ async function fillLanding() {
 
 // ---------------------------- sign in / up ----------------------------
 // One email field decides the road: a member with a password gets the password screen, everyone else is emailed a
-// code. After a code: choose a password (can be skipped), then a username, then the wallet screen (first time only).
+// code. After a code: choose a password (can be skipped), then a username. (The wallet screen below is retired: /api/me
+// always says onboarded, so showWallet is never called.)
 let email = '';
 let flow = 'signin'; // 'signin' = emailed code for sign-up or a member without a password; 'reset' = "Forget Password?"
 const GOOGLE_MSG = {
@@ -850,7 +850,6 @@ async function loadAccount() {
   $('nav-who').textContent = me.username || me.email;
   try { localStorage.removeItem('ref'); } catch {}
   if (!me.username) { show('v-username'); $('username').focus(); return; }
-  if (!me.onboarded) { showWallet(); return; }
   $('hello-name').textContent = me.username;
 
   $('balance').textContent = fmt(me.balance);
@@ -874,7 +873,6 @@ async function loadAccount() {
   $('b-buy').textContent = `${me.membership.active ? 'Extend' : 'Buy'} membership · ${fmt(me.membershipPrice)} USDT`;
   $('deposit').textContent = me.depositAddress || 'Not available yet';
   $('reflink').textContent = me.referralLink;
-  if (me.walletAddress && !$('w-to').value) $('w-to').value = me.walletAddress;
 
   xr = me.extraRuns;
   $('xr-card').hidden = !(xr.onSale && me.membership.active);
@@ -952,7 +950,6 @@ function showProfile() {
   if (!m) return load();
   $('p-username').textContent = m.username || '—';
   $('p-email').textContent = m.email;
-  $('p-wallet').textContent = m.walletAddress || '—';
   $('p-joined').textContent = m.joinedAt ? new Date(m.joinedAt).toLocaleDateString() : '—';
   $('p-sponsor').textContent = m.sponsor || 'Direct sign-up';
   $('p-membership').innerHTML = m.membership.active ? '<span class="pill on">Active</span>' : '<span class="pill off">Inactive</span>';

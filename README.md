@@ -2,7 +2,7 @@
 
 Backend and web UI for ALLI Run memberships. It covers:
 
-- onboarding and sign-in: one email field, then a password or an emailed 6-digit code; Google sign-in; a wallet the member holds the keys to
+- onboarding and sign-in: one email field, then a password or an emailed 6-digit code; Google sign-in (no wallet is made at sign-up: members deposit to their deposit address)
 - usernames
 - the referral tree
 - custodial USDT balances on BNB Chain
@@ -14,7 +14,7 @@ Admin settings are versioned and audited. The treasury address is protected.
 
 | Area | Status |
 |---|---|
-| Onboarding and sign-in (design: Figma "01 Onboarding & Sign In"). One email field decides the road: a member with a password goes to the password screen, everyone else is emailed a 6-digit code (six boxes, paste fills all six, "Resend in 0:42" countdown). After a code: choose a password (**Skip** allowed; it is offered again at the next code sign-in, and can be set in Profile), then a username, then the **"Your wallet is ready"** screen, shown once. "Forget Password?" emails a code and then asks for a new password. No password rules and no limit on wrong passwords in this phase. **Continue with Google** (see below). Member profile page (account details, wallet, change password) | Done |
+| Onboarding and sign-in (design: Figma "01 Onboarding & Sign In"). One email field decides the road: a member with a password goes to the password screen, everyone else is emailed a 6-digit code (six boxes, paste fills all six, "Resend in 0:42" countdown). After a code: choose a password (**Skip** allowed; it is offered again at the next code sign-in, and can be set in Profile), then a username. **No wallet is made at sign-up** (see **No wallet at sign-up**). "Forget Password?" emails a code and then asks for a new password. No password rules and no limit on wrong passwords in this phase. **Continue with Google** (see below). Member profile page (account details, change password) | Done |
 | Referral links `/r/<username>`; sponsor set at sign-up. **No invite link: the default sponsor** (Settings → Default sponsor, e.g. Khomsan) | Done |
 | Team tree for members: `GET /api/me/downline` gives each member an opaque `key` and the `parent` key of the member they joined under (`null` = under you), for the app's genealogy chart. No internal ids or emails | Done |
 | Usernames: self-chosen, unique ignoring case, set once | Done |
@@ -406,13 +406,13 @@ designed app screens in the browser and every screen the app gains reaches the s
 | `/classic` | The previous single-page member site (`public/classic.html`), kept for now as a fallback |
 | `/admin/` | The back office, unchanged |
 
-- **What is live in the app:** sign-in (code, password, Google), the wallet-ready screen, the USDT
+- **What is live in the app:** sign-in (code, password, Google), the USDT
   balance, deposits, memberships, extra run cycles, withdrawals, username, password, the team and
   commission, and **runs that pay a star per 200 steps** with the live star counter, plus the
   star → ALLI swap and the ALLI balance (see **Runs and step rewards**). Steps are counted in the
   browser from the phone's motion sensor.
-- **Coming soon in the app:** Garden, Market, quests, the on-chain token wallet, NFT shoes, the
-  card. Their screens are shown blurred behind a "Coming soon" cover, with nothing tappable.
+- **Coming soon in the app:** Garden, Market, quests, NFT shoes, the card. (The on-chain token
+  wallet is not on the live site at all: see **No wallet at sign-up**.) Their screens are shown blurred behind a "Coming soon" cover, with nothing tappable.
 - **Updating it:** `web/` is build output, committed so the server never needs the app's toolchain.
   On a development machine, with alli-app checked out next to this repo:
 
@@ -433,8 +433,15 @@ colours and fonts in the variables at the top of `theme.css` to re-skin everythi
 - **Public landing page** (signed out): hero, how it works, membership, referral levels, token,
   FAQ. The price, days, run cycles, commission levels and extra-run price are **read live from the
   settings** (`GET /api/public/info`), so the page can't advertise numbers the system doesn't pay.
-- **Onboarding / sign-in** follows the Figma frames: email, code, choose password, enter password, username, wallet ready, with an "Invited by" banner on invite links. Facebook and X buttons from the frames are not built.
-- **The wallet** is made in the member's browser (ethers, served from `/vendor/ethers/`). The recovery phrase and private key are shown to the member once and **never sent to the server**; only the public address is saved (`POST /api/me/wallet-ready`), and it pre-fills the withdrawal form. We cannot recover it for them.
+- **Onboarding / sign-in** follows the Figma frames: email, code, choose password, enter password, username (no "wallet ready": see below), with an "Invited by" banner on invite links. Facebook and X buttons from the frames are not built.
+- **No wallet at sign-up.** Until November 2026 the site made a wallet in the member's browser at sign-up and
+  showed its recovery phrase and private key once ("Your wallet is ready"); only the address was saved
+  (`users.wallet_address`). The site had no way to use that wallet, nothing credited tokens sent to it, and a member
+  who sent ALLI to it without keeping the phrase lost it: no one, including us, can move it. The screen is gone (app
+  and `/classic`); `GET /api/me` always says `onboarded: true`. `POST /api/me/wallet-ready` still accepts an address
+  from an app build left open in a browser. Members who already have a `wallet_address` keep it on record (the back
+  office shows it and its on-chain ALLI, for support); the app no longer shows it or fills it into withdrawals.
+  Deposits go to the member's **deposit address**, which the Wallet tab's "Your wallet" row shows and copies.
 - **The signed-in dashboard** keeps all existing features in the new style.
 - **Colours and logo:** the palette is the ALLI green (emerald to lime, on a dark green-black
   background), set in the variables at the top of `theme.css`; the back office uses the same green.

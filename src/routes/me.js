@@ -46,8 +46,10 @@ export default async function meRoutes(app) {
       hasPassword: !!u.password_hash,
       needsPassword: !u.password_hash,
       walletAddress: u.wallet_address,
-      // The "wallet is ready" screen is for members, once, after the first sign-in. Staff never see it.
-      onboarded: !!u.onboarded_at || STAFF_ROLES.includes(u.role),
+      // Always true: no wallet is made at sign-up any more, so there is no "wallet is ready" screen to send anyone to.
+      // Members used to get a wallet made in their browser, with its recovery phrase shown once; tokens sent to it
+      // were never credited, and without the phrase no one could move them. Kept for app builds still in browsers.
+      onboarded: true,
       // The "Were you an AURA RUN member?" step, shown once (GET /api/me/legacy has the details).
       legacyPrompt: !u.legacy_prompted_at && !u.legacy && !STAFF_ROLES.includes(u.role),
       legacy: !!u.legacy,
@@ -160,8 +162,8 @@ export default async function meRoutes(app) {
 
   app.post('/withdrawals/:id/cancel', async (req) => cancelWithdrawal(ctx, { userId: req.user.id, id: Number(req.params.id) }));
 
-  // The member's own wallet. The keys are made in their browser and shown to them once; only the public
-  // address comes here. Saving it also ends onboarding, so the "wallet is ready" screen is shown once.
+  // The member's own wallet, from the retired "wallet is ready" screen (an app build still open in a browser may send
+  // it). The keys were made in their browser and shown to them once; only the public address comes here.
   app.post('/wallet-ready', async (req) => {
     const address = req.body?.address;
     if (typeof address !== 'string' || !isAddress(address)) throw new ValidationError('That is not a valid wallet address');
