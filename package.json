@@ -17,6 +17,7 @@
     "set-default-sponsor": "node scripts/set-default-sponsor.js",
     "set-initial-treasury": "node scripts/set-initial-treasury.js",
     "credit-deposit": "node scripts/credit-deposit.js",
+    "backfill-alli": "node scripts/backfill-alli-deposits.js",
     "test": "node --test --test-concurrency=1 test/*.test.js",
     "testnet": "node scripts/testnet.js",
     "hot-wallet": "node scripts/hot-wallet.js",

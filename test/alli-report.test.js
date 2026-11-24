@@ -2,7 +2,7 @@ import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { Wallet, zeroPadValue, toBeHex } from 'ethers';
 import { setup, makeUser, login, staffLogin } from './helpers.js';
-import { creditAlliDeposit, TRANSFER_TOPIC } from '../src/services/deposits.js';
+import { creditAlliDeposit, backfillAlliDeposits, TRANSFER_TOPIC } from '../src/services/deposits.js';
 import { toUnits } from '../src/lib/money.js';
 
 let t;
@@ -139,4 +139,32 @@ test('wallet page lists who deposited ALLI, and whether each deposit is swept in
   assert.equal(newest.swept_at, null, 'not swept yet');
   assert.equal(oldest.amount, '750');
   assert.ok(oldest.swept_at, 'swept');
+});
+
+test('backfill finds ALLI sent before the watcher looked for ALLI: dry run changes nothing, confirm credits once', async () => {
+  const id = await makeUser(t, { email: 'alli.old@x.com', username: 'allinold' });
+  const [[u]] = await t.db.query('SELECT deposit_address FROM users WHERE id = ?', [id]);
+  const sender = Wallet.createRandom().address;
+  const ALLI = Wallet.createRandom().address;
+  const txHash = hash();
+  const lg = {
+    address: ALLI, topics: [TRANSFER_TOPIC, zeroPadValue(sender, 32), zeroPadValue(u.deposit_address, 32)],
+    data: toBeHex(toUnits('1234'), 32), transactionHash: txHash, index: 3, blockNumber: 50,
+  };
+  const provider = { getBlockNumber: async () => 100, getLogs: async ({ fromBlock, toBlock }) => (fromBlock <= 50 && toBlock >= 50 ? [lg] : []) };
+  const chain = { alliAddress: ALLI, confirmations: 3, blockChunk: 1000 };
+  const before = async () => Number((await t.db.query('SELECT alli_balance FROM users WHERE id = ?', [id]))[0][0].alli_balance);
+
+  const dry = await backfillAlliDeposits({ db: t.db, provider, chain, fromBlock: 1 });
+  assert.equal(dry.found.length, 1);
+  assert.equal(dry.found[0].amount, '1234');
+  assert.equal(await before(), 0);
+
+  const done = await backfillAlliDeposits({ db: t.db, provider, chain, fromBlock: 1, confirm: true });
+  assert.equal(done.found[0].credited, true);
+  assert.equal(await before(), 1234);
+
+  const again = await backfillAlliDeposits({ db: t.db, provider, chain, fromBlock: 1, confirm: true });
+  assert.equal(again.found[0].alreadyCredited, true);
+  assert.equal(await before(), 1234, 'not credited twice');
 });
