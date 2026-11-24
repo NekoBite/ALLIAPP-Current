@@ -163,7 +163,8 @@ test('correcting a purchase refuses to take back money already spent, and a chan
       const ledgerId = await post(conn, { userId: ids.g2, amount: toUnits('5'), kind: 'commission', refType: 'purchase', refId: r.purchaseId });
       await conn.query("INSERT INTO commissions (purchase_id, beneficiary_id, generation, amount, rule, rolled_from_id, ledger_entry_id) VALUES (?, ?, 1, 5, 'percent:20', ?, ?)", [r.purchaseId, ids.g2, ids.g1, ledgerId]);
     });
-    await t.db.query('UPDATE balances SET available = 1 WHERE user_id = ?', [ids.g2]);
+    // They spend most of it (through the ledger, so balances still match it): 7.5 - 6 = 1.5, less than the 2.5 to take back.
+    await withTx(t.db, (conn) => post(conn, { userId: ids.g2, amount: -toUnits('6'), kind: 'withdrawal', refType: 'withdrawal', refId: 0 }));
     await assert.rejects(() => fixPurchaseCommissions(t.db, { purchaseId: r.purchaseId, confirm: true }), /already spent/);
     const [[left]] = await t.db.query('SELECT COUNT(*) AS n FROM commissions WHERE purchase_id = ?', [r.purchaseId]);
     assert.equal(Number(left.n), 4, 'nothing was changed');
