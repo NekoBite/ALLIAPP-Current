@@ -5,7 +5,7 @@ import {
 } from '../services/treasury.js';
 import { requestTransfer, cancelTransfer, listTransfers, walletsStatus } from '../services/hotwallet.js';
 import { previewBroadcast, sendBroadcast, listBroadcasts } from '../services/notify.js';
-import { sweepOverview } from '../services/sweeps.js';
+import { sweepOverview, requestSweep } from '../services/sweeps.js';
 import { audit } from '../services/audit.js';
 import { approveWithdrawals, rejectWithdrawal } from '../services/withdrawals.js';
 import { payoutStatus } from '../services/payouts.js';
@@ -473,6 +473,12 @@ export default async function adminRoutes(app) {
       treasury: await currentTreasury(db), pendingTreasury: await pendingTreasuryChanges(db),
       treasuryDelayHours: cfg.treasuryChangeDelayHours, usdtAddress: cfg.chain.usdtAddress, chainId: cfg.chain.chainId,
     };
+  });
+  // Ask the sweeper to sweep deposits now (the worker picks it up within seconds; it does the same as its timer).
+  app.post('/sweeps/run', need('superadmin'), async (req) => {
+    await requestSweep(db);
+    await audit(db, { actorId: req.user.id, ip: req.ip, action: 'sweeps.run_now', details: {} });
+    return { ok: true };
   });
   // Move funds from the hot wallet to the treasury: superadmin, recent sign-in; always to the current treasury.
   app.post('/hot-wallet/transfers', need('superadmin'), async (req) => requestTransfer(ctx, req.user, {

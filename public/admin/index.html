@@ -1469,14 +1469,19 @@ async function pageWallet(el) {
       </tbody></table></div>` : ''}
     </div>
 
-    <div class="card" style="margin-top:14px"><h3>Settlement / Sweep history</h3>
+    <div class="card" style="margin-top:14px"><h3 style="display:flex;align-items:center;gap:10px">Settlement / Sweep history${isSuper() ? '<button id="w-sweep" style="margin-left:auto" title="Ask the worker to sweep deposits into the hot wallet now">Sweep now</button>' : ''}</h3>
       <p class="note">USDT and ALLI that members deposit land in their own deposit addresses and are credited to them. The worker then sends each address just enough BNB for gas from the hot wallet, and moves its USDT, then its ALLI, into the hot wallet. Members' balances do not change. Sweeping needs the deposit seed (<span class="mono">DEPOSIT_MNEMONIC</span>) in .env.payout.</p>
       <div class="grid g4">
-        <div class="card stat"><div class="label">Waiting to be swept</div><div class="value">${usdt(w.unsweptDeposits.unswept)} USDT</div><div class="sub">${w.unsweptDeposits.n} deposits${w.unsweptAlliDeposits ? ` · ${num(w.unsweptAlliDeposits.unswept, 2)} ALLI (${w.unsweptAlliDeposits.n})` : ''}</div></div>
-        <div class="card stat good"><div class="label">Swept so far</div><div class="value">${usdt(sw.totals.swept)} USDT</div><div class="sub">${num(sw.totals.sweptCount, 0)} sweeps · ${num(sw.totals.alliSwept, 2)} ALLI (${num(sw.totals.alliSweptCount, 0)})</div></div>
-        <div class="card stat"><div class="label">Gas sent for sweeps</div><div class="value">${num(sw.totals.gas, 6)}</div><div class="sub">BNB from the hot wallet</div></div>
+        <div class="card stat"><div class="label">USDT waiting to be swept</div><div class="value">${usdt(w.unsweptDeposits.unswept)} USDT</div><div class="sub">${w.unsweptDeposits.n} deposits</div></div>
+        <div class="card stat good"><div class="label">USDT swept so far</div><div class="value">${usdt(sw.totals.swept)} USDT</div><div class="sub">${num(sw.totals.sweptCount, 0)} sweeps</div></div>
+        <div class="card stat"><div class="label">Gas sent for USDT sweeps</div><div class="value">${num(sw.totals.gasUsdt, 6)}</div><div class="sub">BNB from the hot wallet</div></div>
         <div class="card stat ${Number(sw.totals.failed) ? 'bad' : ''}"><div class="label">Sweeper</div><div class="sub" style="color:var(--text);font-size:13px">${esc(sw.status?.message || 'not running yet')}</div><div class="sub">${num(sw.totals.active, 0)} in progress · ${num(sw.totals.failed, 0)} need staff</div></div>
       </div>
+      ${w.alliEnabled ? `<div class="grid g4" style="margin-top:12px">
+        <div class="card stat"><div class="label">ALLI waiting to be swept</div><div class="value">${num(w.unsweptAlliDeposits.unswept, 2)} ALLI</div><div class="sub">${w.unsweptAlliDeposits.n} deposits</div></div>
+        <div class="card stat good"><div class="label">ALLI swept so far</div><div class="value">${num(sw.totals.alliSwept, 2)} ALLI</div><div class="sub">${num(sw.totals.alliSweptCount, 0)} sweeps</div></div>
+        <div class="card stat"><div class="label">Gas sent for ALLI sweeps</div><div class="value">${num(sw.totals.gasAlli, 6)}</div><div class="sub">BNB from the hot wallet</div></div>
+      </div>` : ''}
       ${sw.rows.length ? `<div class="table-wrap" style="margin-top:12px"><table><thead><tr><th>Date</th><th>User</th><th>Deposit address</th><th class="num">Amount</th><th class="num">Gas (BNB)</th><th>Sweep tx</th><th>Swept</th></tr></thead><tbody>
         ${sw.rows.map((r) => `<tr><td>${dt(r.swept_at || r.created_at)}</td><td class="mono">${esc(r.email)}</td><td>${addrLink(r.deposit_address)}</td><td class="num">${r.currency === 'ALLI' ? `${num(r.amount, 4)} ALLI` : `${usdt(r.amount)} USDT`}</td><td class="num">${num(r.gas_total, 6)}</td>
           <td>${txLink(r.sweep_tx_hash || r.gas_tx_hash)}</td>
@@ -1494,6 +1499,10 @@ async function pageWallet(el) {
 
   const reload = () => pageWallet(el).catch(fail);
   $('#w-ref', el).onclick = reload;
+  const sweepBtn = $('#w-sweep', el);
+  if (sweepBtn) sweepBtn.onclick = () => api('/admin/sweeps/run', { method: 'POST' })
+    .then(() => { toast('Sweep requested. The worker starts within about 10 seconds; the Sweeper box shows what it does.'); setTimeout(reload, 12000); })
+    .catch(fail);
   el.querySelectorAll('[data-copy]').forEach((b) => b.onclick = () => navigator.clipboard.writeText(b.dataset.copy).then(() => toast('Address copied')).catch(() => toast('Could not copy', true)));
   el.querySelectorAll('[data-cancel]').forEach((b) => b.onclick = () => api(`/admin/treasury/${b.dataset.cancel}/cancel`, { method: 'POST' }).then(() => { toast('Treasury change cancelled'); reload(); }).catch(fail));
   el.querySelectorAll('[data-move-cancel]').forEach((b) => b.onclick = () => api(`/admin/hot-wallet/transfers/${b.dataset.moveCancel}/cancel`, { method: 'POST' }).then(() => { toast('Move cancelled'); reload(); }).catch(fail));
