@@ -273,7 +273,10 @@ export async function sweepOverview(db) {
             COUNT(CASE WHEN status = 'swept' AND currency = 'USDT' THEN 1 END) AS sweptCount,
             COALESCE(SUM(CASE WHEN status = 'swept' AND currency = 'ALLI' THEN amount END),0) AS alliSwept,
             COUNT(CASE WHEN status = 'swept' AND currency = 'ALLI' THEN 1 END) AS alliSweptCount,
-            COALESCE(SUM(gas_total),0) AS gas, COUNT(CASE WHEN status = 'failed' THEN 1 END) AS failed,
+            COALESCE(SUM(gas_total),0) AS gas,
+            COALESCE(SUM(CASE WHEN currency = 'USDT' THEN gas_total END),0) AS gasUsdt,
+            COALESCE(SUM(CASE WHEN currency = 'ALLI' THEN gas_total END),0) AS gasAlli,
+            COUNT(CASE WHEN status = 'failed' THEN 1 END) AS failed,
             COUNT(CASE WHEN status IN ('ready','funding','sweeping') THEN 1 END) AS active FROM sweeps`,
   );
   const [rows] = await db.query(
