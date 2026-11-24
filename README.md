@@ -159,7 +159,23 @@ npm run set-default-sponsor -- khomsan --place-existing   # the username, as cho
 npm run set-default-sponsor -- --show
 ```
 
-`users.sponsor_source` says how each sponsor was set (`invite`, `default`, `legacy`); staff are never placed in the tree.
+`users.sponsor_source` says how each sponsor was set (`invite`, `default`, `legacy`, `manual`); staff are never placed in the tree.
+
+### Changing one member's sponsor
+
+For a one-off correction, on the server (`<member>` and `<new sponsor>` are each a username or an email):
+
+```bash
+npm run set-sponsor -- <member> <new sponsor>                         # shows what would change; changes nothing
+npm run set-sponsor -- <member> <new sponsor> --reason "why" --yes    # does it
+```
+
+Only that member's sponsor changes: their team stays under them and moves with them. Commission already paid stays where
+it was paid; their later purchases pay the new upline (the preview lists who earns before and after). It refuses a loop
+(the new sponsor is in the member's own team), the same person, and a member already under that sponsor, and warns when the
+new sponsor has no active membership. The change is listed under **Sponsor changes** on the member's page in the back
+office and in Admin Logs (`members.sponsor_changed`). A sponsor set this way (`manual`) is never replaced by the default
+sponsor's placement or by moving an old AURA RUN account; only another `set-sponsor` moves it.
 
 ## Member pages never fail silently
 
