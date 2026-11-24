@@ -469,75 +469,21 @@ async function pageMembers(el) {
       <label class="field">Registered from<input type="date" name="from"></label>
       <label class="field">Registered to<input type="date" name="to"></label>
       <button class="primary">Search</button><button type="reset">Reset</button>
-    </form>${can('members.run_cycles') ? '<div class="bulkbar" id="mb"></div>' : ''}<div id="mt"></div>`;
-  // Bulk run cycles: members ticked in the list (kept across pages until the search changes), or everyone matching it.
-  const bulkOn = can('members.run_cycles');
-  const sel = new Set();
-  let matching = 0;
-  const bar = () => {
-    const b = $('#mb', el);
-    if (!b) return;
-    b.innerHTML = `<span class="note count">${sel.size ? `<b>${sel.size}</b> selected · <button class="link" data-clear>Clear</button>` : 'Tick members to give them run cycles, or give them to everyone in this search.'}</span>
-      <button class="primary" data-bulk="selected" ${sel.size ? '' : 'disabled'}>Give run cycles to selected (${sel.size})</button>
-      <button data-bulk="filter" ${matching ? '' : 'disabled'}>Give run cycles to all ${matching} in this search</button>`;
-    b.querySelectorAll('[data-bulk]').forEach((x) => x.onclick = () => giveBulk(x.dataset.bulk).catch(fail));
-    const c = $('[data-clear]', b);
-    if (c) c.onclick = () => { sel.clear(); draw().catch(fail); };
-  };
-  const giveBulk = async (mode) => {
-    const target = mode === 'selected' ? { userIds: [...sel] } : { filter: { q: f.q, status: f.status, from: f.from, to: f.to } };
-    // Count first, so the dialog says exactly who gets them.
-    const pre = await api('/admin/run-cycles/bulk', { method: 'POST', body: { ...target, change: 1, reason: 'preview', dryRun: true } });
-    if (!pre.members) { fail(new Error('None of these members can get run cycles (suspended accounts and staff are skipped).')); return; }
-    const v = await modal({
-      title: 'Give run cycles',
-      text: `<b>${pre.members}</b> member${pre.members === 1 ? '' : 's'} will each get the run cycles below${pre.skipped ? ` (${pre.skipped} suspended or staff account${pre.skipped === 1 ? '' : 's'} skipped)` : ''}. These are free: no money moves and no commission is paid. Each member sees it in their run cycle history.`,
-      fields: [
-        { name: 'amount', label: 'Run cycles for each member', type: 'number', placeholder: 'whole number, e.g. 5' },
-        { name: 'reason', label: 'Reason (staff only)', type: 'textarea', placeholder: 'e.g. Launch week promotion' },
-        { name: 'note', label: 'Note shown to the members (optional)', placeholder: 'e.g. Launch week bonus from the ALLI Run team' },
-      ],
-      confirm: `Give to ${pre.members} member${pre.members === 1 ? '' : 's'}`,
-    });
-    if (!v) return;
-    const n = Number(v.amount);
-    if (!Number.isInteger(n) || n < 1) { fail(new Error('Enter a whole number of run cycles, 1 or more')); return; }
-    // One key per confirmed dialog: a double click or a retry gives the run cycles once.
-    const key = (crypto.randomUUID ? crypto.randomUUID() : `${Date.now()}-${Math.random().toString(36).slice(2)}`).slice(0, 64);
-    const r = await api('/admin/run-cycles/bulk', { method: 'POST', headers: { 'idempotency-key': key }, body: { ...target, change: n, reason: v.reason, note: v.note } });
-    toast(`Gave ${r.change} run cycle${r.change === 1 ? '' : 's'} to ${r.members} member${r.members === 1 ? '' : 's'}${r.skipped ? ` (${r.skipped} skipped)` : ''}`);
-    sel.clear();
-    await draw();
-  };
+    </form><div id="mt"></div>`;
   const draw = async () => {
     const qs = new URLSearchParams(Object.entries(f).filter(([, v]) => v)).toString();
     const r = await api(`/admin/members?${qs}`);
-    matching = r.total;
     const wrap = $('#mt', el);
-    const pageIds = r.rows.map((m) => m.id);
-    const allOnPage = pageIds.length > 0 && pageIds.every((id) => sel.has(id));
-    wrap.innerHTML = `<div class="table-wrap"><table><thead><tr>${bulkOn ? `<th class="pick"><input type="checkbox" data-all title="Select everyone on this page" ${allOnPage ? 'checked' : ''}></th>` : ''}<th>Email</th><th>Username</th><th>Sponsor</th><th>Status</th><th>Membership until</th><th class="num">Runs</th><th class="num">Directs</th><th class="num">Balance (USDT)</th><th class="num">ALLI</th><th>Registered</th></tr></thead><tbody>
-      ${r.rows.map((m) => `<tr class="clickable" data-id="${m.id}">${bulkOn ? `<td class="pick"><input type="checkbox" data-pick="${m.id}" ${sel.has(m.id) ? 'checked' : ''} aria-label="Select ${esc(m.username || m.email)}"></td>` : ''}<td class="mono">${esc(m.email)}</td><td>${esc(m.username || '—')}</td><td>${sponsorCell(m.sponsor, m.sponsor_email)}</td>
+    wrap.innerHTML = `<div class="table-wrap"><table><thead><tr><th>Email</th><th>Username</th><th>Sponsor</th><th>Status</th><th>Membership until</th><th class="num">Runs</th><th class="num">Directs</th><th class="num">Balance (USDT)</th><th class="num">ALLI</th><th>Registered</th></tr></thead><tbody>
+      ${r.rows.map((m) => `<tr class="clickable" data-id="${m.id}"><td class="mono">${esc(m.email)}</td><td>${esc(m.username || '—')}</td><td>${sponsorCell(m.sponsor, m.sponsor_email)}</td>
         <td>${pill(memberStatus(m))}</td><td>${day(m.membership_expires_at)}</td><td class="num">${m.run_cycles}</td><td class="num">${m.directs}</td>
-        <td class="num">${usdt(m.balance)}</td><td class="num">${num(m.alli_balance, 2)}</td><td>${day(m.created_at)}</td></tr>`).join('') || `<tr><td colspan="${bulkOn ? 11 : 10}" class="empty">No members match</td></tr>`}
+        <td class="num">${usdt(m.balance)}</td><td class="num">${num(m.alli_balance, 2)}</td><td>${day(m.created_at)}</td></tr>`).join('') || `<tr><td colspan="10" class="empty">No members match</td></tr>`}
     </tbody></table></div>`;
     wrap.appendChild(pager(r, (p) => { f.page = p; draw().catch(fail); }));
     wrap.querySelectorAll('tr[data-id]').forEach((tr) => tr.onclick = () => memberDrawer(Number(tr.dataset.id), draw));
-    // Ticking a box selects the member; it must not also open their panel.
-    wrap.querySelectorAll('td.pick').forEach((td) => td.onclick = (e) => e.stopPropagation());
-    wrap.querySelectorAll('[data-pick]').forEach((cb) => cb.onchange = () => {
-      const id = Number(cb.dataset.pick);
-      if (cb.checked) sel.add(id); else sel.delete(id);
-      const all = $('[data-all]', wrap);
-      if (all) all.checked = pageIds.every((x) => sel.has(x));
-      bar();
-    });
-    const all = $('[data-all]', wrap);
-    if (all) all.onchange = () => { pageIds.forEach((id) => (all.checked ? sel.add(id) : sel.delete(id))); draw().catch(fail); };
-    bar();
   };
-  $('#mf', el).onsubmit = (e) => { e.preventDefault(); sel.clear(); Object.assign(f, Object.fromEntries(new FormData(e.target)), { page: 1 }); draw().catch(fail); };
-  $('#mf', el).onreset = () => { setTimeout(() => { sel.clear(); Object.assign(f, { q: '', status: '', from: '', to: '', page: 1 }); draw().catch(fail); }); };
+  $('#mf', el).onsubmit = (e) => { e.preventDefault(); Object.assign(f, Object.fromEntries(new FormData(e.target)), { page: 1 }); draw().catch(fail); };
+  $('#mf', el).onreset = () => { setTimeout(() => { Object.assign(f, { q: '', status: '', from: '', to: '', page: 1 }); draw().catch(fail); }); };
   await draw();
 }
 
