@@ -36,7 +36,7 @@ export async function freeTierWithdrawable(conn, userId, config, currency = 'USD
     return left > 0n ? left : 0n;
   }
   const [[own]] = await conn.query(
-    `SELECT COALESCE(SUM(CASE WHEN kind IN ('deposit','withdrawal','withdrawal_reversal') OR amount < 0 THEN amount ELSE 0 END), 0) AS own
+    `SELECT COALESCE(SUM(CASE WHEN kind IN ('deposit','withdrawal','withdrawal_reversal') OR (amount < 0 AND NOT (kind = 'adjustment' AND ref_type = 'commission_correction')) THEN amount ELSE 0 END), 0) AS own
        FROM ledger_entries WHERE user_id = ?`,
     [userId],
   );

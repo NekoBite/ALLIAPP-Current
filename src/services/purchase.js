@@ -30,23 +30,25 @@ async function insertPurchase(conn, { userId, kind, quantity, runCycles, price, 
 }
 
 /**
- * Pays commission up the sponsor chain for one purchase, one generation at a time.
+ * Pays commission up the sponsor chain for one purchase.
  * A sponsor whose membership has lapsed is skipped when requireActiveMembership is on. Their share is not paid to them:
- *  - with rollupCommission off it stays with the platform (no "compression");
- *  - with rollupCommission on it rolls up to the nearest upline above them who is an active member, who is paid it on
- *    top of their own generation's share (the row keeps the share's own generation and says whose it was). If nobody
- *    above is active, the platform keeps it. The total paid never goes above what the levels allow, so it stays under
- *    the price.
+ *  - with rollupCommission off it stays with the platform: every other upline is still paid at their own position's rate;
+ *  - with rollupCommission on the next active upline takes their place ("compression"): the first active upline is paid the
+ *    Gen 1 rate, the next the Gen 2 rate, and so on, until every level has been paid or the chain runs out. So a lapsed Gen 1
+ *    does not cost the team a level, and nobody is paid twice: the total is never more than the levels add up to, which
+ *    stays under the price.
  * With percentOnly, fixed-USDT levels are skipped (used for small extra-run purchases).
  */
 async function payCommissions(conn, { buyer, purchaseId, price, cfg, now, percentOnly = false, what = 'a membership' }) {
   const paid = [];
   let total = 0n;
-  const rollup = !!cfg.rollupCommission && !!cfg.requireActiveMembership;
-  // Shares of lapsed sponsors, waiting for an active upline: { generation, level, amount, from }.
-  let pending = [];
+  const levels = cfg.commissionLevels;
+  const compress = !!cfg.rollupCommission && !!cfg.requireActiveMembership;
+  let levelIndex = 0; // the next level to pay when compressing
+  let firstLapsed = null; // the lowest sponsor skipped so far: payees above them moved up
 
-  const credit = async (sponsor, { generation, level, amount, from = null }) => {
+  const credit = async (sponsor, { generation, level, amount, position }) => {
+    const from = compress ? firstLapsed : null;
     const ledgerId = await post(conn, { userId: sponsor.id, amount, kind: 'commission', refType: 'purchase', refId: purchaseId });
     await conn.query(
       'INSERT INTO commissions (purchase_id, beneficiary_id, generation, amount, rule, rolled_from_id, ledger_entry_id) VALUES (?, ?, ?, ?, ?, ?, ?)',
@@ -55,50 +57,45 @@ async function payCommissions(conn, { buyer, purchaseId, price, cfg, now, percen
     total += amount;
     paid.push({
       generation, userId: sponsor.id, username: sponsor.username, amount: fromUnits(amount),
-      ...(from ? { rolledUpFrom: from.username ?? null } : {}),
+      ...(from ? { movedUpFor: from.username ?? null } : {}),
     });
     // Commission on memberships is emailed too; on extra runs (small, frequent) it is only in the app.
     await notify(conn, sponsor.id, {
       kind: 'commission', title: `You earned ${usd(amount)} USDT`,
       body: from
-        ? `${who(buyer)} bought ${what}. The Gen ${generation} commission of ${usd(amount)} USDT passed up to you because ${who(from)} is not an active member. It is in your balance.`
+        ? `${who(buyer)} (Gen ${position} in your team) bought ${what}. A sponsor between you and them (${who(from)}) is not an active member, so you moved up and are paid the Gen ${generation} commission: ${usd(amount)} USDT is in your balance.`
         : `${who(buyer)} (Gen ${generation} in your team) bought ${what}. ${usd(amount)} USDT commission is in your balance.`,
       link: '/referrals/run', cta: 'See your team', email: !percentOnly,
     });
   };
 
-  /** An active upline collects the shares waiting for one. */
-  const collect = async (sponsor) => {
-    for (const share of pending) await credit(sponsor, share);
-    pending = [];
-  };
-
   let sponsorId = buyer.sponsor_id;
   const seen = new Set();
-  for (let i = 0; sponsorId && !seen.has(sponsorId); i++) {
-    const generation = i + 1;
-    const withinLevels = i < cfg.commissionLevels.length;
-    // Past the last generation the walk only goes on to hand a waiting share to the next active upline.
-    if (!withinLevels && !(rollup && pending.length)) break;
+  for (let position = 1; sponsorId && !seen.has(sponsorId); position++) {
+    if (compress ? levelIndex >= levels.length : position > levels.length) break;
     seen.add(sponsorId);
     const [[sponsor]] = await conn.query('SELECT * FROM users WHERE id = ?', [sponsorId]);
     if (!sponsor) break;
     const eligible = !cfg.requireActiveMembership || isActiveMember(sponsor, now);
-    const level = withinLevels ? cfg.commissionLevels[i] : null;
-    const amount = level && !(percentOnly && level.type !== 'percent') ? levelAmount(level, price) : 0n;
+    const priceOf = (level) => (percentOnly && level.type !== 'percent' ? 0n : levelAmount(level, price));
 
     if (eligible) {
-      // Their own generation's share, then whatever rolled up to them.
-      if (amount > 0n) await credit(sponsor, { generation, level, amount });
-      if (pending.length) await collect(sponsor);
-    } else if (amount > 0n) {
-      if (rollup) pending.push({ generation, level, amount, from: sponsor });
-      // Their membership has lapsed. Tell them, once per purchase, so they can renew.
-      await notify(conn, sponsor.id, {
-        kind: 'missed_commission', title: `You missed ${usd(amount)} USDT`,
-        body: `${who(buyer)} (Gen ${generation} in your team) bought ${what}, but your membership is not active, so the ${usd(amount)} USDT commission was not paid to you${rollup ? ' and passed up to your sponsor' : ''}. Renew your membership to earn from your team again.`,
-        link: '/account/balance', cta: 'Renew membership', email: !percentOnly,
-      });
+      const idx = compress ? levelIndex : position - 1;
+      const level = levels[idx];
+      const amount = priceOf(level);
+      if (amount > 0n) await credit(sponsor, { generation: idx + 1, level, amount, position });
+      levelIndex++;
+    } else {
+      firstLapsed ??= sponsor;
+      // What they would have earned at their own position. Tell them, once per purchase, so they can renew.
+      const missed = position <= levels.length ? priceOf(levels[position - 1]) : 0n;
+      if (missed > 0n) {
+        await notify(conn, sponsor.id, {
+          kind: 'missed_commission', title: `You missed ${usd(missed)} USDT`,
+          body: `${who(buyer)} (Gen ${position} in your team) bought ${what}, but your membership is not active, so the ${usd(missed)} USDT commission was not paid to you${compress ? ' and moved up to the next active sponsor' : ''}. Renew your membership to earn from your team again.`,
+          link: '/account/balance', cta: 'Renew membership', email: !percentOnly,
+        });
+      }
     }
     sponsorId = sponsor.sponsor_id;
   }

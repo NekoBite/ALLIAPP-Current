@@ -2,7 +2,7 @@ import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { setup, makeUser, balance, login, staffLogin } from './helpers.js';
 import { buyMembership } from '../src/services/purchase.js';
-import { rollupPurchaseShares } from '../src/services/commissionFix.js';
+import { fixPurchaseCommissions } from '../src/services/commissionFix.js';
 import { saveSettings, validateSettings, currentSettings } from '../src/services/settings.js';
 import { post } from '../src/services/ledger.js';
 import { withTx } from '../src/db.js';
@@ -63,49 +63,51 @@ test('a lapsed sponsor is skipped and their share is not passed up', async () =>
   assert.equal(await balance(t, ids.g5), '0.000000000000000000');
 });
 
-/** Runs `fn` with rollupCommission on (the levels are the file's 10 / 5 / 3 / 2 %), then puts the settings back. */
-async function withRollup(fn) {
+/** Runs `fn` with the settings changed (levels, rollupCommission), then puts them back. */
+async function withConfig(change, fn) {
   const base = (await currentSettings(t.db)).config;
-  await saveSettings(t.db, { actorId: null, config: { ...base, rollupCommission: true } });
-  try { return await fn(); } finally { await saveSettings(t.db, { actorId: null, config: { ...base, rollupCommission: false } }); }
+  await saveSettings(t.db, { actorId: null, config: { ...base, ...change } });
+  try { return await fn(); } finally { await saveSettings(t.db, { actorId: null, config: base }); }
 }
+const withRollup = (fn) => withConfig({ rollupCommission: true }, fn);
+const lv = (...pct) => pct.map((v) => ({ type: 'percent', value: String(v) }));
 
-test('rollup: a lapsed Gen 1 share goes to Gen 2, on top of Gen 2\'s own share; nothing stays unpaid', async () => {
+test('rollup: an active upline takes the place of a lapsed sponsor, so every generation is still paid once', async () => {
   await withRollup(async () => {
     const ids = await chain('r1', { inactive: ['g1'] });
     const r = await buyMembership(t.db, { userId: ids.buyer });
     assert.equal(await balance(t, ids.g1), '0.000000000000000000', 'the lapsed sponsor earns nothing');
-    assert.equal(await balance(t, ids.g2), '3.750000000000000000', 'own Gen 2 1.25 + rolled-up Gen 1 2.5');
-    assert.equal(await balance(t, ids.g3), '0.750000000000000000');
-    assert.equal(await balance(t, ids.g4), '0.500000000000000000');
-    assert.deepEqual(r.commissions.map((c) => [c.generation, c.amount, c.rolledUpFrom ?? null]),
-      [[2, '1.25', null], [1, '2.5', 'r1g1'], [3, '0.75', null], [4, '0.5', null]]);
-    const [rows] = await t.db.query('SELECT generation, beneficiary_id, rolled_from_id, ledger_entry_id FROM commissions WHERE purchase_id = ? ORDER BY generation', [r.purchaseId]);
-    assert.deepEqual(rows.map((x) => Number(x.generation)), [1, 2, 3, 4], 'one row per generation');
-    assert.equal(Number(rows[0].beneficiary_id), ids.g2);
-    assert.equal(Number(rows[0].rolled_from_id), ids.g1);
-    assert.ok(rows.every((x) => x.ledger_entry_id), 'each commission knows its ledger row');
+    assert.equal(await balance(t, ids.g2), '2.500000000000000000', 'Gen 2 takes the Gen 1 rate, and only that');
+    assert.equal(await balance(t, ids.g3), '1.250000000000000000');
+    assert.equal(await balance(t, ids.g4), '0.750000000000000000');
+    assert.equal(await balance(t, ids.g5), '0.500000000000000000', 'the chain goes on past the fourth sponsor to fill the last level');
+    assert.deepEqual(r.commissions.map((c) => [c.generation, c.amount, c.movedUpFor ?? null]),
+      [[1, '2.5', 'r1g1'], [2, '1.25', 'r1g1'], [3, '0.75', 'r1g1'], [4, '0.5', 'r1g1']]);
+    const [rows] = await t.db.query('SELECT generation, rolled_from_id, ledger_entry_id FROM commissions WHERE purchase_id = ? ORDER BY generation', [r.purchaseId]);
+    assert.deepEqual(rows.map((x) => Number(x.generation)), [1, 2, 3, 4], 'one row per level');
+    assert.ok(rows.every((x) => Number(x.rolled_from_id) === ids.g1 && x.ledger_entry_id));
     const [[p]] = await t.db.query('SELECT commission_total FROM purchases WHERE id = ?', [r.purchaseId]);
-    assert.equal(Number(p.commission_total), 5, '2.5 + 1.25 + 0.75 + 0.5');
+    assert.equal(Number(p.commission_total), 5, 'never more than the levels add up to');
   });
 });
 
-test('rollup: shares keep rolling past several lapsed sponsors, and past the last generation', async () => {
+test('rollup: several lapsed sponsors in a row, a lapsed sponsor in the middle, and nobody active', async () => {
   await withRollup(async () => {
     const two = await chain('r2', { inactive: ['g1', 'g2'] });
     await buyMembership(t.db, { userId: two.buyer });
-    assert.equal(await balance(t, two.g3), '4.500000000000000000', 'own Gen 3 0.75 + Gen 1 2.5 + Gen 2 1.25');
+    assert.equal(await balance(t, two.g3), '2.500000000000000000');
+    assert.equal(await balance(t, two.g4), '1.250000000000000000');
+    assert.equal(await balance(t, two.g5), '0.750000000000000000');
+    assert.equal(await balance(t, two.g1), '0.000000000000000000');
 
-    // Gen 4 lapsed: its 0.5 goes to Gen 5, who is beyond the four paid generations.
-    const tail = await chain('r3', { inactive: ['g4'] });
-    await buyMembership(t.db, { userId: tail.buyer });
-    assert.equal(await balance(t, tail.g4), '0.000000000000000000');
-    assert.equal(await balance(t, tail.g5), '0.500000000000000000');
+    const mid = await chain('r3', { inactive: ['g4'] });
+    const rm = await buyMembership(t.db, { userId: mid.buyer });
+    assert.equal(await balance(t, mid.g4), '0.000000000000000000');
+    assert.equal(await balance(t, mid.g5), '0.500000000000000000', 'Gen 5 takes the Gen 4 level');
+    assert.deepEqual(rm.commissions.map((c) => [c.generation, c.movedUpFor ?? null]), [[1, null], [2, null], [3, null], [4, 'r3g4']]);
 
-    // Nobody above is active: the platform keeps the share, as before.
     const none = await chain('r4', { inactive: ['g1', 'g2', 'g3', 'g4', 'g5'] });
-    const r = await buyMembership(t.db, { userId: none.buyer });
-    assert.deepEqual(r.commissions, []);
+    assert.deepEqual((await buyMembership(t.db, { userId: none.buyer })).commissions, []);
   });
 });
 
@@ -113,58 +115,62 @@ test('rollup is off by default: the lapsed share stays with the platform', async
   const ids = await chain('r5', { inactive: ['g1'] });
   await buyMembership(t.db, { userId: ids.buyer });
   assert.equal(await balance(t, ids.g2), '1.250000000000000000');
+  assert.equal(await balance(t, ids.g5), '0.000000000000000000');
 });
 
-test('rollup: a member paid twice for one purchase sees both in their history', async () => {
-  await withRollup(async () => {
-    const ids = await chain('r6', { inactive: ['g1'] });
-    await buyMembership(t.db, { userId: ids.buyer });
-    const [rows] = await t.db.query(
-      `SELECT l.amount, c.generation, c.rolled_from_id
-         FROM ledger_entries l LEFT JOIN commissions c ON c.ledger_entry_id = l.id
-        WHERE l.user_id = ? AND l.kind = 'commission' ORDER BY l.id`, [ids.g2]);
-    assert.deepEqual(rows.map((x) => [Number(x.amount), Number(x.generation)]), [[1.25, 2], [2.5, 1]]);
+test('correcting an old purchase: the upline paid twice has the extra commission cancelled, once', async () => {
+  // The Night88 case: levels 20 / 10 / 10 / 10 %, Gen 1 lapsed, made with rollup off. Then the first correction (an upline
+  // got the Gen 1 share on top of their own Gen 2 share) paid Gen 2 twice.
+  await withConfig({ commissionLevels: lv(20, 10, 10, 10) }, async () => {
+    const ids = await chain('fx', { inactive: ['g1'] });
+    const r = await buyMembership(t.db, { userId: ids.buyer });
+    await withTx(t.db, async (conn) => {
+      const ledgerId = await post(conn, { userId: ids.g2, amount: toUnits('5'), kind: 'commission', refType: 'purchase', refId: r.purchaseId });
+      await conn.query("INSERT INTO commissions (purchase_id, beneficiary_id, generation, amount, rule, rolled_from_id, ledger_entry_id) VALUES (?, ?, 1, 5, 'percent:20', ?, ?)", [r.purchaseId, ids.g2, ids.g1, ledgerId]);
+      await conn.query('UPDATE purchases SET commission_total = commission_total + 5 WHERE id = ?', [r.purchaseId]);
+    });
+    assert.equal(await balance(t, ids.g2), '7.500000000000000000');
+
+    const dry = await fixPurchaseCommissions(t.db, { purchaseId: r.purchaseId });
+    assert.deepEqual(dry.plan.map((x) => [x.action, x.generation, x.member, x.amount, x.done]), [['cancel', 2, 'fxg2', '2.5', false]]);
+    assert.equal(dry.unchecked.length, 1, 'a level could go to an upline above the ones the purchase looked at');
+    assert.equal(await balance(t, ids.g2), '7.500000000000000000', 'a dry run changes nothing');
+
+    const done = await fixPurchaseCommissions(t.db, { purchaseId: r.purchaseId, confirm: true });
+    assert.equal(done.plan[0].done, true);
+    assert.equal(await balance(t, ids.g2), '5.000000000000000000', 'Gen 2 now has the Gen 1 rate, once');
+    assert.equal(await balance(t, ids.g3), '2.500000000000000000');
+    assert.equal(await balance(t, ids.g4), '2.500000000000000000');
+    const [cs] = await t.db.query('SELECT generation, beneficiary_id, amount FROM commissions WHERE purchase_id = ? ORDER BY generation', [r.purchaseId]);
+    assert.deepEqual(cs.map((c) => [Number(c.generation), Number(c.beneficiary_id), Number(c.amount)]), [[1, ids.g2, 5], [3, ids.g3, 2.5], [4, ids.g4, 2.5]]);
+    const [[pr]] = await t.db.query('SELECT commission_total FROM purchases WHERE id = ?', [r.purchaseId]);
+    assert.equal(Number(pr.commission_total), 10);
+    assert.ok((await t.db.query("SELECT id FROM audit_log WHERE action = 'commission.fix'"))[0].length);
+    const [[le]] = await t.db.query("SELECT amount, kind, ref_type FROM ledger_entries WHERE user_id = ? ORDER BY id DESC LIMIT 1", [ids.g2]);
+    assert.deepEqual([Number(le.amount), le.kind, le.ref_type], [-2.5, 'adjustment', 'commission_correction']);
+
+    const again = await fixPurchaseCommissions(t.db, { purchaseId: r.purchaseId, confirm: true });
+    assert.deepEqual(again.plan, [], 'nothing left to correct');
+    assert.equal(await balance(t, ids.g2), '5.000000000000000000');
   });
 });
 
-test('correcting an old purchase pays the skipped share to the nearest upline who was paid, once', async () => {
-  // Made before rollup existed (setting off): Gen 1 is lapsed, so its 2.5 was never paid.
-  const ids = await chain('fx', { inactive: ['g1'] });
-  const r = await buyMembership(t.db, { userId: ids.buyer });
-  assert.equal(await balance(t, ids.g2), '1.250000000000000000');
+test('correcting a purchase refuses to take back money already spent, and a changed chain', async () => {
+  await withConfig({ commissionLevels: lv(20, 10, 10, 10) }, async () => {
+    const ids = await chain('fy', { inactive: ['g1'] });
+    const r = await buyMembership(t.db, { userId: ids.buyer });
+    await withTx(t.db, async (conn) => {
+      const ledgerId = await post(conn, { userId: ids.g2, amount: toUnits('5'), kind: 'commission', refType: 'purchase', refId: r.purchaseId });
+      await conn.query("INSERT INTO commissions (purchase_id, beneficiary_id, generation, amount, rule, rolled_from_id, ledger_entry_id) VALUES (?, ?, 1, 5, 'percent:20', ?, ?)", [r.purchaseId, ids.g2, ids.g1, ledgerId]);
+    });
+    await t.db.query('UPDATE balances SET available = 1 WHERE user_id = ?', [ids.g2]);
+    await assert.rejects(() => fixPurchaseCommissions(t.db, { purchaseId: r.purchaseId, confirm: true }), /already spent/);
+    const [[left]] = await t.db.query('SELECT COUNT(*) AS n FROM commissions WHERE purchase_id = ?', [r.purchaseId]);
+    assert.equal(Number(left.n), 4, 'nothing was changed');
 
-  const dry = await rollupPurchaseShares(t.db, { purchaseId: r.purchaseId });
-  assert.deepEqual(dry.plan.map((x) => [x.generation, x.from, x.to, x.amount, x.credited]), [[1, 'fxg1', 'fxg2', '2.5', false]]);
-  assert.equal(await balance(t, ids.g2), '1.250000000000000000', 'a dry run changes nothing');
-
-  const done = await rollupPurchaseShares(t.db, { purchaseId: r.purchaseId, confirm: true });
-  assert.equal(done.plan[0].credited, true);
-  assert.equal(await balance(t, ids.g2), '3.750000000000000000');
-  assert.equal(await balance(t, ids.g1), '0.000000000000000000');
-  const [[row]] = await t.db.query('SELECT beneficiary_id, rolled_from_id, ledger_entry_id FROM commissions WHERE purchase_id = ? AND generation = 1', [r.purchaseId]);
-  assert.equal(Number(row.beneficiary_id), ids.g2);
-  assert.equal(Number(row.rolled_from_id), ids.g1);
-  assert.ok(row.ledger_entry_id);
-  const [[pr]] = await t.db.query('SELECT commission_total FROM purchases WHERE id = ?', [r.purchaseId]);
-  assert.equal(Number(pr.commission_total), 5, '2.5 + 1.25 + 0.75 + 0.5 now, 2.5 more than before');
-  assert.ok((await t.db.query("SELECT id FROM audit_log WHERE action = 'commission.rollup_fix'"))[0].length);
-
-  const again = await rollupPurchaseShares(t.db, { purchaseId: r.purchaseId, confirm: true });
-  assert.deepEqual(again.plan, [], 'never paid twice');
-  assert.equal(await balance(t, ids.g2), '3.750000000000000000');
-});
-
-test('correcting a purchase leaves a share alone when nobody above was paid, and refuses a changed chain', async () => {
-  const none = await chain('fy', { inactive: ['g1', 'g2', 'g3', 'g4', 'g5'] });
-  const r = await buyMembership(t.db, { userId: none.buyer });
-  const res = await rollupPurchaseShares(t.db, { purchaseId: r.purchaseId, confirm: true });
-  assert.deepEqual(res.plan, []);
-  assert.equal(res.unresolved.length, 4);
-
-  const moved = await chain('fz', { inactive: ['g1'] });
-  const r2 = await buyMembership(t.db, { userId: moved.buyer });
-  await t.db.query('UPDATE users SET sponsor_id = ? WHERE id = ?', [moved.g3, moved.g1]);
-  await assert.rejects(() => rollupPurchaseShares(t.db, { purchaseId: r2.purchaseId, confirm: true }), /chain/);
+    await t.db.query('UPDATE users SET sponsor_id = ? WHERE id = ?', [ids.g3, ids.g1]);
+    await assert.rejects(() => fixPurchaseCommissions(t.db, { purchaseId: r.purchaseId, confirm: true }), /chain/);
+  });
 });
 
 test('membership time and run cycles stack on renewal', async () => {
