@@ -4,6 +4,7 @@
 //   npm run backfill-alli -- --from-block 12345678             shows what it would credit, changes nothing
 //   npm run backfill-alli -- --from-block 12345678 --confirm   credits it
 //   optional: --to-block N   (default: the newest confirmed block)
+//             --chunk N      blocks per request (default DEPOSIT_BLOCK_CHUNK, 1000; try 5000 if the RPC allows it)
 //
 // --from-block is a block at or before the first ALLI deposit (the first member's sign-up date, or the block of
 // the earliest ALLI transaction on BscScan). A deposit already recorded is skipped, so it is safe to run twice and
@@ -18,6 +19,7 @@ const val = (flag) => { const i = args.indexOf(flag); return i >= 0 ? Number(arg
 const fromBlock = val('--from-block');
 const toBlock = val('--to-block');
 const confirm = args.includes('--confirm');
+const chunk = val('--chunk');
 if (!Number.isInteger(fromBlock) || fromBlock < 0) {
   console.error('Usage: npm run backfill-alli -- --from-block N [--to-block N] [--confirm]');
   process.exit(1);
@@ -27,7 +29,15 @@ if (!cfg.chain.rpcUrl) { console.error('BSC_RPC_URL is not set in .env.'); proce
 const db = createPool(cfg.db);
 const provider = new JsonRpcProvider(cfg.chain.rpcUrl, cfg.chain.chainId, { staticNetwork: true });
 try {
-  const r = await backfillAlliDeposits({ db, provider, chain: cfg.chain, fromBlock, toBlock, confirm });
+  let last = 0;
+  const onProgress = ({ block, to, found }) => {
+    if (Date.now() - last < 5000 && block < to) return;
+    last = Date.now();
+    console.log(`  scanned up to block ${block} of ${to} (${Math.round((100 * (block - fromBlock)) / Math.max(1, to - fromBlock))}%), ${found} ALLI transfer${found === 1 ? '' : 's'} found so far`);
+  };
+  const chain = chunk ? { ...cfg.chain, blockChunk: chunk } : cfg.chain;
+  console.log(`Scanning from block ${fromBlock}${confirm ? ' (will credit)' : ' (dry run)'}...`);
+  const r = await backfillAlliDeposits({ db, provider, chain, fromBlock, toBlock, confirm, onProgress });
   console.log(`Scanned blocks ${r.from} to ${r.to}.`);
   if (!r.found.length) console.log('No ALLI was sent to a member deposit address in that range.');
   for (const f of r.found) {

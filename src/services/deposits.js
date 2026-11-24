@@ -329,7 +329,7 @@ export async function creditDepositTx({ db, provider, chain, txHash, confirm = f
  * safe to re-run), but only with `confirm`; without it, it only reports. The watcher's own cursor is not touched.
  * Returns { from, to, found: [{ userId, email, from, amount, txHash, blockNumber, alreadyCredited, credited }] }.
  */
-export async function backfillAlliDeposits({ db, provider, chain, fromBlock, toBlock = null, confirm = false, log = console }) {
+export async function backfillAlliDeposits({ db, provider, chain, fromBlock, toBlock = null, confirm = false, log = console, onProgress = null }) {
   if (!chain.alliAddress) throw new Error('No ALLI contract is set (ALLI_ADDRESS).');
   const head = await provider.getBlockNumber();
   const safeHead = head - chain.confirmations;
@@ -371,6 +371,7 @@ export async function backfillAlliDeposits({ db, provider, chain, fromBlock, toB
       continue;
     }
     start = end + 1;
+    onProgress?.({ block: end, to, found: found.length });
   }
   if (confirm && found.some((f) => f.credited)) {
     await audit(db, { actorId: null, action: 'deposits.backfill_alli', details: { fromBlock, toBlock: to, credited: found.filter((f) => f.credited).map((f) => ({ userId: f.userId, amount: f.amount, txHash: f.txHash })) } });
