@@ -25,9 +25,17 @@ export async function sweepStatus(db) {
   return row ? JSON.parse(row.value) : null;
 }
 
+/** The deposits table behind each sweepable token. */
+const DEPOSITS_TABLE = { USDT: 'deposits', ALLI: 'alli_deposits' };
+
+/** What a deposit address holds of the sweep's token. */
+const tokenBalance = (chain, currency, address) => (currency === 'ALLI' ? chain.getAlliBalance(address) : chain.getUsdtBalance(address));
+
 const defaults = (opts) => ({
   confirmations: opts.confirmations ?? 3,
   minUsdt: opts.minUsdt ?? toUnits('1'),
+  // ALLI is swept once a deposit address holds at least this much (SWEEP_MIN_ALLI).
+  minAlli: opts.minAlli ?? toUnits('1'),
   gasBufferPercent: BigInt(opts.gasBufferPercent ?? 20),
   maxAttempts: opts.maxAttempts ?? 3,
   minTreasuryBnb: opts.minTreasuryBnb ?? toUnits('0.005'),
@@ -109,11 +117,11 @@ async function advanceSweeping(ctx, s, chain, o) {
       );
       if (res.affectedRows !== 1) return;
       await conn.query(
-        'UPDATE deposits SET swept_at = UTC_TIMESTAMP(), sweep_id = ? WHERE user_id = ? AND swept_at IS NULL AND id <= ?',
+        `UPDATE ${DEPOSITS_TABLE[s.currency]} SET swept_at = UTC_TIMESTAMP(), sweep_id = ? WHERE user_id = ? AND swept_at IS NULL AND id <= ?`,
         [s.id, s.user_id, s.last_deposit_id],
       );
     });
-    return { action: 'swept', id: s.id, amount: fromUnits(toUnits(s.amount)) };
+    return { action: 'swept', id: s.id, currency: s.currency, amount: fromUnits(toUnits(s.amount)) };
   }
   if ((await chain.getNonce(s.deposit_address, 'latest')) > Number(s.sweep_nonce)) {
     if (await chain.getReceipt(s.sweep_tx_hash)) return { action: 'recheck', id: s.id };
@@ -134,18 +142,18 @@ async function advanceReady(ctx, s, treasury, chain, o) {
     await db.query("UPDATE sweeps SET status = 'failed' WHERE id = ? AND status = 'ready'", [s.id]);
     return { action: 'failed', id: s.id };
   }
-  const amount = await chain.getUsdtBalance(s.deposit_address);
+  const amount = await tokenBalance(chain, s.currency, s.deposit_address);
   if (amount === 0n) {
-    await db.query("UPDATE sweeps SET status = 'failed', error = 'The deposit address holds no USDT now' WHERE id = ?", [s.id]);
+    await db.query("UPDATE sweeps SET status = 'failed', error = ? WHERE id = ?", [`The deposit address holds no ${s.currency} now`, s.id]);
     return { action: 'failed', id: s.id, error: 'empty' };
   }
-  const quote = await chain.quoteSweep({ from: s.deposit_address, to: s.to_address, amount });
+  const quote = await chain.quoteSweep({ token: s.currency, from: s.deposit_address, to: s.to_address, amount });
   const native = await chain.getNativeBalance(s.deposit_address);
 
   if (native >= quote.cost) {
     const nonce = await chain.getNonce(s.deposit_address, 'pending');
     const { raw, hash } = await chain.signSweep({
-      index: Number(s.user_id), to: s.to_address, amount, nonce, gasLimit: quote.gasLimit, gasPrice: quote.gasPrice,
+      token: s.currency, index: Number(s.user_id), to: s.to_address, amount, nonce, gasLimit: quote.gasLimit, gasPrice: quote.gasPrice,
     });
     const [res] = await db.query(
       `UPDATE sweeps SET status = 'sweeping', amount = ?, sweep_raw_tx = ?, sweep_tx_hash = ?, sweep_nonce = ?
@@ -190,31 +198,38 @@ async function advanceReady(ctx, s, treasury, chain, o) {
 
 /**
  * Starts a sweep for the next member whose deposits are not swept yet and whose deposit address holds at least
- * `minUsdt`. A member whose last sweep failed is left for staff until a newer deposit arrives.
+ * `minUsdt` (USDT) or `minAlli` (ALLI). USDT first, then ALLI. A member whose last sweep of a token failed is left for
+ * staff until a newer deposit of that token arrives.
  */
 async function startNext(ctx, chain, o) {
   const { db } = ctx;
-  const [candidates] = await db.query(
-    `SELECT d.user_id, MAX(d.id) AS last_id, u.deposit_address
-       FROM deposits d JOIN users u ON u.id = d.user_id
-      WHERE d.swept_at IS NULL AND u.deposit_address IS NOT NULL
-        AND NOT EXISTS (SELECT 1 FROM sweeps f WHERE f.user_id = d.user_id AND f.status = 'failed'
-                         AND f.last_deposit_id >= (SELECT MAX(d2.id) FROM deposits d2 WHERE d2.user_id = d.user_id AND d2.swept_at IS NULL))
-      GROUP BY d.user_id, u.deposit_address ORDER BY MIN(d.id) LIMIT 25`,
-  );
-  for (const c of candidates) {
-    // The seed must give the address the member was shown, or the key would not be theirs.
-    if (chain.addressFor(Number(c.user_id)) !== c.deposit_address) {
-      await setStatus(db, { message: `The deposit seed does not match member #${c.user_id}'s deposit address. Sweeping stopped.` });
-      return { action: 'seed_mismatch', userId: c.user_id };
-    }
-    const balance = await chain.getUsdtBalance(c.deposit_address);
-    if (balance < o.minUsdt) continue;
-    const [res] = await db.query(
-      `INSERT INTO sweeps (user_id, deposit_address, to_address, amount, last_deposit_id) VALUES (?, ?, ?, ?, ?)`,
-      [c.user_id, c.deposit_address, o.treasuryAddress, fromUnits(balance), c.last_id],
+  const tokens = [['USDT', o.minUsdt]];
+  if (typeof chain.getAlliBalance === 'function' && chain.alliAddress !== '') tokens.push(['ALLI', o.minAlli]);
+  for (const [currency, min] of tokens) {
+    const table = DEPOSITS_TABLE[currency];
+    const [candidates] = await db.query(
+      `SELECT d.user_id, MAX(d.id) AS last_id, u.deposit_address
+         FROM ${table} d JOIN users u ON u.id = d.user_id
+        WHERE d.swept_at IS NULL AND u.deposit_address IS NOT NULL
+          AND NOT EXISTS (SELECT 1 FROM sweeps f WHERE f.user_id = d.user_id AND f.currency = ? AND f.status = 'failed'
+                           AND f.last_deposit_id >= (SELECT MAX(d2.id) FROM ${table} d2 WHERE d2.user_id = d.user_id AND d2.swept_at IS NULL))
+        GROUP BY d.user_id, u.deposit_address ORDER BY MIN(d.id) LIMIT 25`,
+      [currency],
     );
-    return { action: 'created', id: Number(res.insertId), userId: c.user_id, amount: fromUnits(balance) };
+    for (const c of candidates) {
+      // The seed must give the address the member was shown, or the key would not be theirs.
+      if (chain.addressFor(Number(c.user_id)) !== c.deposit_address) {
+        await setStatus(db, { message: `The deposit seed does not match member #${c.user_id}'s deposit address. Sweeping stopped.` });
+        return { action: 'seed_mismatch', userId: c.user_id };
+      }
+      const balance = await tokenBalance(chain, currency, c.deposit_address);
+      if (balance < min) continue;
+      const [res] = await db.query(
+        `INSERT INTO sweeps (user_id, currency, deposit_address, to_address, amount, last_deposit_id) VALUES (?, ?, ?, ?, ?, ?)`,
+        [c.user_id, currency, c.deposit_address, o.treasuryAddress, fromUnits(balance), c.last_id],
+      );
+      return { action: 'created', id: Number(res.insertId), userId: c.user_id, currency, amount: fromUnits(balance) };
+    }
   }
   return { action: 'idle' };
 }
@@ -235,15 +250,18 @@ export async function processNextSweep(ctx, treasury, chain, opts = {}) {
   return r;
 }
 
-/** For the back office: totals, the latest sweeps, and the sweeper's last message. */
+/** For the back office: totals (USDT, and ALLI apart), the latest sweeps, and the sweeper's last message. */
 export async function sweepOverview(db) {
   const [[t]] = await db.query(
-    `SELECT COALESCE(SUM(CASE WHEN status = 'swept' THEN amount END),0) AS swept, COUNT(CASE WHEN status = 'swept' THEN 1 END) AS sweptCount,
+    `SELECT COALESCE(SUM(CASE WHEN status = 'swept' AND currency = 'USDT' THEN amount END),0) AS swept,
+            COUNT(CASE WHEN status = 'swept' AND currency = 'USDT' THEN 1 END) AS sweptCount,
+            COALESCE(SUM(CASE WHEN status = 'swept' AND currency = 'ALLI' THEN amount END),0) AS alliSwept,
+            COUNT(CASE WHEN status = 'swept' AND currency = 'ALLI' THEN 1 END) AS alliSweptCount,
             COALESCE(SUM(gas_total),0) AS gas, COUNT(CASE WHEN status = 'failed' THEN 1 END) AS failed,
             COUNT(CASE WHEN status IN ('ready','funding','sweeping') THEN 1 END) AS active FROM sweeps`,
   );
   const [rows] = await db.query(
-    `SELECT s.id, s.user_id, u.email, s.deposit_address, s.amount, s.status, s.attempts, s.gas_total, s.sweep_tx_hash,
+    `SELECT s.id, s.user_id, s.currency, u.email, s.deposit_address, s.amount, s.status, s.attempts, s.gas_total, s.sweep_tx_hash,
             s.gas_tx_hash, s.error, s.created_at, s.swept_at
        FROM sweeps s JOIN users u ON u.id = s.user_id ORDER BY s.id DESC LIMIT 50`,
   );

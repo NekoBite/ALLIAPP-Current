@@ -15,6 +15,7 @@ import { memberRunCycleHistory } from '../services/runcycles.js';
 import { memberStarHistory } from '../services/stars.js';
 import { startRun, checkpointRun, finishRun, activeRun, starsEarnedToday } from '../services/runs.js';
 import { swapStars, swapInfo, alliHistory, alliSources } from '../services/swap.js';
+import { onChainAlli } from '../services/alliReport.js';
 import { SHOE_TIER_NAMES, SHOE_TIERS } from '../services/settings.js';
 import { shoeTierOf } from '../services/shoes.js';
 import {
@@ -218,6 +219,14 @@ export default async function meRoutes(app) {
   }));
 
   app.get('/alli', async (req) => alliHistory(ctx.db, req.user.id, 100));
+
+  // The ALLI in the member's own wallet (the one made at sign-up), read on chain. It is theirs already and is not part
+  // of their ALLI Run balance; the app shows it next to that balance and says to send ALLI to the deposit address.
+  app.get('/alli-wallet', { config: perMember(30) }, async (req) => {
+    const walletAddress = req.user.wallet_address ?? null;
+    const r = await onChainAlli(ctx.chainReader, { walletAddress, depositAddress: null });
+    return { available: r.wallet !== null, walletAddress, wallet: r.wallet };
+  });
 
   // Run cycles that were not bought (free cycles, runs, changes by staff). The internal reason is never included.
   app.get('/run-cycles', async (req) => {

@@ -37,7 +37,9 @@ if (!mnemonic) {
 } else if (!seedMatchesXpub(mnemonic, cfg.depositXpub)) {
   console.error('DEPOSIT_MNEMONIC does not give the same deposit addresses as DEPOSIT_XPUB: sweeping is off.');
 } else {
-  sweeper = createSweepChain({ rpcUrl: cfg.chain.rpcUrl, mnemonic, usdtAddress: cfg.chain.usdtAddress, chainId: cfg.chain.chainId });
+  sweeper = createSweepChain({
+    rpcUrl: cfg.chain.rpcUrl, mnemonic, usdtAddress: cfg.chain.usdtAddress, alliAddress: cfg.chain.alliAddress, chainId: cfg.chain.chainId,
+  });
 }
 
 const opts = {
@@ -47,6 +49,7 @@ const opts = {
 const sweepOpts = {
   confirmations: Number(process.env.SWEEP_CONFIRMATIONS || process.env.PAYOUT_CONFIRMATIONS || 3),
   minUsdt: toUnits(process.env.SWEEP_MIN_USDT || '1'),
+  minAlli: toUnits(process.env.SWEEP_MIN_ALLI || '1'),
   gasBufferPercent: Number(process.env.SWEEP_GAS_BUFFER_PERCENT || 20),
   maxAttempts: Number(process.env.SWEEP_MAX_ATTEMPTS || 3),
   minTreasuryBnb: toUnits(process.env.PAYOUT_MIN_BNB || '0.005'),
@@ -83,7 +86,7 @@ async function loop() {
           nextWalletsLook = Math.min(nextWalletsLook, Date.now() + 5_000);
         }
       }
-      // Sweep when no withdrawal needs the hot wallet. Sweeping also brings the USDT that withdrawals are paid from.
+      // Sweep when no withdrawal needs the hot wallet. Sweeping also brings the USDT and ALLI that withdrawals are paid from.
       if (sweeper && ['idle', 'insufficient', 'waiting_sweep'].includes(r.action)) {
         const busy = await db.query("SELECT 1 FROM sweeps WHERE status IN ('ready','funding','sweeping') LIMIT 1").then(([x]) => x.length > 0);
         if (busy || Date.now() >= nextSweepLook) {

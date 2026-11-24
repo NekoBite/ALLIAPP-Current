@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { Wallet, keccak256, toUtf8Bytes } from 'ethers';
 import { setup, makeUser, staffLogin, balance, TEST_MNEMONIC } from './helpers.js';
 import { currentSettings, saveSettings } from '../src/services/settings.js';
-import { creditDeposit } from '../src/services/deposits.js';
+import { creditDeposit, creditAlliDeposit } from '../src/services/deposits.js';
 import { processNextSweep } from '../src/services/sweeps.js';
 import { processNextPayout } from '../src/services/payouts.js';
 import { requestWithdrawal, approveWithdrawals } from '../src/services/withdrawals.js';
@@ -24,7 +24,7 @@ function fakeChain({ treasuryBnb = '1', treasuryUsdt = '0' } = {}) {
   const account = depositAccount(TEST_MNEMONIC);
   const chain = {
     head: 1000,
-    usdt: new Map(), bnb: new Map(), latest: new Map(), pending: new Map(),
+    usdt: new Map(), alli: new Map(), bnb: new Map(), latest: new Map(), pending: new Map(),
     txs: new Map(), receipts: new Map(), broadcasts: [], failBroadcast: null,
     nonce(addr, tag) { return (tag === 'latest' ? this.latest : this.pending).get(addr) ?? 0; },
     sign(from, tx) {
@@ -48,8 +48,9 @@ function fakeChain({ treasuryBnb = '1', treasuryUsdt = '0' } = {}) {
         this.bnb.set(tx.to, (this.bnb.get(tx.to) ?? 0n) + tx.value);
         this.bnb.set(tx.from, this.bnb.get(tx.from) - tx.value - 21000n * GAS_PRICE);
       } else {
-        this.usdt.set(tx.from, this.usdt.get(tx.from) - tx.amount);
-        this.usdt.set(tx.to, (this.usdt.get(tx.to) ?? 0n) + tx.amount);
+        const book = tx.kind === 'alli' ? this.alli : this.usdt;
+        book.set(tx.from, book.get(tx.from) - tx.amount);
+        book.set(tx.to, (book.get(tx.to) ?? 0n) + tx.amount);
         this.bnb.set(tx.from, this.bnb.get(tx.from) - COST);
       }
     },
@@ -69,13 +70,16 @@ function fakeChain({ treasuryBnb = '1', treasuryUsdt = '0' } = {}) {
     getReceipt: async (hash) => chain.receipts.get(hash) ?? null,
   };
   const deposits = {
+    alliAddress: '0x00000000000000000000000000000000000a11e1',
     addressFor: (index) => account.derivePath(`0/${index}`).address,
     getUsdtBalance: async (addr) => chain.usdt.get(addr) ?? 0n,
+    getAlliBalance: async (addr) => chain.alli.get(addr) ?? 0n,
     getNativeBalance: async (addr) => chain.bnb.get(addr) ?? 0n,
     getNonce: async (addr, tag) => chain.nonce(addr, tag),
     getBlockNumber: async () => chain.head,
     quoteSweep: async () => ({ gasLimit: GAS_LIMIT, gasPrice: GAS_PRICE, cost: COST }),
-    signSweep: async ({ index, to, amount, nonce }) => chain.sign(account.derivePath(`0/${index}`).address, { kind: 'usdt', to, amount, nonce }),
+    signSweep: async ({ token = 'USDT', index, to, amount, nonce }) =>
+      chain.sign(account.derivePath(`0/${index}`).address, { kind: token === 'ALLI' ? 'alli' : 'usdt', to, amount, nonce }),
     broadcast: async (raw) => chain.send(raw),
     getReceipt: async (hash) => chain.receipts.get(hash) ?? null,
   };
@@ -99,6 +103,7 @@ beforeEach(async () => {
   // Each test starts with nothing in flight.
   await t.db.query("UPDATE sweeps SET status = 'failed' WHERE status IN ('ready','funding','sweeping')");
   await t.db.query('UPDATE deposits SET swept_at = UTC_TIMESTAMP() WHERE swept_at IS NULL');
+  await t.db.query('UPDATE alli_deposits SET swept_at = UTC_TIMESTAMP() WHERE swept_at IS NULL');
   await t.db.query("UPDATE withdrawals SET status = 'cancelled' WHERE status IN ('pending_review','approved','sending')");
 });
 
@@ -151,6 +156,53 @@ test('a sweep: the treasury sends gas, the deposit address sends its USDT to the
   assert.equal(Number(d.sweep_id), id);
   assert.equal(c.chain.usdt.get(TREASURY), toUnits('25'));
   assert.equal(await balance(t, m.id), before, 'the member\'s balance does not change');
+  assert.equal((await processNextSweep(t.ctx, c.treasury, c.deposits, opts)).action, 'idle');
+});
+
+test('ALLI: deposited ALLI is swept to the hot wallet after the USDT, gas first, and its deposits are marked swept', async () => {
+  const c = fakeChain();
+  const m = await depositFor(c, '10'); // USDT too, at the same address
+  await creditAlliDeposit(t.db, { userId: m.id, txHash: fakeHash('alli'), logIndex: 0, blockNumber: 1, from: Wallet.createRandom().address, amount: toUnits('5000') });
+  c.chain.alli.set(m.address, toUnits('5000'));
+  const alliBefore = (await t.db.query('SELECT alli_balance FROM users WHERE id = ?', [m.id]))[0][0].alli_balance;
+
+  // Runs a sweep to the end, mining each transaction as it is broadcast.
+  const runSweep = async () => {
+    const created = await processNextSweep(t.ctx, c.treasury, c.deposits, opts);
+    assert.equal(created.action, 'created');
+    for (let i = 0; i < 20; i++) {
+      const r = await processNextSweep(t.ctx, c.treasury, c.deposits, opts);
+      const s = await sweepOf(created.id);
+      if (r.action === 'gas_broadcast') c.chain.mine(s.gas_tx_hash);
+      if (r.action === 'sweep_broadcast') c.chain.mine(s.sweep_tx_hash);
+      c.chain.head += 1;
+      if (r.action === 'swept') return { created, swept: r, sweep: await sweepOf(created.id) };
+    }
+    throw new Error('the sweep did not finish');
+  };
+
+  const usdt = await runSweep();
+  assert.equal(usdt.created.currency, 'USDT', 'USDT first');
+  const alli = await runSweep();
+  assert.equal(alli.created.currency, 'ALLI');
+  assert.equal(alli.swept.amount, '5000');
+  assert.equal(alli.sweep.currency, 'ALLI');
+  const tx = c.chain.txs.get(alli.sweep.sweep_tx_hash);
+  assert.deepEqual([tx.kind, tx.from, tx.to, tx.amount], ['alli', m.address, TREASURY, toUnits('5000')]);
+  assert.equal(c.chain.alli.get(TREASURY), toUnits('5000'), 'the hot wallet holds the ALLI now');
+  assert.equal(c.chain.alli.get(m.address), 0n);
+
+  const [[d]] = await t.db.query('SELECT swept_at, sweep_id FROM alli_deposits WHERE user_id = ?', [m.id]);
+  assert.ok(d.swept_at);
+  assert.equal(Number(d.sweep_id), alli.created.id);
+  const [[usdtDep]] = await t.db.query('SELECT sweep_id FROM deposits WHERE user_id = ?', [m.id]);
+  assert.equal(Number(usdtDep.sweep_id), usdt.created.id, 'each token marks its own deposits');
+  assert.equal((await t.db.query('SELECT alli_balance FROM users WHERE id = ?', [m.id]))[0][0].alli_balance, alliBefore, 'the member keeps their ALLI balance');
+  assert.equal((await processNextSweep(t.ctx, c.treasury, c.deposits, opts)).action, 'idle');
+
+  // Below the ALLI minimum, the address is left alone.
+  await creditAlliDeposit(t.db, { userId: m.id, txHash: fakeHash('alli'), logIndex: 0, blockNumber: 2, from: Wallet.createRandom().address, amount: toUnits('0.5') });
+  c.chain.alli.set(m.address, toUnits('0.5'));
   assert.equal((await processNextSweep(t.ctx, c.treasury, c.deposits, opts)).action, 'idle');
 });
 

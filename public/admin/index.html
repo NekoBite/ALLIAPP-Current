@@ -373,6 +373,42 @@ function depositHealth(dep) {
   return '';
 }
 
+// ALLI across the system: what members hold in ALLI Run, what they deposited and withdrew, and where deposited ALLI is.
+function alliSection(a) {
+  if (!a) return '';
+  return `<div class="section-title">ALLI <small>all time · this period in each card's second line</small>${can('deposits.credit') ? ' <button data-credit-tx style="margin-left:auto">Credit a missed deposit</button>' : ''}</div>
+      <div class="grid g4">
+        <div class="card stat"><div class="label">ALLI held by members</div><div class="value">${num(a.heldByMembers, 2)}</div><div class="sub">${num(a.holders, 0)} member${Number(a.holders) === 1 ? '' : 's'} · owed in ALLI Run · ${num(a.swapped, 2)} swapped from stars</div></div>
+        <div class="card stat good"><div class="label">ALLI deposited</div><div class="value">${num(a.deposited, 2)}</div><div class="sub">${num(a.depositCount, 0)} deposits · this period ${num(a.periodDeposited, 2)} (${num(a.periodDepositCount, 0)})</div></div>
+        <div class="card stat"><div class="label">ALLI withdrawn</div><div class="value">${num(a.withdrawn, 2)}</div><div class="sub">${num(a.withdrawalCount, 0)} sent · this period ${num(a.periodWithdrawn, 2)} · ${num(a.pending, 2)} on its way (${num(a.pendingCount, 0)})</div></div>
+        <div class="card stat"><div class="label">Deposited ALLI swept</div><div class="value">${num(a.swept, 2)}</div><div class="sub">into the hot wallet · ${num(a.unswept, 2)} still at deposit addresses</div></div>
+      </div>`;
+}
+
+// A deposit the watcher did not credit (e.g. ALLI sent before the watcher looked for ALLI): look the transaction up,
+// show what it would credit, then credit it on a second click. Returns true when something was credited.
+async function creditMissedDeposit() {
+  const v = await modal({
+    title: 'Credit a missed deposit',
+    text: 'Paste the transaction hash from BscScan. USDT and ALLI sent to a member\'s deposit address in that transaction are shown first; nothing is credited until you confirm. A deposit already credited is never credited twice.',
+    fields: [{ name: 'txHash', label: 'Transaction hash', placeholder: '0x…' }],
+    confirm: 'Look it up',
+  });
+  if (!v) return false;
+  const dry = await api('/admin/deposits/credit-tx', { method: 'POST', body: { txHash: v.txHash } });
+  if (!dry.transfers.length) { fail(new Error('No USDT or ALLI in this transaction went to a member\'s deposit address.')); return false; }
+  const ok = await modal({
+    title: 'Credit these deposits?',
+    text: `Block ${dry.blockNumber}, ${dry.confirmations} confirmations.<br>${dry.transfers.map((x) => `<b>${num(x.amount, 6)} ${esc(x.token)}</b> to ${esc(x.email)}`).join('<br>')}<br><span class="note">Any already credited are skipped.</span>`,
+    confirm: 'Credit',
+  });
+  if (!ok) return false;
+  const done = await api('/admin/deposits/credit-tx', { method: 'POST', body: { txHash: v.txHash, confirm: true } });
+  const n = done.transfers.filter((x) => x.credited).length;
+  toast(n ? `Credited ${n} deposit${n === 1 ? '' : 's'}` : 'Already credited earlier: nothing changed');
+  return n > 0;
+}
+
 async function pageDashboard(el) {
   const today = new Date();
   let range = { days: 30 };
@@ -408,12 +444,15 @@ async function pageDashboard(el) {
           <div class="stat"><div class="value">${usdt(p.withdrawalsPaid)}</div><div class="sub">USDT paid out (${num(p.withdrawalsPaidCount, 0)})</div></div>
         </div></div>
       </div>
+      ${alliSection(d.alli)}
       <div class="card" style="margin-top:14px"><h3>Payout wallet (now)</h3>${pay.address ? `<div class="grid g4">
         <div class="stat"><div class="label">BNB (gas)</div><div class="value">${num(pay.bnb, 4)}</div></div>
         <div class="stat"><div class="label">USDT float</div><div class="value">${usdt(pay.usdt)}</div></div>
         <div class="stat"><div class="label">Worker</div><div class="sub" style="font-size:13px;color:var(--text)">${esc(pay.message)}</div><div class="sub">${dt(pay.at)}</div></div>
         <div class="stat"><div class="label">Treasury</div><div class="mono" style="margin-top:6px">${d.treasury ? esc(short(d.treasury.address)) : '<span class="warn">not set</span>'}</div></div>
       </div>` : '<p class="note">The payout worker has not reported yet. Start it on the server (see README) and its balances appear here.</p>'}</div>`;
+    const credit = $('[data-credit-tx]', el);
+    if (credit) credit.onclick = () => creditMissedDeposit().then((done) => done && draw()).catch(fail);
     el.querySelectorAll('[data-days]').forEach((b) => b.onclick = () => { range = { days: Number(b.dataset.days) }; draw().catch(fail); });
     $('#d-from', el).onchange = $('#d-to', el).onchange = () => { range = { from: $('#d-from', el).value, to: $('#d-to', el).value }; draw().catch(fail); };
   };
@@ -477,10 +516,10 @@ async function pageMembers(el) {
     const wrap = $('#mt', el);
     const pageIds = r.rows.map((m) => m.id);
     const allOnPage = pageIds.length > 0 && pageIds.every((id) => sel.has(id));
-    wrap.innerHTML = `<div class="table-wrap"><table><thead><tr>${bulkOn ? `<th class="pick"><input type="checkbox" data-all title="Select everyone on this page" ${allOnPage ? 'checked' : ''}></th>` : ''}<th>Email</th><th>Username</th><th>Sponsor</th><th>Status</th><th>Membership until</th><th class="num">Runs</th><th class="num">Directs</th><th class="num">Balance (USDT)</th><th>Registered</th></tr></thead><tbody>
+    wrap.innerHTML = `<div class="table-wrap"><table><thead><tr>${bulkOn ? `<th class="pick"><input type="checkbox" data-all title="Select everyone on this page" ${allOnPage ? 'checked' : ''}></th>` : ''}<th>Email</th><th>Username</th><th>Sponsor</th><th>Status</th><th>Membership until</th><th class="num">Runs</th><th class="num">Directs</th><th class="num">Balance (USDT)</th><th class="num">ALLI</th><th>Registered</th></tr></thead><tbody>
       ${r.rows.map((m) => `<tr class="clickable" data-id="${m.id}">${bulkOn ? `<td class="pick"><input type="checkbox" data-pick="${m.id}" ${sel.has(m.id) ? 'checked' : ''} aria-label="Select ${esc(m.username || m.email)}"></td>` : ''}<td class="mono">${esc(m.email)}</td><td>${esc(m.username || '—')}</td><td>${sponsorCell(m.sponsor, m.sponsor_email)}</td>
         <td>${pill(memberStatus(m))}</td><td>${day(m.membership_expires_at)}</td><td class="num">${m.run_cycles}</td><td class="num">${m.directs}</td>
-        <td class="num">${usdt(m.balance)}</td><td>${day(m.created_at)}</td></tr>`).join('') || `<tr><td colspan="${bulkOn ? 10 : 9}" class="empty">No members match</td></tr>`}
+        <td class="num">${usdt(m.balance)}</td><td class="num">${num(m.alli_balance, 2)}</td><td>${day(m.created_at)}</td></tr>`).join('') || `<tr><td colspan="${bulkOn ? 11 : 10}" class="empty">No members match</td></tr>`}
     </tbody></table></div>`;
     wrap.appendChild(pager(r, (p) => { f.page = p; draw().catch(fail); }));
     wrap.querySelectorAll('tr[data-id]').forEach((tr) => tr.onclick = () => memberDrawer(Number(tr.dataset.id), draw));
@@ -522,16 +561,24 @@ async function drawMemberDrawer(id, refresh) {
     <p>${pill(st)} ${m.legacy ? '<span class="pill p-grey">migrated</span>' : ''}</p>
     ${m.suspended_at ? `<p class="error">Suspended ${dt(m.suspended_at)}: ${esc(m.suspended_reason)}</p>` : ''}
     <div class="grid g4" style="margin:14px 0">
-      <div class="card stat"><div class="label">Balance</div><div class="value">${usdt(m.balance)}</div></div>
-      <div class="card stat"><div class="label">Deposited</div><div class="value">${usdt(d.totals.deposited)}</div></div>
+      <div class="card stat"><div class="label">Balance (USDT)</div><div class="value">${usdt(m.balance)}</div></div>
+      <div class="card stat"><div class="label">Deposited (USDT)</div><div class="value">${usdt(d.totals.deposited)}</div></div>
       <div class="card stat"><div class="label">Commissions earned</div><div class="value">${usdt(d.totals.commissionsEarned)}</div></div>
-      <div class="card stat"><div class="label">Withdrawn</div><div class="value">${usdt(d.totals.withdrawn)}</div></div>
+      <div class="card stat"><div class="label">Withdrawn (USDT)</div><div class="value">${usdt(d.totals.withdrawn)}</div></div>
+    </div>
+    <div class="grid g4" style="margin:0 0 14px">
+      <div class="card stat"><div class="label">ALLI in ALLI Run</div><div class="value">${num(m.alli_balance, 4)}</div><div class="sub">${num(d.alli.totals.swapped, 2)} from stars</div></div>
+      <div class="card stat"><div class="label">ALLI deposited</div><div class="value">${num(d.alli.totals.deposited, 4)}</div><div class="sub">${Number(d.alli.totals.unswept) ? `${num(d.alli.totals.unswept, 2)} not swept yet` : 'all swept'}</div></div>
+      <div class="card stat"><div class="label">ALLI withdrawn</div><div class="value">${num(d.alli.totals.withdrawn, 4)}</div><div class="sub">${Number(d.alli.totals.pending) ? `${num(d.alli.totals.pending, 2)} on its way` : 'none on its way'}</div></div>
+      <div class="card stat"><div class="label">ALLI in their own wallet</div><div class="value">${d.onChain.wallet != null ? num(d.onChain.wallet, 4) : '—'}</div><div class="sub">${d.onChain.available ? 'on chain, read just now' : 'chain not readable from the web server'}</div></div>
     </div>
     <div class="card"><dl class="kv">
       <dt>Email</dt><dd class="mono">${esc(m.email)}</dd><dt>Username</dt><dd>${esc(m.username || '— (not chosen yet)')}</dd>
       <dt>Membership until</dt><dd>${dt(m.membership_expires_at)} · ${d.totals.memberships} purchased · ${d.totals.extraRunsBought} extra runs bought</dd><dt>Run cycles</dt><dd>${m.run_cycles}</dd><dt>Alli stars</dt><dd>${m.stars}</dd>
       <dt>Shoe tier</dt><dd>${shoeCell(d.shoe, m.shoe_tier)} · ${num(m.step_carry, 0)} steps saved for the next run</dd>
       <dt>ALLI held in ALLI Run</dt><dd>${num(m.alli_balance, 6)} <span class="note">(stars swapped, ALLI deposited to the deposit address${Number(d.totals.alliDeposited) ? `: ${num(d.totals.alliDeposited, 6)} so far` : ''}, and any old AURA RUN balance)</span></dd>
+      <dt>Own wallet</dt><dd>${addrLink(m.wallet_address)}${d.onChain.wallet != null ? ` <span class="note">· ${num(d.onChain.wallet, 6)} ALLI on chain. That ALLI is the member's own; only ALLI sent to the deposit address is credited.</span>` : ''}</dd>
+      ${d.onChain.depositAddress != null && Number(d.onChain.depositAddress) ? `<dt>ALLI at deposit address</dt><dd>${num(d.onChain.depositAddress, 6)} <span class="note">on chain, waiting to be swept${Number(d.onChain.depositAddress) > Number(d.alli.totals.unswept) + 1e-9 ? ' · <b class="warn">more than was credited: a deposit may have been missed (Dashboard → Credit a missed deposit)</b>' : ''}</span></dd>` : ''}
       <dt>Deposit address</dt><dd>${addrLink(m.deposit_address)}</dd><dt>Registered</dt><dd>${dt(m.created_at)}</dd>
       <dt>Upline</dt><dd>${d.upline.length ? d.upline.map((u) => `Gen ${u.generation}: ${u.username ? esc(u.username) : `<span class="mono">${esc(u.email || '(no username)')}</span> <span class="note">(no username yet)</span>`}`).join(' · ') : '— (no sponsor)'}${m.sponsor_source ? ` <span class="note">· ${({ invite: 'joined with an invite link', default: 'placed under the default sponsor', legacy: 'back under their old AURA RUN sponsor' })[m.sponsor_source]}</span>` : ''}</dd>
       ${d.sponsorChanges?.length ? `<dt>Sponsor changes</dt><dd>${d.sponsorChanges.map((c) => `${day(c.created_at)}: ${esc(c.from_sponsor || 'none')} → <b>${esc(c.to_sponsor || '?')}</b> <span class="note">(${esc(c.reason || c.source)}${c.actor ? `, ${esc(c.actor)}` : ''})</span>`).join('<br>')}</dd>` : ''}
@@ -558,13 +605,18 @@ async function drawMemberDrawer(id, refresh) {
         <td class="num" style="color:${e.amount < 0 ? 'var(--red)' : 'var(--green)'}">${e.amount > 0 ? '+' : ''}${e.amount}</td><td class="num">${e.balance_after}</td>
         <td>${e.kind !== 'admin_adjustment' ? '<span class="note">automatic</span>' : `${esc(e.actor || '')}<br><span class="note">${esc(e.reason || '')}${e.note ? ` · shown to member: “${esc(e.note)}”` : ''}</span>`}</td></tr>`).join('') || '<tr><td colspan="5" class="empty">None</td></tr>'}
     </tbody></table></div>
+    <div class="section-title">ALLI <small>swaps, deposits, withdrawals, last 100</small></div>
+    <div class="table-wrap"><table><thead><tr><th>Date</th><th>Type</th><th class="num">Change</th><th class="num">After</th><th>Tx</th></tr></thead><tbody>
+      ${d.alli.entries.map((e) => { const out = e.kind === 'withdrawal'; return `<tr><td>${dt(e.created_at)}</td><td>${esc(({ swap: `Swapped ${e.stars ?? ''} stars`, legacy_import: 'Old AURA RUN balance', deposit: 'Deposit', withdrawal: 'Withdrawal', withdrawal_reversal: 'Withdrawal refunded' })[e.kind] || e.kind)}</td>
+        <td class="num" style="color:${out ? 'var(--red)' : 'var(--green)'}">${out ? '−' : '+'}${num(e.amount, 6)}</td><td class="num">${num(e.balance_after, 6)}</td><td>${txLink(e.deposit_tx || e.withdrawal_tx)}</td></tr>`; }).join('') || '<tr><td colspan="5" class="empty">No ALLI yet</td></tr>'}
+    </tbody></table></div>
     <div class="section-title">Ledger <small>last 100 entries</small></div>
     <div class="table-wrap"><table><thead><tr><th>Date</th><th>Type</th><th class="num">Amount</th></tr></thead><tbody>
       ${d.ledger.map((l) => `<tr><td>${dt(l.created_at)}</td><td>${esc(KIND[l.kind] || l.kind)}</td><td class="num" style="color:${Number(l.amount) < 0 ? 'var(--red)' : 'var(--green)'}">${Number(l.amount) > 0 ? '+' : ''}${usdt(l.amount)}</td></tr>`).join('') || '<tr><td colspan="3" class="empty">No transactions</td></tr>'}
     </tbody></table></div>
     <div class="section-title">Withdrawals</div>
     <div class="table-wrap"><table><thead><tr><th>Date</th><th>To</th><th class="num">Net</th><th>Status</th><th>Tx</th></tr></thead><tbody>
-      ${d.withdrawals.map((w) => `<tr><td>${dt(w.created_at)}</td><td class="mono">${esc(short(w.to_address))}</td><td class="num">${usdt(w.net_amount)}</td><td>${pill(w.status)}</td><td>${txLink(w.tx_hash)}</td></tr>`).join('') || '<tr><td colspan="5" class="empty">None</td></tr>'}
+      ${d.withdrawals.map((w) => `<tr><td>${dt(w.created_at)}</td><td class="mono">${esc(short(w.to_address))}</td><td class="num">${w.currency === 'ALLI' ? `${num(w.net_amount, 4)} <b>ALLI</b>` : `${usdt(w.net_amount)} USDT`}</td><td>${pill(w.status)}</td><td>${txLink(w.tx_hash)}</td></tr>`).join('') || '<tr><td colspan="5" class="empty">None</td></tr>'}
     </tbody></table></div>
   </div>`;
   const close = () => { ov.innerHTML = ''; };
@@ -1418,15 +1470,15 @@ async function pageWallet(el) {
     </div>
 
     <div class="card" style="margin-top:14px"><h3>Settlement / Sweep history</h3>
-      <p class="note">USDT that members deposit lands in their own deposit addresses and is credited to them. The worker then sends each address just enough BNB for gas from the hot wallet, and moves its USDT into the hot wallet. Members' balances do not change. Sweeping needs the deposit seed (<span class="mono">DEPOSIT_MNEMONIC</span>) in .env.payout.</p>
+      <p class="note">USDT and ALLI that members deposit land in their own deposit addresses and are credited to them. The worker then sends each address just enough BNB for gas from the hot wallet, and moves its USDT, then its ALLI, into the hot wallet. Members' balances do not change. Sweeping needs the deposit seed (<span class="mono">DEPOSIT_MNEMONIC</span>) in .env.payout.</p>
       <div class="grid g4">
-        <div class="card stat"><div class="label">Waiting to be swept</div><div class="value">${usdt(w.unsweptDeposits.unswept)}</div><div class="sub">${w.unsweptDeposits.n} deposits</div></div>
-        <div class="card stat good"><div class="label">Swept so far</div><div class="value">${usdt(sw.totals.swept)}</div><div class="sub">${num(sw.totals.sweptCount, 0)} sweeps</div></div>
+        <div class="card stat"><div class="label">Waiting to be swept</div><div class="value">${usdt(w.unsweptDeposits.unswept)} USDT</div><div class="sub">${w.unsweptDeposits.n} deposits${w.unsweptAlliDeposits ? ` · ${num(w.unsweptAlliDeposits.unswept, 2)} ALLI (${w.unsweptAlliDeposits.n})` : ''}</div></div>
+        <div class="card stat good"><div class="label">Swept so far</div><div class="value">${usdt(sw.totals.swept)} USDT</div><div class="sub">${num(sw.totals.sweptCount, 0)} sweeps · ${num(sw.totals.alliSwept, 2)} ALLI (${num(sw.totals.alliSweptCount, 0)})</div></div>
         <div class="card stat"><div class="label">Gas sent for sweeps</div><div class="value">${num(sw.totals.gas, 6)}</div><div class="sub">BNB from the hot wallet</div></div>
         <div class="card stat ${Number(sw.totals.failed) ? 'bad' : ''}"><div class="label">Sweeper</div><div class="sub" style="color:var(--text);font-size:13px">${esc(sw.status?.message || 'not running yet')}</div><div class="sub">${num(sw.totals.active, 0)} in progress · ${num(sw.totals.failed, 0)} need staff</div></div>
       </div>
-      ${sw.rows.length ? `<div class="table-wrap" style="margin-top:12px"><table><thead><tr><th>Date</th><th>User</th><th>Deposit address</th><th class="num">USDT</th><th class="num">Gas (BNB)</th><th>Sweep tx</th><th>Swept</th></tr></thead><tbody>
-        ${sw.rows.map((r) => `<tr><td>${dt(r.swept_at || r.created_at)}</td><td class="mono">${esc(r.email)}</td><td>${addrLink(r.deposit_address)}</td><td class="num">${usdt(r.amount)}</td><td class="num">${num(r.gas_total, 6)}</td>
+      ${sw.rows.length ? `<div class="table-wrap" style="margin-top:12px"><table><thead><tr><th>Date</th><th>User</th><th>Deposit address</th><th class="num">Amount</th><th class="num">Gas (BNB)</th><th>Sweep tx</th><th>Swept</th></tr></thead><tbody>
+        ${sw.rows.map((r) => `<tr><td>${dt(r.swept_at || r.created_at)}</td><td class="mono">${esc(r.email)}</td><td>${addrLink(r.deposit_address)}</td><td class="num">${r.currency === 'ALLI' ? `${num(r.amount, 4)} ALLI` : `${usdt(r.amount)} USDT`}</td><td class="num">${num(r.gas_total, 6)}</td>
           <td>${txLink(r.sweep_tx_hash || r.gas_tx_hash)}</td>
           <td><span class="pill ${(SWEEP[r.status] || [])[1] || 'p-grey'}">${esc((SWEEP[r.status] || [r.status])[0])}</span>${r.error ? `<br><span class="note">${esc(r.error)}</span>` : ''}</td></tr>`).join('')}
       </tbody></table></div>` : '<p class="note" style="margin-top:12px">No sweeps yet.</p>'}

@@ -11,6 +11,7 @@ export const PERMISSIONS = Object.freeze({
   'members.stars': 'Add or remove member stars',
   'members.legacy': 'Old AURA RUN accounts: import the archive, answer requests, move old accounts',
   'withdrawals.process': 'Approve and reject withdrawals',
+  'deposits.credit': 'Credit a missed USDT or ALLI deposit from its transaction hash',
   'finance.view': 'View finance, commissions and reports',
   'commission.edit': 'Edit membership price and commission rates',
   'settings.edit': 'Edit system settings (withdrawal limits, maintenance, sign-up rules)',

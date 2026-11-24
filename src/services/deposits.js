@@ -282,7 +282,7 @@ async function scanRange({ db, provider, chain, from, to, addrTopics, byAddress,
  * and only once the transaction has the same confirmations the watcher waits for. Without `confirm` it reports and
  * changes nothing. Returns { blockNumber, confirmations, transfers: [{ userId, email, to, from, amount, token, credited }] }.
  */
-export async function creditDepositTx({ db, provider, chain, txHash, confirm = false }) {
+export async function creditDepositTx({ db, provider, chain, txHash, confirm = false, actorId = null }) {
   if (!/^0x[0-9a-fA-F]{64}$/.test(String(txHash ?? ''))) throw new Error('Give the transaction hash: 0x followed by 64 hex characters.');
   const receipt = await provider.getTransactionReceipt(txHash);
   if (!receipt) {
@@ -317,7 +317,7 @@ export async function creditDepositTx({ db, provider, chain, txHash, confirm = f
     transfers.push(t);
   }
   if (confirm && transfers.some((t) => t.credited)) {
-    await audit(db, { action: 'deposits.credit_tx', details: { txHash: receipt.hash, credited: transfers.filter((t) => t.credited).map((t) => ({ userId: t.userId, amount: t.amount, token: t.token })) } });
+    await audit(db, { actorId, action: 'deposits.credit_tx', details: { txHash: receipt.hash, credited: transfers.filter((t) => t.credited).map((t) => ({ userId: t.userId, amount: t.amount, token: t.token })) } });
   }
   return { blockNumber: Number(receipt.blockNumber), confirmations, transfers };
 }

@@ -252,8 +252,28 @@ app's Wallet and Wallet › ALLI show one total, with "from stars" and "deposite
 - `GET /api/me` has `alliSources: { stars, deposits }` (all-time totals) and `alliToken` (the contract members send).
 - Free tier (`freeTierWithdrawals` off): a member who never bought a membership may withdraw the ALLI they deposited,
   less what they withdrew (`alliWithdrawals.ownLimit` in `GET /api/me`); ALLI from stars stays until they are a member.
-- **Not swept yet.** Deposited ALLI stays at the member's deposit address (the deposit seed holds its key). ALLI
-  withdrawals are paid from the hot wallet's ALLI as before, so keep the hot wallet's ALLI topped up.
+- **Swept into the hot wallet** like USDT (migration 022, `sweeps.currency`): once a deposit address holds at least
+  `SWEEP_MIN_ALLI` (1) ALLI, the treasury worker sends it gas if needed and moves its ALLI to the hot wallet, after any
+  USDT at that address. ALLI withdrawals are paid from there. The back office (System Wallet & Gas) shows ALLI waiting
+  to be swept and swept so far.
+- **A deposit the watcher missed** (for example ALLI sent before the watcher looked for ALLI, which was before 021 was
+  deployed and the workers restarted): Dashboard → **Credit a missed deposit**, permission `deposits.credit`. Paste the
+  transaction hash from BscScan; it shows what it would credit, then credits it on confirm, audited with the staff
+  member. Same rules as `npm run credit-deposit`: confirmations, deposit addresses only, never twice.
+- **The member's own wallet** (made at sign-up, keys in their browser) is not a deposit address: ALLI sent there stays
+  theirs and is never credited. The web server reads its ALLI on chain (`src/lib/chainReader.js`, `BSC_RPC_URL`, cached
+  a minute per address) so the member sees it on Wallet and Wallet › ALLI (`GET /api/me/alli-wallet`), with a pointer to
+  the deposit address, and staff see it on the member's page.
+
+### ALLI in the back office
+
+- **Dashboard → ALLI**: held by members (what the system owes in ALLI), deposited, withdrawn (sent, net of fee; and on
+  its way), swept and still at deposit addresses, swapped from stars. All time, with this period's deposits and
+  withdrawals. ALLI withdrawal fees are reported here, not in USDT revenue.
+- **Members** list: an ALLI column (each member's ALLI held in ALLI Run).
+- **Member page**: ALLI held, deposited, withdrawn, and in their own wallet on chain; the ALLI at their deposit address
+  on chain (with a warning when it is more than was credited: a missed deposit); and the ALLI history with each
+  transaction. Withdrawals show their currency.
 
 ## Withdrawals
 
@@ -323,7 +343,7 @@ As on the old AURA RUN system (the client's request), there are **two wallets**:
 - **Balances**: the worker reads the BNB, USDT and ALLI of both wallets from the chain every 30 seconds
   (`WALLETS_POLL_MS`) for the back office. ALLI is ALLICOIN (`ALLI_ADDRESS`, the mainnet contract by default; none on
   testnet).
-- **Sweeping** (`src/services/sweeps.js`). Members deposit USDT to their own deposit addresses. The worker, when no
+- **Sweeping** (`src/services/sweeps.js`). Members deposit USDT (and ALLI, swept the same way after the USDT) to their own deposit addresses. The worker, when no
   withdrawal needs the hot wallet, takes the oldest member with unswept deposits whose address holds at least
   `SWEEP_MIN_USDT`:
   1. If the address has too little BNB for the transfer, the hot wallet sends it exactly what the transfer costs plus
@@ -342,7 +362,7 @@ As on the old AURA RUN system (the client's request), there are **two wallets**:
   keep `.env.payout` at `chmod 600` with a backup offline, and keep only a few days of withdrawals in the hot wallet:
   move the rest to the treasury.
 
-Settings (`.env`): `SWEEP_MIN_USDT` (1), `SWEEP_GAS_BUFFER_PERCENT` (20), `SWEEP_MAX_ATTEMPTS` (3), `SWEEP_CONFIRMATIONS`
+Settings (`.env`): `SWEEP_MIN_USDT` (1), `SWEEP_MIN_ALLI` (1), `SWEEP_GAS_BUFFER_PERCENT` (20), `SWEEP_MAX_ATTEMPTS` (3), `SWEEP_CONFIRMATIONS`
 (as `PAYOUT_CONFIRMATIONS`), `SWEEP_POLL_MS` (60000: how often to look for new deposits when idle), and
 `PAYOUT_MIN_BNB` (0.005: the hot wallet never spends its last BNB on gas).
 
