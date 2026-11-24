@@ -90,6 +90,7 @@ export async function resetForLaunch(db, { keepEmails = [], confirm = false, for
       await run('legacy_requests decider cleared', 'UPDATE legacy_requests SET decided_by = NULL WHERE decided_by IN (?)', [ids]);
       // Stars, ALLI and run cycles.
       await run('alli_entries', 'DELETE FROM alli_entries WHERE user_id IN (?) OR star_entry_id IN (?)', [ids, IN(starIds)]);
+      await run('alli_deposits', 'DELETE FROM alli_deposits WHERE user_id IN (?)', [ids]);
       await run('star_entries', 'DELETE FROM star_entries WHERE id IN (?)', [IN(starIds)]);
       await run('star_entries actor cleared', 'UPDATE star_entries SET actor_id = NULL WHERE actor_id IN (?)', [ids]);
       await run('run_cycle_entries', 'DELETE FROM run_cycle_entries WHERE user_id IN (?) OR run_id IN (?)', [ids, IN(runIds)]);

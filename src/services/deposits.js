@@ -1,6 +1,6 @@
 import { id as keccakId, zeroPadValue, getAddress } from 'ethers';
 import { withTx } from '../db.js';
-import { fromUnits } from '../lib/money.js';
+import { fromUnits, toUnits } from '../lib/money.js';
 import { post } from './ledger.js';
 import { notify } from './notify.js';
 import { audit } from './audit.js';
@@ -130,7 +130,60 @@ export async function creditDeposit(db, { userId, txHash, logIndex, blockNumber,
 }
 
 /**
- * Scans confirmed blocks since the last run for USDT transfers into user deposit addresses.
+ * Credits one on-chain ALLI transfer into a member's deposit address to the ALLI they hold in ALLI Run
+ * (users.alli_balance, with an alli_entries 'deposit' row), under the member's row lock. Idempotent like
+ * creditDeposit: one credit per (tx_hash, log_index). Returns true if it was newly credited.
+ */
+export async function creditAlliDeposit(db, { userId, txHash, logIndex, blockNumber, from, amount }) {
+  if (amount <= 0n) return false;
+  return withTx(db, async (conn) => {
+    const [res] = await conn.query(
+      `INSERT IGNORE INTO alli_deposits (user_id, tx_hash, log_index, block_number, from_address, amount)
+       VALUES (?, ?, ?, ?, ?, ?)`,
+      [userId, txHash.toLowerCase(), logIndex, blockNumber, from, fromUnits(amount)],
+    );
+    if (res.affectedRows === 0) return false;
+    const [[u]] = await conn.query('SELECT alli_balance FROM users WHERE id = ? FOR UPDATE', [userId]);
+    const after = toUnits(u.alli_balance) + amount;
+    await conn.query('UPDATE users SET alli_balance = ? WHERE id = ?', [fromUnits(after), userId]);
+    await conn.query(
+      'INSERT INTO alli_entries (user_id, kind, amount, balance_after, alli_deposit_id) VALUES (?, ?, ?, ?, ?)',
+      [userId, 'deposit', fromUnits(amount), fromUnits(after), Number(res.insertId)],
+    );
+    const n = Number(fromUnits(amount)).toLocaleString('en-US', { maximumFractionDigits: 6 });
+    await notify(conn, userId, {
+      kind: 'deposit', title: `${n} ALLI deposit received`,
+      body: `${n} ALLI arrived at your deposit address and is in your ALLI balance.`,
+      link: '/wallet/alli', cta: 'See your ALLI',
+    });
+    return true;
+  });
+}
+
+/** The tokens deposits are credited in: USDT always, ALLI when this network has an ALLI contract. */
+export function depositTokens(chain) {
+  return [chain.usdtAddress, chain.alliAddress].filter(Boolean);
+}
+
+/** `address` for an eth_getLogs / eth_subscribe filter: one token, or a list (one call for both, no extra RPC cost). */
+export function tokenFilterAddress(chain) {
+  const t = depositTokens(chain);
+  return t.length === 1 ? t[0] : t;
+}
+
+/** Credits one Transfer log into a member's deposit address in the token it moved; false for any other token. */
+function creditTokenTransfer(db, chain, lg, row) {
+  const token = String(lg.address ?? '').toLowerCase();
+  if (token === chain.usdtAddress.toLowerCase()) return creditDeposit(db, row);
+  if (chain.alliAddress && token === chain.alliAddress.toLowerCase()) return creditAlliDeposit(db, row);
+  return Promise.resolve(false);
+}
+
+const tokenName = (chain, lg) =>
+  chain.alliAddress && String(lg.address ?? '').toLowerCase() === chain.alliAddress.toLowerCase() ? 'ALLI' : 'USDT';
+
+/**
+ * Scans confirmed blocks since the last run for USDT and ALLI transfers into user deposit addresses.
  * `provider` needs getBlockNumber() and getLogs(filter) — an ethers JsonRpcProvider in production.
  * Returns { from, to, credited, head } or null when there is nothing new to scan (`seen.head` is set either way).
  */
@@ -187,12 +240,12 @@ export async function scanDeposits({ db, provider, chain, log = console, seen = 
   return { from: last + 1, to: safeHead, credited, head };
 }
 
-/** USDT transfers into deposit addresses in blocks `from`..`to`, credited; returns how many were new. */
+/** USDT and ALLI transfers into deposit addresses in blocks `from`..`to`, credited; returns how many were new. */
 async function scanRange({ db, provider, chain, from, to, addrTopics, byAddress, log }) {
   let credited = 0;
   for (let i = 0; i < addrTopics.length; i += ADDRESS_BATCH) {
     const logs = await provider.getLogs({
-      address: chain.usdtAddress,
+      address: tokenFilterAddress(chain),
       fromBlock: from,
       toBlock: to,
       topics: [TRANSFER_TOPIC, null, addrTopics.slice(i, i + ADDRESS_BATCH)],
@@ -201,7 +254,7 @@ async function scanRange({ db, provider, chain, from, to, addrTopics, byAddress,
       const toAddr = topicToAddress(lg.topics[2]);
       const userId = byAddress.get(toAddr);
       if (!userId) continue;
-      const ok = await creditDeposit(db, {
+      const ok = await creditTokenTransfer(db, chain, lg, {
         userId,
         txHash: lg.transactionHash,
         logIndex: lg.index ?? lg.logIndex,
@@ -211,7 +264,7 @@ async function scanRange({ db, provider, chain, from, to, addrTopics, byAddress,
       });
       if (ok) {
         credited++;
-        log.info?.({ userId, tx: lg.transactionHash, amount: fromUnits(BigInt(lg.data)) }, 'deposit credited');
+        log.info?.({ userId, tx: lg.transactionHash, amount: fromUnits(BigInt(lg.data)), token: tokenName(chain, lg) }, 'deposit credited');
       }
     }
   }
@@ -219,14 +272,15 @@ async function scanRange({ db, provider, chain, from, to, addrTopics, byAddress,
 }
 
 /**
- * Credits the USDT a single transaction sent to member deposit addresses, found by its hash (scripts/credit-deposit.js).
+ * Credits the USDT and ALLI a single transaction sent to member deposit addresses, found by its hash
+ * (scripts/credit-deposit.js).
  * For a deposit the watcher has not reached yet, e.g. while it catches up through a long backlog on a provider that
  * allows only a few blocks per eth_getLogs. It reads the transaction receipt, which providers do not cap.
  *
  * Safe to run more than once and alongside the watcher: credits are one per (transaction, log index), so the watcher
- * skips this deposit when it reaches the block. Only USDT Transfer logs into a member's deposit address count, and only
- * once the transaction has the same confirmations the watcher waits for. Without `confirm` it reports and changes nothing.
- * Returns { blockNumber, confirmations, transfers: [{ userId, email, to, from, amount, credited }] }.
+ * skips this deposit when it reaches the block. Only USDT and ALLI Transfer logs into a member's deposit address count,
+ * and only once the transaction has the same confirmations the watcher waits for. Without `confirm` it reports and
+ * changes nothing. Returns { blockNumber, confirmations, transfers: [{ userId, email, to, from, amount, token, credited }] }.
  */
 export async function creditDepositTx({ db, provider, chain, txHash, confirm = false }) {
   if (!/^0x[0-9a-fA-F]{64}$/.test(String(txHash ?? ''))) throw new Error('Give the transaction hash: 0x followed by 64 hex characters.');
@@ -234,7 +288,7 @@ export async function creditDepositTx({ db, provider, chain, txHash, confirm = f
   if (!receipt) {
     throw Object.assign(new Error('This transaction was not found on the chain (yet). Check the hash, and that BSC_RPC_URL is BNB Smart Chain mainnet.'), { code: 'NOT_FOUND' });
   }
-  if (Number(receipt.status) !== 1) throw new Error('This transaction failed on chain; it moved no USDT.');
+  if (Number(receipt.status) !== 1) throw new Error('This transaction failed on chain; it moved no tokens.');
   const head = await provider.getBlockNumber();
   const confirmations = head - Number(receipt.blockNumber) + 1;
   if (confirmations < chain.confirmations) {
@@ -244,24 +298,26 @@ export async function creditDepositTx({ db, provider, chain, txHash, confirm = f
     );
   }
 
-  const usdt = chain.usdtAddress.toLowerCase();
+  const tokens = new Set(depositTokens(chain).map((a) => a.toLowerCase()));
   const transfers = [];
   for (const lg of receipt.logs) {
-    if (String(lg.address).toLowerCase() !== usdt || lg.topics?.[0] !== TRANSFER_TOPIC || lg.topics.length !== 3) continue;
+    if (!tokens.has(String(lg.address).toLowerCase()) || lg.topics?.[0] !== TRANSFER_TOPIC || lg.topics.length !== 3) continue;
     const to = topicToAddress(lg.topics[2]);
     const [[user]] = await db.query('SELECT id, email FROM users WHERE deposit_address = ?', [to]);
     if (!user) continue;
     const amount = BigInt(lg.data);
-    const t = { userId: Number(user.id), email: user.email, to, from: topicToAddress(lg.topics[1]), amount: fromUnits(amount), credited: false };
+    const t = {
+      userId: Number(user.id), email: user.email, to, from: topicToAddress(lg.topics[1]), amount: fromUnits(amount), token: tokenName(chain, lg), credited: false,
+    };
     if (confirm) {
-      t.credited = await creditDeposit(db, {
+      t.credited = await creditTokenTransfer(db, chain, lg, {
         userId: t.userId, txHash: receipt.hash, logIndex: lg.index ?? lg.logIndex, blockNumber: Number(receipt.blockNumber), from: t.from, amount,
       });
     }
     transfers.push(t);
   }
   if (confirm && transfers.some((t) => t.credited)) {
-    await audit(db, { action: 'deposits.credit_tx', details: { txHash: receipt.hash, credited: transfers.filter((t) => t.credited).map((t) => ({ userId: t.userId, amount: t.amount })) } });
+    await audit(db, { action: 'deposits.credit_tx', details: { txHash: receipt.hash, credited: transfers.filter((t) => t.credited).map((t) => ({ userId: t.userId, amount: t.amount, token: t.token })) } });
   }
   return { blockNumber: Number(receipt.blockNumber), confirmations, transfers };
 }

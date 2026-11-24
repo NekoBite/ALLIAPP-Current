@@ -174,9 +174,10 @@ export default async function adminRoutes(app) {
     const [[sums]] = await db.query(
       `SELECT (SELECT COALESCE(SUM(amount),0) FROM deposits WHERE user_id = ?) AS deposited,
               (SELECT COALESCE(SUM(amount),0) FROM commissions WHERE beneficiary_id = ?) AS commissionsEarned,
-              (SELECT COALESCE(SUM(net_amount),0) FROM withdrawals WHERE user_id = ? AND status = 'sent') AS withdrawn,
+              (SELECT COALESCE(SUM(net_amount),0) FROM withdrawals WHERE user_id = ? AND currency = 'USDT' AND status = 'sent') AS withdrawn,
               (SELECT COUNT(*) FROM purchases WHERE user_id = ? AND kind = 'membership') AS memberships,
-              (SELECT COALESCE(SUM(quantity),0) FROM purchases WHERE user_id = ? AND kind = 'extra_runs') AS extraRunsBought`, [id, id, id, id, id],
+              (SELECT COALESCE(SUM(quantity),0) FROM purchases WHERE user_id = ? AND kind = 'extra_runs') AS extraRunsBought,
+              (SELECT COALESCE(SUM(amount),0) FROM alli_deposits WHERE user_id = ?) AS alliDeposited`, [id, id, id, id, id, id],
     );
     const runCycleEntries = await staffRunCycleHistory(db, id, 100);
     const starEntries = await staffStarHistory(db, id, 100);

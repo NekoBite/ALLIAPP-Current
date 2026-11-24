@@ -20,6 +20,7 @@ Admin settings are versioned and audited. The treasury address is protected.
 | Usernames: self-chosen, unique ignoring case, set once | Done |
 | Per-user deposit address (HD-derived from an xpub; no keys on the server) | Done |
 | Deposit watcher: credits USDT transfers once, after confirmations | Done |
+| **ALLI deposits**: the ALLI token sent to a member's deposit address is added to the ALLI they hold in ALLI Run, next to ALLI from stars (see **ALLI deposits**) | Done |
 | Buy membership from balance; time and run cycles stack (run cycles per renewal come from the member's shoe tier: Leather 1, Silver and Gold 30, set on Quests & Rewards) | Done |
 | Extra run cycles add-on: per-run price, monthly cap, commission on percent levels | Done |
 | Free run cycles: 1 for every new sign-up (setting, 0 = off), and manual add/remove by staff with the `members.run_cycles` permission (reason required, audited, member sees a note) | Done |
@@ -233,9 +234,26 @@ A star is worth `starValue` USDT (default 1) of ALLI.
 - **Swap** (`POST /api/me/stars/swap { stars }`, `Idempotency-Key` required): whole stars, at least `swapMinStars`, for
   `stars × starValue ÷ alliPriceUsdt` ALLI, credited to `users.alli_balance` with an `alli_entries` row. Closed until staff
   set `alliPriceUsdt` above 0 and switch `swapEnabled` on (Quests & Rewards). `GET /api/me/alli` is the history.
-- **Not built:** sending that ALLI on-chain to the member's wallet. It needs the ALLI token contract and a funded payout
-  wallet, and should reuse the withdrawal pipeline's sign-save-broadcast design.
+- Sending that ALLI on-chain to the member's wallet is an ALLI withdrawal (see **Withdrawals**).
 - Stars are integers everywhere (column `INT UNSIGNED`).
+
+## ALLI deposits
+
+Members can also deposit the ALLI token (BEP-20, `ALLI_ADDRESS`, default `0x823F…A1Fd` on mainnet) to **the same
+deposit address** they send USDT to. It lands in the same ALLI balance as ALLI from stars (`users.alli_balance`), so the
+app's Wallet and Wallet › ALLI show one total, with "from stars" and "deposited" underneath.
+
+- The deposit watcher and the live feed ask for USDT and ALLI Transfer logs in **one** `eth_getLogs` / `eth_subscribe`
+  (an address list), so watching ALLI costs no extra RPC calls. On a network with no ALLI contract only USDT is watched.
+- Each ALLI transfer is one `alli_deposits` row (unique per transaction and log index, like `deposits` for USDT) and one
+  `alli_entries` row of kind `deposit`, written with the member's row locked. The member gets an "ALLI deposit received"
+  notice. `npm run credit-deposit -- 0xHASH` credits ALLI as well as USDT.
+- `alli_deposits` is its own table so every USDT sum over `deposits` (dashboard, sweeps, free-tier withdrawals) stays USDT.
+- `GET /api/me` has `alliSources: { stars, deposits }` (all-time totals) and `alliToken` (the contract members send).
+- Free tier (`freeTierWithdrawals` off): a member who never bought a membership may withdraw the ALLI they deposited,
+  less what they withdrew (`alliWithdrawals.ownLimit` in `GET /api/me`); ALLI from stars stays until they are a member.
+- **Not swept yet.** Deposited ALLI stays at the member's deposit address (the deposit seed holds its key). ALLI
+  withdrawals are paid from the hot wallet's ALLI as before, so keep the hot wallet's ALLI topped up.
 
 ## Withdrawals
 

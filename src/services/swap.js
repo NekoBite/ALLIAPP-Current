@@ -94,3 +94,17 @@ export async function alliHistory(db, userId, limit = 100) {
     id: r.id, kind: r.kind, amount: fromUnits(toUnits(r.amount)), balanceAfter: fromUnits(toUnits(r.balance_after)), stars: r.stars, createdAt: r.created_at,
   }));
 }
+
+/**
+ * Where a member's ALLI came from, all time, as decimal strings: `stars` (swaps, and old AURA RUN credit) and
+ * `deposits` (the ALLI token sent to their deposit address).
+ */
+export async function alliSources(db, userId) {
+  const [[r]] = await db.query(
+    `SELECT COALESCE(SUM(CASE WHEN kind IN ('swap','legacy_import') THEN ABS(amount) END), 0) AS stars,
+            COALESCE(SUM(CASE WHEN kind = 'deposit' THEN ABS(amount) END), 0) AS deposits
+       FROM alli_entries WHERE user_id = ?`,
+    [userId],
+  );
+  return { stars: fromUnits(toUnits(r.stars)), deposits: fromUnits(toUnits(r.deposits)) };
+}

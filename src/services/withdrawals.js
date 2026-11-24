@@ -14,7 +14,7 @@ const ZERO_ADDRESS = '0x0000000000000000000000000000000000000000';
 
 /**
  * Free tier: a member who has never bought a membership (a free month from the migration campaign does not count).
- * With `freeTierWithdrawals` off, they may withdraw only USDT they deposited themselves: their deposits, less what they
+ * With `freeTierWithdrawals` off, they may withdraw only USDT (or ALLI) they deposited themselves: their deposits, less what they
  * withdrew (a rejected or failed withdrawal comes back) and less anything they spent. Commission, staff adjustments and
  * old-account credits stay in the balance until they buy a membership. It stops accounts made only to farm free
  * credit from cashing it out. Returns null when no limit applies, else the most they may withdraw now (units).
@@ -23,8 +23,18 @@ export async function freeTierWithdrawable(conn, userId, config, currency = 'USD
   if (config.freeTierWithdrawals !== false) return null;
   const [[bought]] = await conn.query("SELECT 1 AS yes FROM purchases WHERE user_id = ? AND kind = 'membership' LIMIT 1", [userId]);
   if (bought) return null;
-  // ALLI cannot be deposited: all a free-tier member holds came from stars or old-account credit.
-  if (currency === 'ALLI') return 0n;
+  if (currency === 'ALLI') {
+    // Only ALLI they deposited themselves, less what they withdrew (a rejected or failed withdrawal comes back). ALLI
+    // from stars or old-account credit stays in ALLI Run until they buy a membership. alli_entries keeps withdrawals
+    // as positive amounts; the kind gives the sign.
+    const [[own]] = await conn.query(
+      `SELECT COALESCE(SUM(CASE kind WHEN 'withdrawal' THEN -ABS(amount) ELSE ABS(amount) END), 0) AS own
+         FROM alli_entries WHERE user_id = ? AND kind IN ('deposit','withdrawal','withdrawal_reversal')`,
+      [userId],
+    );
+    const left = toUnits(own.own);
+    return left > 0n ? left : 0n;
+  }
   const [[own]] = await conn.query(
     `SELECT COALESCE(SUM(CASE WHEN kind IN ('deposit','withdrawal','withdrawal_reversal') OR amount < 0 THEN amount ELSE 0 END), 0) AS own
        FROM ledger_entries WHERE user_id = ?`,
@@ -116,7 +126,11 @@ export async function requestWithdrawal(ctx, { userId, toAddress, amount, idempo
 
     const ownLeft = await freeTierWithdrawable(conn, userId, s, currency);
     if (ownLeft !== null && currency === 'ALLI' && amt > ownLeft) {
-      throw new ValidationError('Until you buy a membership you cannot withdraw ALLI. ALLI from stars becomes withdrawable once you are a member.');
+      throw new ValidationError(
+        ownLeft > 0n
+          ? `Until you buy a membership you can withdraw only ALLI you deposited yourself: up to ${fromUnits(ownLeft)} ALLI now. ALLI from stars becomes withdrawable once you are a member.`
+          : 'Until you buy a membership you can withdraw only ALLI you deposited yourself. ALLI from stars becomes withdrawable once you are a member.',
+      );
     }
     if (ownLeft !== null && amt > ownLeft) {
       throw new ValidationError(

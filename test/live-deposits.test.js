@@ -74,7 +74,7 @@ test('live deposits: a pushed transfer is credited once it has its confirmations
     await until(() => live.status().connected, 'connected');
     const sub = sockets[0].sent.find((m) => m.method === 'eth_subscribe');
     assert.equal(sub.params[0], 'logs');
-    assert.equal(sub.params[1].address, usdt);
+    assert.deepEqual(sub.params[1].address, [usdt, t.cfg.chain.alliAddress], 'USDT and ALLI in one subscription');
     assert.equal(sub.params[1].topics[0], TRANSFER_TOPIC);
     assert.ok(sub.params[1].topics[2].includes(zeroPadValue(u.deposit_address, 32)), 'watches the member\'s deposit address');
 
