@@ -1477,11 +1477,6 @@ async function pageWallet(el) {
         <div class="card stat"><div class="label">Gas sent for USDT sweeps</div><div class="value">${num(sw.totals.gasUsdt, 6)}</div><div class="sub">BNB from the hot wallet</div></div>
         <div class="card stat ${Number(sw.totals.failed) ? 'bad' : ''}"><div class="label">Sweeper</div><div class="sub" style="color:var(--text);font-size:13px">${esc(sw.status?.message || 'not running yet')}</div><div class="sub">${num(sw.totals.active, 0)} in progress · ${num(sw.totals.failed, 0)} need staff</div></div>
       </div>
-      ${w.alliEnabled ? `<div class="grid g4" style="margin-top:12px">
-        <div class="card stat"><div class="label">ALLI waiting to be swept</div><div class="value">${num(w.unsweptAlliDeposits.unswept, 2)} ALLI</div><div class="sub">${w.unsweptAlliDeposits.n} deposits</div></div>
-        <div class="card stat good"><div class="label">ALLI swept so far</div><div class="value">${num(sw.totals.alliSwept, 2)} ALLI</div><div class="sub">${num(sw.totals.alliSweptCount, 0)} sweeps</div></div>
-        <div class="card stat"><div class="label">Gas sent for ALLI sweeps</div><div class="value">${num(sw.totals.gasAlli, 6)}</div><div class="sub">BNB from the hot wallet</div></div>
-      </div>` : ''}
       ${sw.rows.length ? `<div class="table-wrap" style="margin-top:12px"><table><thead><tr><th>Date</th><th>User</th><th>Deposit address</th><th class="num">Amount</th><th class="num">Gas (BNB)</th><th>Sweep tx</th><th>Swept</th></tr></thead><tbody>
         ${sw.rows.map((r) => `<tr><td>${dt(r.swept_at || r.created_at)}</td><td class="mono">${esc(r.email)}</td><td>${addrLink(r.deposit_address)}</td><td class="num">${r.currency === 'ALLI' ? `${num(r.amount, 4)} ALLI` : `${usdt(r.amount)} USDT`}</td><td class="num">${num(r.gas_total, 6)}</td>
           <td>${txLink(r.sweep_tx_hash || r.gas_tx_hash)}</td>
@@ -1491,6 +1486,11 @@ async function pageWallet(el) {
 
     <div class="card" style="margin-top:14px"><h3>ALLI deposits <small>who sent ALLI to their deposit address, newest 100</small></h3>
       <p class="note">Each row is ALLI a member sent to their own deposit address and was credited. It is then swept into the hot wallet, so the hot wallet's ALLI includes it. Staff can credit a missed one from the Dashboard.</p>
+      ${w.alliEnabled ? `<div class="grid g3" style="margin-top:12px">
+        <div class="card stat"><div class="label">ALLI waiting to be swept</div><div class="value">${num(w.unsweptAlliDeposits.unswept, 2)} ALLI</div><div class="sub">${w.unsweptAlliDeposits.n} deposits</div></div>
+        <div class="card stat good"><div class="label">ALLI swept so far</div><div class="value">${num(sw.totals.alliSwept, 2)} ALLI</div><div class="sub">${num(sw.totals.alliSweptCount, 0)} sweeps</div></div>
+        <div class="card stat"><div class="label">Gas sent for ALLI sweeps</div><div class="value">${num(sw.totals.gasAlli, 6)}</div><div class="sub">BNB from the hot wallet</div></div>
+      </div>` : ''}
       ${w.alliDeposits && w.alliDeposits.length ? `<div class="table-wrap" style="margin-top:12px"><table><thead><tr><th>Date</th><th>Member</th><th>Sent from</th><th class="num">ALLI</th><th>Deposit tx</th><th>Hot wallet</th></tr></thead><tbody>
         ${w.alliDeposits.map((d) => `<tr><td>${dt(d.created_at)}</td><td class="mono">${esc(d.email)}${d.username ? `<br><span class="note">@${esc(d.username)}</span>` : ''}</td><td>${addrLink(d.from_address)}</td><td class="num">${num(d.amount, 4)}</td><td>${txLink(d.tx_hash)}</td>
           <td>${d.swept_at ? `<span class="pill p-green">Swept</span> <span class="note">${dt(d.swept_at)}</span>${d.sweep_tx_hash ? `<br>${txLink(d.sweep_tx_hash)}` : ''}` : '<span class="pill p-amber">Waiting to be swept</span>'}</td></tr>`).join('')}
