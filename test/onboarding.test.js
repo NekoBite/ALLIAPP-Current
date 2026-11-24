@@ -10,14 +10,17 @@ after(async () => { await t.close(); });
 const me = async (cookie) => (await t.app.inject({ method: 'GET', url: '/api/me', headers: { cookie } })).json();
 const ready = (cookie, address) => t.app.inject({ method: 'POST', url: '/api/me/wallet-ready', headers: { cookie }, payload: { address } });
 
-test('the wallet screen is for new members, once: it ends when the wallet address is saved, and the first address wins', async () => {
+test('no wallet is made at sign-up: a new member is never sent to the wallet screen and has no wallet address', async () => {
   const { cookie } = await login(t, 'newbie@example.com');
-  assert.equal((await me(cookie)).onboarded, false);
+  assert.equal((await me(cookie)).onboarded, true);
   assert.equal((await me(cookie)).walletAddress, null);
+});
 
+test('an app build still showing the retired wallet screen can save its address once; the first address wins', async () => {
+  const { cookie } = await login(t, 'stale_tab@example.com');
   assert.equal((await ready(cookie, 'not an address')).statusCode, 400);
   assert.equal((await ready(cookie, undefined)).statusCode, 400);
-  assert.equal((await me(cookie)).onboarded, false, 'a refused address does not end onboarding');
+  assert.equal((await me(cookie)).walletAddress, null, 'a refused address is not saved');
 
   const first = Wallet.createRandom().address;
   assert.equal((await ready(cookie, first)).statusCode, 200);
@@ -118,7 +121,7 @@ test('a first Google sign-in creates the account with the referrer as sponsor, a
   const mine = await me(cookie);
   assert.equal(mine.email, 'guest@gmail.com');
   assert.equal(mine.username, null, 'the username step comes next');
-  assert.equal(mine.onboarded, false);
+  assert.equal(mine.onboarded, true, 'no wallet screen');
   assert.equal(mine.sponsor, 'HostUser');
   const [[u]] = await t.db.query('SELECT sponsor_id, google_sub, password_hash FROM users WHERE email = ?', ['guest@gmail.com']);
   assert.deepEqual([u.sponsor_id, u.google_sub, u.password_hash], [sponsorId, 'g-111', null]);
