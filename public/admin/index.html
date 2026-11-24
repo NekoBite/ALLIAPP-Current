@@ -84,6 +84,7 @@
   .seg { display: inline-flex; background: var(--panel); border: 1px solid var(--line); border-radius: 8px; padding: 2px; }
   .seg button { border: 0; background: none; padding: 5px 12px; } .seg button.on { background: var(--accent); color: #04120a; border-radius: 6px; }
   .row { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; }
+  .kv.big { grid-template-columns: minmax(0, 1fr) auto; gap: 18px 20px; font-size: 18px; align-items: baseline; } .kv.big dd { font-size: 24px; text-align: right; word-break: normal; } .kv.big dd b { font-size: 26px; }
   .kv { display: grid; grid-template-columns: 180px 1fr; gap: 6px 16px; } .kv dt { color: var(--muted); } .kv dd { margin: 0; word-break: break-all; }
   .note { color: var(--muted); font-size: 12px; } .warn { color: var(--amber); } .error { color: var(--red); }
   .toggle { display: flex; justify-content: space-between; align-items: flex-start; gap: 16px; }
@@ -703,7 +704,7 @@ async function pageCommissions(el) {
     wrap.innerHTML = `<p class="note">${num(r.total, 0)} payouts · <b style="color:var(--text)">${usdt(r.amount)} USDT</b> in this range</p>
       <div class="table-wrap"><table><thead><tr><th>Date</th><th>Beneficiary (upline)</th><th>Source (team member)</th><th>Purchase</th><th>Gen</th><th>Rule</th><th class="num">Amount (USDT)</th><th>Status</th></tr></thead><tbody>
       ${r.rows.map((c) => `<tr><td>${dt(c.created_at)}</td><td><button class="link" data-member="${c.beneficiary_id}">${esc(c.beneficiary || c.beneficiary_email)}</button></td>
-        <td>${esc(c.source || c.source_email)}</td><td>${c.purchase_kind === 'extra_runs' ? `${c.quantity} extra runs` : 'Membership'} <span class="note">${usdt(c.price)}</span></td><td><span class="pill p-grey">Gen ${c.generation}</span></td><td class="mono">${esc(c.rule.replace('percent:', '').replace('fixed:', 'fixed '))}${c.rule.startsWith('percent') ? '%' : ''}</td>
+        <td>${esc(c.source || c.source_email)}</td><td>${c.purchase_kind === 'extra_runs' ? `${c.quantity} extra runs` : 'Membership'} <span class="note">${usdt(c.price)}</span></td><td><span class="pill p-grey">Gen ${c.generation}</span>${c.rolled_from || c.rolled_from_email ? `<br><span class="note">rolled up from ${esc(c.rolled_from || c.rolled_from_email)}</span>` : ''}</td><td class="mono">${esc(c.rule.replace('percent:', '').replace('fixed:', 'fixed '))}${c.rule.startsWith('percent') ? '%' : ''}</td>
         <td class="num">${usdt(c.amount)}</td><td>${pill('credited').replace('p-grey', 'p-green')}</td></tr>`).join('') || '<tr><td colspan="8" class="empty">No commissions in this range</td></tr>'}
       </tbody></table></div>`;
     wrap.appendChild(pager(r, (p) => { f.page = p; draw().catch(fail); }));
@@ -756,6 +757,9 @@ async function pageCommissionConfig(el) {
         <p class="note">Given once, when a new account is created. Not revenue, and no commission is paid on it. Existing members are not affected.</p>
         <div class="toggle" style="margin-top:16px"><div><b>Uplines must be active members to earn</b><div class="note">When on, a sponsor whose membership has lapsed is skipped. Their share is not passed up the chain.</div></div>
           <label class="switch"><input type="checkbox" id="c-active" ${config.requireActiveMembership ? 'checked' : ''}><span></span></label></div>
+        <div class="toggle" style="margin-top:16px"><div><b>Roll up commission from inactive uplines</b>
+          <div class="note">When on, a share that an upline without an active membership cannot earn is not kept by ALLI: it rolls up to the nearest upline above them with an active membership, who earns it on top of their own generation's share. Example: a member buys, their Gen 1 sponsor has no membership, so the Gen 1 share goes to the Gen 2 sponsor, who also earns the Gen 2 share. It keeps rolling up past several inactive uplines, and also past the last paid generation. If nobody above is active, ALLI keeps it. The total paid never goes above what the generation levels allow. Only applies while "Uplines must be active members" is on. Affects purchases made after you save.</div></div>
+          <label class="switch"><input type="checkbox" id="c-rollup" ${config.rollupCommission ? 'checked' : ''}><span></span></label></div>
       </div>
       <div class="card"><h3>Per purchase</h3><div id="c-summary"></div></div>
     </div>
@@ -782,7 +786,7 @@ async function pageCommissionConfig(el) {
       <span class="note">= ${usdt(l.type === 'percent' ? (price() * Number(l.value || 0)) / 100 : Number(l.value || 0))} USDT</span>
       <button class="danger" data-del="${i}" title="Remove">✕</button></div>`).join('') || '<p class="note">No commission is paid.</p>';
     const total = levels.reduce((s, l) => s + (l.type === 'percent' ? (price() * Number(l.value || 0)) / 100 : Number(l.value || 0)), 0);
-    $('#c-summary', el).innerHTML = `<dl class="kv"><dt>Max commission per purchase</dt><dd><b style="color:${total > price() ? 'var(--red)' : 'var(--amber)'}">${usdt(total)} USDT</b> (${price() ? num((total / price()) * 100, 2) : 0}%)</dd>
+    $('#c-summary', el).innerHTML = `<dl class="kv big"><dt>Max commission per purchase</dt><dd><b style="color:${total > price() ? 'var(--red)' : 'var(--amber)'}">${usdt(total)} USDT</b> (${price() ? num((total / price()) * 100, 2) : 0}%)</dd>
       <dt>Platform keeps at least</dt><dd><b style="color:var(--green)">${usdt(price() - total)} USDT</b></dd><dt>Generations paid</dt><dd>${levels.length}</dd></dl>
       ${total > price() ? '<p class="error">Total commission is more than the price. Saving will be refused.</p>' : ''}`;
     const xp = Number($('#x-price', el).value) || 0;
@@ -799,7 +803,7 @@ async function pageCommissionConfig(el) {
   drawLevels();
   $('#c-save', el).onclick = () => api('/admin/settings', { method: 'PUT', body: { note: $('#c-note', el).value || null, config: {
     membershipPrice: $('#c-price', el).value.trim(), membershipDays: Number($('#c-days', el).value), signupRunCycles: Number($('#c-signup', el).value),
-    requireActiveMembership: $('#c-active', el).checked, commissionLevels: levels.map((l) => ({ type: l.type, value: String(l.value).trim() })),
+    requireActiveMembership: $('#c-active', el).checked, rollupCommission: $('#c-rollup', el).checked, commissionLevels: levels.map((l) => ({ type: l.type, value: String(l.value).trim() })),
     extraRunPrice: $('#x-price', el).value.trim(), extraRunMaxPerMonth: Number($('#x-max', el).value), extraRunCommission: $('#x-comm', el).checked,
   } } }).then(() => toast('Saved. New purchases use these rates.')).catch(fail);
 }

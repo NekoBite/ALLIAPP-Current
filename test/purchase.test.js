@@ -62,6 +62,70 @@ test('a lapsed sponsor is skipped and their share is not passed up', async () =>
   assert.equal(await balance(t, ids.g5), '0.000000000000000000');
 });
 
+/** Runs `fn` with rollupCommission on (the levels are the file's 10 / 5 / 3 / 2 %), then puts the settings back. */
+async function withRollup(fn) {
+  const base = (await currentSettings(t.db)).config;
+  await saveSettings(t.db, { actorId: null, config: { ...base, rollupCommission: true } });
+  try { return await fn(); } finally { await saveSettings(t.db, { actorId: null, config: { ...base, rollupCommission: false } }); }
+}
+
+test('rollup: a lapsed Gen 1 share goes to Gen 2, on top of Gen 2\'s own share; nothing stays unpaid', async () => {
+  await withRollup(async () => {
+    const ids = await chain('r1', { inactive: ['g1'] });
+    const r = await buyMembership(t.db, { userId: ids.buyer });
+    assert.equal(await balance(t, ids.g1), '0.000000000000000000', 'the lapsed sponsor earns nothing');
+    assert.equal(await balance(t, ids.g2), '3.750000000000000000', 'own Gen 2 1.25 + rolled-up Gen 1 2.5');
+    assert.equal(await balance(t, ids.g3), '0.750000000000000000');
+    assert.equal(await balance(t, ids.g4), '0.500000000000000000');
+    assert.deepEqual(r.commissions.map((c) => [c.generation, c.amount, c.rolledUpFrom ?? null]),
+      [[2, '1.25', null], [1, '2.5', 'r1g1'], [3, '0.75', null], [4, '0.5', null]]);
+    const [rows] = await t.db.query('SELECT generation, beneficiary_id, rolled_from_id, ledger_entry_id FROM commissions WHERE purchase_id = ? ORDER BY generation', [r.purchaseId]);
+    assert.deepEqual(rows.map((x) => Number(x.generation)), [1, 2, 3, 4], 'one row per generation');
+    assert.equal(Number(rows[0].beneficiary_id), ids.g2);
+    assert.equal(Number(rows[0].rolled_from_id), ids.g1);
+    assert.ok(rows.every((x) => x.ledger_entry_id), 'each commission knows its ledger row');
+    const [[p]] = await t.db.query('SELECT commission_total FROM purchases WHERE id = ?', [r.purchaseId]);
+    assert.equal(Number(p.commission_total), 5, '2.5 + 1.25 + 0.75 + 0.5');
+  });
+});
+
+test('rollup: shares keep rolling past several lapsed sponsors, and past the last generation', async () => {
+  await withRollup(async () => {
+    const two = await chain('r2', { inactive: ['g1', 'g2'] });
+    await buyMembership(t.db, { userId: two.buyer });
+    assert.equal(await balance(t, two.g3), '4.500000000000000000', 'own Gen 3 0.75 + Gen 1 2.5 + Gen 2 1.25');
+
+    // Gen 4 lapsed: its 0.5 goes to Gen 5, who is beyond the four paid generations.
+    const tail = await chain('r3', { inactive: ['g4'] });
+    await buyMembership(t.db, { userId: tail.buyer });
+    assert.equal(await balance(t, tail.g4), '0.000000000000000000');
+    assert.equal(await balance(t, tail.g5), '0.500000000000000000');
+
+    // Nobody above is active: the platform keeps the share, as before.
+    const none = await chain('r4', { inactive: ['g1', 'g2', 'g3', 'g4', 'g5'] });
+    const r = await buyMembership(t.db, { userId: none.buyer });
+    assert.deepEqual(r.commissions, []);
+  });
+});
+
+test('rollup is off by default: the lapsed share stays with the platform', async () => {
+  const ids = await chain('r5', { inactive: ['g1'] });
+  await buyMembership(t.db, { userId: ids.buyer });
+  assert.equal(await balance(t, ids.g2), '1.250000000000000000');
+});
+
+test('rollup: a member paid twice for one purchase sees both in their history', async () => {
+  await withRollup(async () => {
+    const ids = await chain('r6', { inactive: ['g1'] });
+    await buyMembership(t.db, { userId: ids.buyer });
+    const [rows] = await t.db.query(
+      `SELECT l.amount, c.generation, c.rolled_from_id
+         FROM ledger_entries l LEFT JOIN commissions c ON c.ledger_entry_id = l.id
+        WHERE l.user_id = ? AND l.kind = 'commission' ORDER BY l.id`, [ids.g2]);
+    assert.deepEqual(rows.map((x) => [Number(x.amount), Number(x.generation)]), [[1.25, 2], [2.5, 1]]);
+  });
+});
+
 test('membership time and run cycles stack on renewal', async () => {
   const ids = await chain('c');
   await buyMembership(t.db, { userId: ids.buyer });

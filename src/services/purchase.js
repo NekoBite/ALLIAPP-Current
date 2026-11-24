@@ -31,40 +31,72 @@ async function insertPurchase(conn, { userId, kind, quantity, runCycles, price, 
 
 /**
  * Pays commission up the sponsor chain for one purchase, one generation at a time.
- * A sponsor whose membership has lapsed is skipped when requireActiveMembership is on: their
- * share is not passed further up (no "compression"), it stays with the platform.
+ * A sponsor whose membership has lapsed is skipped when requireActiveMembership is on. Their share is not paid to them:
+ *  - with rollupCommission off it stays with the platform (no "compression");
+ *  - with rollupCommission on it rolls up to the nearest upline above them who is an active member, who is paid it on
+ *    top of their own generation's share (the row keeps the share's own generation and says whose it was). If nobody
+ *    above is active, the platform keeps it. The total paid never goes above what the levels allow, so it stays under
+ *    the price.
  * With percentOnly, fixed-USDT levels are skipped (used for small extra-run purchases).
  */
 async function payCommissions(conn, { buyer, purchaseId, price, cfg, now, percentOnly = false, what = 'a membership' }) {
   const paid = [];
   let total = 0n;
+  const rollup = !!cfg.rollupCommission && !!cfg.requireActiveMembership;
+  // Shares of lapsed sponsors, waiting for an active upline: { generation, level, amount, from }.
+  let pending = [];
+
+  const credit = async (sponsor, { generation, level, amount, from = null }) => {
+    const ledgerId = await post(conn, { userId: sponsor.id, amount, kind: 'commission', refType: 'purchase', refId: purchaseId });
+    await conn.query(
+      'INSERT INTO commissions (purchase_id, beneficiary_id, generation, amount, rule, rolled_from_id, ledger_entry_id) VALUES (?, ?, ?, ?, ?, ?, ?)',
+      [purchaseId, sponsor.id, generation, fromUnits(amount), `${level.type}:${level.value}`, from ? from.id : null, ledgerId],
+    );
+    total += amount;
+    paid.push({
+      generation, userId: sponsor.id, username: sponsor.username, amount: fromUnits(amount),
+      ...(from ? { rolledUpFrom: from.username ?? null } : {}),
+    });
+    // Commission on memberships is emailed too; on extra runs (small, frequent) it is only in the app.
+    await notify(conn, sponsor.id, {
+      kind: 'commission', title: `You earned ${usd(amount)} USDT`,
+      body: from
+        ? `${who(buyer)} bought ${what}. The Gen ${generation} commission of ${usd(amount)} USDT passed up to you because ${who(from)} is not an active member. It is in your balance.`
+        : `${who(buyer)} (Gen ${generation} in your team) bought ${what}. ${usd(amount)} USDT commission is in your balance.`,
+      link: '/referrals/run', cta: 'See your team', email: !percentOnly,
+    });
+  };
+
+  /** An active upline collects the shares waiting for one. */
+  const collect = async (sponsor) => {
+    for (const share of pending) await credit(sponsor, share);
+    pending = [];
+  };
+
   let sponsorId = buyer.sponsor_id;
-  for (let i = 0; i < cfg.commissionLevels.length && sponsorId; i++) {
+  const seen = new Set();
+  for (let i = 0; sponsorId && !seen.has(sponsorId); i++) {
     const generation = i + 1;
+    const withinLevels = i < cfg.commissionLevels.length;
+    // Past the last generation the walk only goes on to hand a waiting share to the next active upline.
+    if (!withinLevels && !(rollup && pending.length)) break;
+    seen.add(sponsorId);
     const [[sponsor]] = await conn.query('SELECT * FROM users WHERE id = ?', [sponsorId]);
     if (!sponsor) break;
-    const level = cfg.commissionLevels[i];
-    const amount = percentOnly && level.type !== 'percent' ? 0n : levelAmount(level, price);
     const eligible = !cfg.requireActiveMembership || isActiveMember(sponsor, now);
-    if (eligible && amount > 0n) {
-      await conn.query(
-        'INSERT INTO commissions (purchase_id, beneficiary_id, generation, amount, rule) VALUES (?, ?, ?, ?, ?)',
-        [purchaseId, sponsor.id, generation, fromUnits(amount), `${level.type}:${level.value}`],
-      );
-      await post(conn, { userId: sponsor.id, amount, kind: 'commission', refType: 'purchase', refId: purchaseId });
-      total += amount;
-      paid.push({ generation, userId: sponsor.id, username: sponsor.username, amount: fromUnits(amount) });
-      // Commission on memberships is emailed too; on extra runs (small, frequent) it is only in the app.
-      await notify(conn, sponsor.id, {
-        kind: 'commission', title: `You earned ${usd(amount)} USDT`,
-        body: `${who(buyer)} (Gen ${generation} in your team) bought ${what}. ${usd(amount)} USDT commission is in your balance.`,
-        link: '/referrals/run', cta: 'See your team', email: !percentOnly,
-      });
+    const level = withinLevels ? cfg.commissionLevels[i] : null;
+    const amount = level && !(percentOnly && level.type !== 'percent') ? levelAmount(level, price) : 0n;
+
+    if (eligible) {
+      // Their own generation's share, then whatever rolled up to them.
+      if (amount > 0n) await credit(sponsor, { generation, level, amount });
+      if (pending.length) await collect(sponsor);
     } else if (amount > 0n) {
-      // Their membership has lapsed: their share stays with ALLI. Tell them, once per purchase, so they can renew.
+      if (rollup) pending.push({ generation, level, amount, from: sponsor });
+      // Their membership has lapsed. Tell them, once per purchase, so they can renew.
       await notify(conn, sponsor.id, {
         kind: 'missed_commission', title: `You missed ${usd(amount)} USDT`,
-        body: `${who(buyer)} (Gen ${generation} in your team) bought ${what}, but your membership is not active, so the ${usd(amount)} USDT commission was not paid. Renew your membership to earn from your team again.`,
+        body: `${who(buyer)} (Gen ${generation} in your team) bought ${what}, but your membership is not active, so the ${usd(amount)} USDT commission was not paid to you${rollup ? ' and passed up to your sponsor' : ''}. Renew your membership to earn from your team again.`,
         link: '/account/balance', cta: 'Renew membership', email: !percentOnly,
       });
     }
