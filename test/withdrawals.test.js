@@ -383,6 +383,19 @@ test('ALLI withdrawals: from ALLI held in ALLI Run, reviewed, paid in the ALLI t
 
   // The free-tier rule: a member who never bought a membership cannot withdraw ALLI while it is off.
   await settings({ freeTierWithdrawals: false });
-  await assert.rejects(req('1000'), /cannot withdraw ALLI/);
+  await assert.rejects(req('1000'), /withdraw only ALLI you deposited yourself\. ALLI from stars/);
+
+  // ALLI they deposited themselves is theirs to withdraw, up to what they deposited, less what they withdrew. ALLI from
+  // stars stays.
+  const d = await makeUser(t, { email: 'alli.d@x.com', username: 'allid' });
+  await t.db.query('UPDATE users SET alli_balance = 4000 WHERE id = ?', [d]); // from stars
+  const reqD = (amount) => requestWithdrawal(t.ctx, { userId: d, toAddress: EXTERNAL, amount, currency: 'ALLI' });
+  const { creditAlliDeposit } = await import('../src/services/deposits.js');
+  assert.equal(await creditAlliDeposit(t.db, { userId: d, txHash: `0x${'5'.repeat(64)}`, logIndex: 0, blockNumber: 1, from: EXTERNAL, amount: toUnits('2500') }), true);
+  assert.equal(await creditAlliDeposit(t.db, { userId: d, txHash: `0x${'5'.repeat(64)}`, logIndex: 0, blockNumber: 1, from: EXTERNAL, amount: toUnits('2500') }), false);
+  assert.equal((await t.db.query('SELECT alli_balance FROM users WHERE id = ?', [d]))[0][0].alli_balance, '6500.000000000000000000');
+  await assert.rejects(reqD('2600'), /up to 2500 ALLI now/);
+  assert.equal((await reqD('1200')).status, 'pending_review');
+  await assert.rejects(reqD('1400'), /up to 1300 ALLI now/);
   await settings({ freeTierWithdrawals: true, alliWithdrawalsEnabled: false, autoApproveBelow: '0' });
 });

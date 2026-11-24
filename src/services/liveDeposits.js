@@ -1,16 +1,16 @@
 import { zeroPadValue } from 'ethers';
-import { TRANSFER_TOPIC, creditDepositTx } from './deposits.js';
+import { TRANSFER_TOPIC, creditDepositTx, tokenFilterAddress } from './deposits.js';
 
 // RPC providers cap OR-lists in topic filters; one subscription per batch of addresses.
 const ADDRESS_BATCH = 200;
 
 /**
- * Live deposits: a WebSocket subscription (eth_subscribe "logs") to USDT Transfer events into members' deposit
+ * Live deposits: a WebSocket subscription (eth_subscribe "logs") to USDT and ALLI Transfer events into members' deposit
  * addresses. The RPC pushes each one as soon as its block is made, and it is credited as soon as it has the
  * confirmations deposits wait for: seconds, not the next poll.
  *
  * Every pushed log is only a hint. It is credited through creditDepositTx, which reads the transaction receipt over
- * the ordinary HTTPS provider, checks it succeeded, has its confirmations and moved USDT into a member's deposit
+ * the ordinary HTTPS provider, checks it succeeded, has its confirmations and moved USDT or ALLI into a member's deposit
  * address. Credits are one per (transaction, log index), so the polling watcher, which keeps running as a backstop
  * for anything missed while the socket was down, never credits a deposit twice.
  *
@@ -77,7 +77,7 @@ export function startLiveDeposits({
     const fresh = [];
     for (let i = 0; i < list.length; i += ADDRESS_BATCH) {
       const topics = [TRANSFER_TOPIC, null, list.slice(i, i + ADDRESS_BATCH).map((a) => zeroPadValue(a, 32))];
-      fresh.push(await rpc('eth_subscribe', ['logs', { address: chain.usdtAddress, topics }]));
+      fresh.push(await rpc('eth_subscribe', ['logs', { address: tokenFilterAddress(chain), topics }]));
     }
     subs = fresh;
     watchedKey = key;

@@ -3,6 +3,7 @@ import { isAddress } from 'ethers';
 import { setUsername, isActiveMember, getUser } from '../services/users.js';
 import { ValidationError } from '../services/settings.js';
 import { balanceOf } from '../services/ledger.js';
+import { fromUnits } from '../lib/money.js';
 import { buyMembership, buyExtraRuns, extraRunsThisMonth } from '../services/purchase.js';
 import { downline } from '../services/referral.js';
 import { setPassword } from '../services/auth.js';
@@ -13,7 +14,7 @@ import { requestWithdrawal, cancelWithdrawal, listUserWithdrawals, freeTierWithd
 import { memberRunCycleHistory } from '../services/runcycles.js';
 import { memberStarHistory } from '../services/stars.js';
 import { startRun, checkpointRun, finishRun, activeRun, starsEarnedToday } from '../services/runs.js';
-import { swapStars, swapInfo, alliHistory } from '../services/swap.js';
+import { swapStars, swapInfo, alliHistory, alliSources } from '../services/swap.js';
 import { SHOE_TIER_NAMES, SHOE_TIERS } from '../services/settings.js';
 import { shoeTierOf } from '../services/shoes.js';
 import {
@@ -59,6 +60,9 @@ export default async function meRoutes(app) {
       runCycles: u.run_cycles,
       stars: u.stars,
       alliBalance: u.alli_balance,
+      // Where the ALLI held in ALLI Run came from, all time: swapped from stars (and old-account credit), and deposited
+      // as the ALLI token to the member's deposit address. The balance is the two less what was withdrawn.
+      alliSources: await alliSources(ctx.db, u.id),
       // Step rewards for the member's shoe tier, and the run the app should pick up again, if one is open.
       rewards: (() => {
         const tier = config.shoeTiers[shoe.tier];
@@ -100,15 +104,22 @@ export default async function meRoutes(app) {
         fee: config.withdrawalFee,
         dailyLimit: config.dailyWithdrawalLimit,
       },
-      // ALLI held in ALLI Run, withdrawn as the ALLI token. `allowed`: false while the free-tier rule keeps this member's
-      // ALLI in ALLI Run (they have never bought a membership).
-      alliWithdrawals: {
-        enabled: config.alliWithdrawalsEnabled && !!ctx.cfg.chain.alliAddress,
-        min: config.minAlliWithdrawal,
-        fee: config.alliWithdrawalFee,
-        dailyLimit: config.dailyAlliWithdrawalLimit,
-        allowed: (await freeTierWithdrawable(ctx.db, u.id, config, 'ALLI')) === null,
-      },
+      // ALLI held in ALLI Run, withdrawn as the ALLI token. `allowed`: false while the free-tier rule keeps all of this
+      // member's ALLI in ALLI Run (they have never bought a membership and deposited no ALLI). `ownLimit`: under that
+      // rule, the most they may withdraw now (the ALLI they deposited, less what they withdrew); null when no limit.
+      alliWithdrawals: await (async () => {
+        const left = await freeTierWithdrawable(ctx.db, u.id, config, 'ALLI');
+        return {
+          enabled: config.alliWithdrawalsEnabled && !!ctx.cfg.chain.alliAddress,
+          min: config.minAlliWithdrawal,
+          fee: config.alliWithdrawalFee,
+          dailyLimit: config.dailyAlliWithdrawalLimit,
+          allowed: left === null || left > 0n,
+          ownLimit: left === null ? null : fromUnits(left),
+        };
+      })(),
+      // ALLI is deposited to the same deposit address as USDT (null on a network with no ALLI contract).
+      alliToken: ctx.cfg.chain.alliAddress || null,
     };
   });
 

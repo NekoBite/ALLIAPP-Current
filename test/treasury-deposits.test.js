@@ -77,7 +77,7 @@ test('deposit scanner credits USDT transfers to user addresses exactly once', as
   const sender = Wallet.createRandom().address;
 
   const mkLog = (to, amount, txHash, index, blockNumber) => ({
-    transactionHash: txHash, index, blockNumber,
+    address: t.cfg.chain.usdtAddress, transactionHash: txHash, index, blockNumber,
     topics: [TRANSFER_TOPIC, zeroPadValue(sender, 32), zeroPadValue(to, 32)],
     data: toBeHex(amount, 32),
   });
@@ -111,13 +111,83 @@ test('deposit scanner credits USDT transfers to user addresses exactly once', as
   assert.deepEqual((await scanDeposits({ db: t.db, provider, chain, log: {} })).from, 111);
 });
 
+test('ALLI deposits: the scanner asks for USDT and ALLI in one eth_getLogs and credits ALLI to the ALLI balance once', async () => {
+  resetDepositChunk();
+  const userId = await makeUser(t, { email: 'alli.dep@x.com', username: 'allidep' });
+  const [[u]] = await t.db.query('SELECT deposit_address FROM users WHERE id = ?', [userId]);
+  const sender = Wallet.createRandom().address;
+  const { usdtAddress, alliAddress } = t.cfg.chain;
+  assert.ok(alliAddress, 'the test network has an ALLI contract');
+  const mk = (token, amount, index) => ({
+    address: token, transactionHash: `0x${'7'.repeat(64)}`, index, blockNumber: 7_005,
+    topics: [TRANSFER_TOPIC, zeroPadValue(sender, 32), zeroPadValue(u.deposit_address, 32)], data: toBeHex(amount, 32),
+  });
+  const logs = [mk(alliAddress, 2_500n * 10n ** 18n, 0), mk(usdtAddress, 10n * 10n ** 18n, 1), mk(Wallet.createRandom().address, 9n * 10n ** 18n, 2)];
+  const filters = [];
+  const provider = {
+    async getBlockNumber() { return 7_100; },
+    async getLogs(f) {
+      filters.push(f);
+      const want = new Set([f.address].flat().map((a) => a.toLowerCase()));
+      return logs.filter((l) => want.has(l.address.toLowerCase()) && l.blockNumber >= f.fromBlock && l.blockNumber <= f.toBlock);
+    },
+  };
+  const chain = { ...t.cfg.chain, confirmations: 15, blockChunk: 1000 };
+  await t.db.query("REPLACE INTO worker_state (name, value) VALUES ('deposits.last_block', '7000')");
+  const alliOf = async () => (await t.db.query('SELECT alli_balance FROM users WHERE id = ?', [userId]))[0][0].alli_balance;
+
+  const r = await scanDeposits({ db: t.db, provider, chain, log: {} });
+  assert.equal(r.credited, 2, 'the ALLI and the USDT; the other token is ignored');
+  assert.ok(filters.every((f) => Array.isArray(f.address) && f.address.length === 2), 'both tokens in the same call: no extra RPC cost');
+  assert.equal(await alliOf(), '2500.000000000000000000');
+  assert.equal(await balance(t, userId), '10.000000000000000000', 'USDT still goes to the USDT balance');
+
+  const [[entry]] = await t.db.query("SELECT kind, amount, balance_after, alli_deposit_id FROM alli_entries WHERE user_id = ?", [userId]);
+  assert.equal(entry.kind, 'deposit');
+  assert.equal(entry.balance_after, '2500.000000000000000000');
+  const [[dep]] = await t.db.query('SELECT id, tx_hash, log_index, amount FROM alli_deposits WHERE user_id = ?', [userId]);
+  assert.equal(Number(entry.alli_deposit_id), Number(dep.id));
+  const [[usdtDeposits]] = await t.db.query('SELECT COUNT(*) AS n FROM deposits WHERE user_id = ?', [userId]);
+  assert.equal(Number(usdtDeposits.n), 1, 'ALLI is kept out of the USDT deposits table');
+  const [[note]] = await t.db.query("SELECT title, link FROM notifications WHERE user_id = ? AND title LIKE '%ALLI%'", [userId]);
+  assert.deepEqual([note.title, note.link], ['2,500 ALLI deposit received', '/wallet/alli']);
+
+  // The same blocks again (a restart, or the live feed got there first): nothing is credited twice.
+  await t.db.query("REPLACE INTO worker_state (name, value) VALUES ('deposits.last_block', '7000')");
+  assert.equal((await scanDeposits({ db: t.db, provider, chain, log: {} })).credited, 0);
+  assert.equal(await alliOf(), '2500.000000000000000000');
+
+  // Swapped ALLI and deposited ALLI add up in one balance, and the member's history shows both.
+  const res = await t.app.inject({ method: 'GET', url: '/api/me/alli', headers: { cookie: (await login(t, 'alli.dep@x.com')).cookie } });
+  assert.deepEqual(res.json().map((x) => [x.kind, x.amount]), [['deposit', '2500']]);
+  const me = (await t.app.inject({ method: 'GET', url: '/api/me', headers: { cookie: (await login(t, 'alli.dep@x.com')).cookie } })).json();
+  assert.equal(me.alliBalance, '2500.000000000000000000');
+  assert.deepEqual(me.alliSources, { stars: '0', deposits: '2500' });
+  assert.equal(me.alliToken, alliAddress);
+
+  // By transaction hash: the ALLI transfer counts, with its token named.
+  const receipt = { hash: logs[0].transactionHash, status: 1, blockNumber: 7_005, logs };
+  const byTx = { ...provider, async getTransactionReceipt() { return receipt; } };
+  const dry = await creditDepositTx({ db: t.db, provider: byTx, chain, txHash: receipt.hash });
+  assert.deepEqual(dry.transfers.map((x) => [x.token, x.amount, x.credited]), [['ALLI', '2500', false], ['USDT', '10', false]]);
+  resetDepositChunk();
+});
+
+test('ALLI deposits: on a network with no ALLI contract only USDT is watched', async () => {
+  const filters = [];
+  const provider = { async getBlockNumber() { return 7_300; }, async getLogs(f) { filters.push(f); return []; } };
+  await t.db.query("REPLACE INTO worker_state (name, value) VALUES ('deposits.last_block', '7200')");
+  await scanDeposits({ db: t.db, provider, chain: { ...t.cfg.chain, alliAddress: '', confirmations: 15, blockChunk: 1000 }, log: {} });
+  assert.ok(filters.length && filters.every((f) => f.address === t.cfg.chain.usdtAddress));
+});
+
 test('deposit scanner: a provider that caps the block range is asked for smaller ranges, and the deposit still lands', async () => {
   resetDepositChunk();
   const userId = await makeUser(t, { email: 'capped@x.com', username: 'capped' });
   const [[u]] = await t.db.query('SELECT deposit_address FROM users WHERE id = ?', [userId]);
   const sender = Wallet.createRandom().address;
   const log = {
-    transactionHash: `0x${'c'.repeat(64)}`, index: 3, blockNumber: 5_370,
+    address: t.cfg.chain.usdtAddress, transactionHash: `0x${'c'.repeat(64)}`, index: 3, blockNumber: 5_370,
     topics: [TRANSFER_TOPIC, zeroPadValue(sender, 32), zeroPadValue(u.deposit_address, 32)],
     data: toBeHex(12n * 10n ** 18n, 32),
   };

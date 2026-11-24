@@ -10,7 +10,10 @@ Store). Read `alli-app/docs/handoff/native-apps.md` first. The server part, whic
 (a bearer token next to the cookie) and a one-time-code handoff for Google sign-in._
 
 _**Garden v2** is still designed but not started: `alli-app/docs/handoff/garden.md`, then
-`docs/garden-design.md` here. Its migrations must now start at **021** (018 is ALLI withdrawals, 019 the native app's Google sign-in codes, 020 the unverified same-email setting)._
+`docs/garden-design.md` here. Its migrations must now start at **022** (018 is ALLI withdrawals, 019 the native app's Google sign-in codes, 020 the unverified same-email setting, 021 ALLI deposits)._
+
+_Updated 2026-11-24: **ALLI deposits** (migration 021). The ALLI token sent to a member's deposit address is credited to
+`users.alli_balance` next to ALLI from stars; README, "ALLI deposits". Deposited ALLI is **not swept** yet._
 
 _Updated 2026-11-23 on `main` @ `6ab83f6` (`npm test` 203 passed): deposits run on NodeReal with live WebSocket
 deposits (#49–#52). See "The blockchain connection (RPC)" under Decisions, and the RPC trap._
@@ -38,6 +41,7 @@ _This file is about how this repo works._
 - Earn stars from runs: 1 star per 200 steps, live star counter, auto-stop.
 - Swap stars for ALLI held in-app, and withdraw it as the ALLI token (Settings → Withdrawals, off by default;
   always reviewed).
+- Deposit the ALLI token to their deposit address (the same one as USDT); it joins the same ALLI balance.
 - Sign in with Google (`GOOGLE_CLIENT_ID` and `GOOGLE_CLIENT_SECRET` in `.env`).
 - Old AURA RUN accounts: archive import, moves with sponsor and team (balances never move), a Silver/Gold free
   month on move (`legacyFreeMembershipDays`), and old-team stand-ins in the member's downline (`oldTeam`).
@@ -88,7 +92,7 @@ npm run make-superadmin -- you@example.com
   - It is also the template for planting Cherries and paying Garden commission.
 - **`src/services/ledger.js`:** `post()`, the only way USDT moves. Use bigint units from
   `src/lib/money.js`.
-- **`migrations/`:** numbered SQL files, applied once in order. The next one is **020** (019 is `app_sign_in_codes`, the native app's Google handoff) (014 is old AURA RUN
+- **`migrations/`:** numbered SQL files, applied once in order. The next one is **022** (021 is ALLI deposits) (019 is `app_sign_in_codes`, the native app's Google handoff) (014 is old AURA RUN
   accounts and the default sponsor, 015 is sweeps, 016 the hot wallet, 017 notifications; Garden v2's plan below said
   014–016, so shift it to 018–020).
 - **`src/services/sweeps.js` + `src/workers/payouts.js`:** the treasury is the gas tank. The treasury worker pays
@@ -175,9 +179,9 @@ npm run make-superadmin -- you@example.com
   - `runCyclesPerMembership` is kept in settings, but **nothing reads it any more**.
 - **Extra run cycles:** 0.8333333 USDT each, at most 30 a month, and only with an active membership.
 - **Members without a membership** can run and swap, but earn no downline commission.
-- **The ALLI from swaps stays in-app** (`users.alli_balance`). Sending it on-chain needs the ALLI
-  token contract and a funded payout wallet. It should reuse the withdrawal design, which signs,
-  saves, then broadcasts.
+- **ALLI held in-app is one balance** (`users.alli_balance`): swaps, old-account credit and ALLI deposits
+  (`alli_deposits`, kind `deposit` in `alli_entries`). Withdrawals pay it out from the hot wallet's ALLI.
+  Deposited ALLI is not swept from deposit addresses yet: the next ALLI-side job, if the hot wallet's ALLI runs low.
 - **The step limit is off.** `maxStepsPerMinute: 0`, set by migration 013 at the owner's request.
 - **Every date bucket is UTC:** the daily star limit, the extra-run month, and the run-cycle month.
 - **The web app is build output committed here** (`web/`, with `web/BUILD` naming the alli-app
@@ -236,8 +240,9 @@ npm run make-superadmin -- you@example.com
 - **A deploy does not rebuild the member site.** `web/` is committed build output. After any alli-app change, run
   `scripts/build-web.sh ../alli-app` and commit `web/`, or the site keeps the old app. It ran a 20 Nov build until
   #45, and the owner reported "missing" features that were merged but never built. `web/BUILD` names the commit.
-- **Migration numbers:** 018 is ALLI withdrawals, 019 is the native app's Google sign-in codes. `docs/garden-design.md`
-  was written expecting 018–020; Garden v2 must use 020 and up.
+- **Migration numbers:** 018 is ALLI withdrawals, 019 is the native app's Google sign-in codes, 020 the unverified
+  same-email setting, 021 ALLI deposits. `docs/garden-design.md` was written expecting 018–020; Garden v2 must use 022
+  and up.
 - **`npm run reset-for-launch` already ran in production** (2026-11-22). It is a dry run without `--confirm`.
   Only staff and the two member accounts the owner named were kept.
 - **The BSC RPC must allow `eth_getLogs` over a useful range, or deposits stop being seen.** What happened on
