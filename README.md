@@ -10,6 +10,9 @@ Backend and web UI for ALLI Run memberships. It covers:
 
 Admin settings are versioned and audited. The treasury address is protected.
 
+**Specification:** what the platform must do, as numbered requirements, decisions and open questions, is in
+[`docs/project-spec.md`](docs/project-spec.md). This README is how it works and how to run it.
+
 ## What works today
 
 | Area | Status |
