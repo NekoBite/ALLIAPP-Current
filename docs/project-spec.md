@@ -159,8 +159,13 @@ shoe tier through the old-account move (LEG-1 to LEG-6); old balances and old wa
   sponsor. The number of generations is the length of the list.
 - **COM-2** Commission is credited **instantly** to each sponsor's USDT balance inside the buyer's transaction. No
   on-chain transfer happens per commission.
-- **COM-3** With `requireActiveMembership` on, a sponsor whose membership has lapsed is **skipped**. Their share is not
-  passed up and nothing is booked; they receive a "you missed X USDT" notice.
+- **COM-3** With `requireActiveMembership` on, a sponsor whose membership has lapsed is **skipped**. By default their
+  share is not passed up and nothing is booked; they receive a "you missed X USDT" notice.
+- **COM-7** With `rollupCommission` also on (off by default), a skipped sponsor's share **rolls up** to the nearest upline
+  above them with an active membership, who is paid it on top of their own generation's share. It keeps rolling past
+  several lapsed sponsors and past the last paid generation; if nobody above is active the platform keeps it. The
+  commission row keeps the share's own generation and records `rolled_from_id`, so the total never exceeds what the
+  levels allow (COM-4). It applies to purchases made after the setting is saved.
 - **COM-4** Settings validation refuses any configuration that would pay out more commission than the price, and the
   purchase re-checks before it commits.
 - **COM-5** Each purchase records the settings version it used, and each commission row records its rule
@@ -308,6 +313,7 @@ Edited in the back office; versioned and audited (ADM-5). Source: `src/services/
 | `runCyclesPerMembership` | 30 | Used with the shoe tier's `runsPerRenewal` |
 | `commissionLevels` | none until set | Per generation: `percent` or `fixed` |
 | `requireActiveMembership` | on | Sponsors must be active to earn (COM-3) |
+| `rollupCommission` | off | A lapsed sponsor's share rolls up to the nearest active upline (COM-7) |
 | `extraRunPrice`, `extraRunMaxPerMonth`, `extraRunCommission` | 0.8333333, 300, on | Extra run cycles |
 | `signupRunCycles` | 1 | Free run cycles at sign-up |
 | `shoeTiers` | see RUN-3 | Steps and stars per reward, daily star limit, cycles per renewal, active |

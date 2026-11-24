@@ -49,6 +49,8 @@ export const SETTING_DEFAULTS = Object.freeze({
   // When on, extra-run purchases pay the PERCENT commission levels. Fixed-USDT levels apply to
   // memberships only (a fixed 5 USDT on a 0.83 USDT purchase would pay out more than it earned).
   extraRunCommission: true,
+  // With requireActiveMembership on: a lapsed sponsor's share rolls up to the nearest active upline instead of staying with the platform.
+  rollupCommission: false,
   // Free run cycles given once to every new member at sign-up. 0 = off. Not revenue, pays no commission.
   signupRunCycles: 1,
   // The most run cycles one manual change by staff may add or remove.
@@ -156,6 +158,8 @@ export function validateSettings(cfg) {
   if (out.membershipDays === 0) throw new ValidationError('membershipDays must be at least 1');
 
   out.requireActiveMembership = cfg.requireActiveMembership !== false;
+  // A lapsed sponsor's share rolls up to the nearest active upline instead of staying with the platform. Off unless set.
+  out.rollupCommission = cfg.rollupCommission === true;
 
   if (!Array.isArray(cfg.commissionLevels)) throw new ValidationError('commissionLevels must be a list');
   if (cfg.commissionLevels.length > MAX_LEVELS) throw new ValidationError(`At most ${MAX_LEVELS} commission levels`);

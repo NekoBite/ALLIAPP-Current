@@ -30,7 +30,7 @@ import {
 
 const PAGE_SIZE = 50;
 const COMMISSION_KEYS = [
-  'membershipPrice', 'membershipDays', 'runCyclesPerMembership', 'requireActiveMembership', 'commissionLevels',
+  'membershipPrice', 'membershipDays', 'runCyclesPerMembership', 'requireActiveMembership', 'rollupCommission', 'commissionLevels',
   'extraRunPrice', 'extraRunMaxPerMonth', 'extraRunCommission', 'signupRunCycles',
 ];
 
@@ -367,12 +367,14 @@ export default async function adminRoutes(app) {
     if (q) { where.push('(ben.email LIKE ? OR ben.username LIKE ? OR buyer.email LIKE ? OR buyer.username LIKE ?)'); args.push(like(q), like(q), like(q), like(q)); }
     const from = `FROM commissions c JOIN users ben ON ben.id = c.beneficiary_id
                   JOIN purchases p ON p.id = c.purchase_id JOIN users buyer ON buyer.id = p.user_id
+                  LEFT JOIN users rf ON rf.id = c.rolled_from_id
                  WHERE ${where.join(' AND ')}`;
     const p = page(req.query);
     const [[agg]] = await db.query(`SELECT COUNT(*) AS total, COALESCE(SUM(c.amount),0) AS amount ${from}`, args);
     const [rows] = await db.query(
       `SELECT c.id, c.created_at, c.generation, c.amount, c.rule, ben.id AS beneficiary_id, ben.email AS beneficiary_email,
-              ben.username AS beneficiary, buyer.email AS source_email, buyer.username AS source, p.price, p.kind AS purchase_kind, p.quantity
+              ben.username AS beneficiary, buyer.email AS source_email, buyer.username AS source, p.price, p.kind AS purchase_kind, p.quantity,
+              rf.email AS rolled_from_email, rf.username AS rolled_from
          ${from} ORDER BY c.id DESC LIMIT ? OFFSET ?`,
       [...args, PAGE_SIZE, (p - 1) * PAGE_SIZE],
     );

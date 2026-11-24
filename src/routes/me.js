@@ -266,7 +266,8 @@ export default async function meRoutes(app) {
       `SELECT l.id, l.amount, l.kind, l.created_at,
               c.generation, buyer.username AS from_username, d.tx_hash
          FROM ledger_entries l
-         LEFT JOIN commissions c ON l.kind = 'commission' AND c.purchase_id = l.ref_id AND c.beneficiary_id = l.user_id
+         LEFT JOIN commissions c ON l.kind = 'commission'
+              AND (c.ledger_entry_id = l.id OR (c.ledger_entry_id IS NULL AND c.purchase_id = l.ref_id AND c.beneficiary_id = l.user_id))
          LEFT JOIN purchases p ON p.id = c.purchase_id
          LEFT JOIN users buyer ON buyer.id = p.user_id
          LEFT JOIN deposits d ON l.ref_type = 'deposit' AND d.id = l.ref_id
