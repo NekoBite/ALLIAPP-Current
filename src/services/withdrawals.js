@@ -24,12 +24,16 @@ export async function freeTierWithdrawable(conn, userId, config, currency = 'USD
   const [[bought]] = await conn.query("SELECT 1 AS yes FROM purchases WHERE user_id = ? AND kind = 'membership' LIMIT 1", [userId]);
   if (bought) return null;
   if (currency === 'ALLI') {
-    // Only ALLI they deposited themselves, less what they withdrew (a rejected or failed withdrawal comes back). ALLI
-    // from stars or old-account credit stays in ALLI Run until they buy a membership. alli_entries keeps withdrawals
-    // as positive amounts; the kind gives the sign.
+    // Only ALLI they deposited themselves, less what they withdrew (a rejected or failed withdrawal comes back) and
+    // less what they transferred to another member. ALLI from stars, old-account credit or another member's transfer
+    // stays in ALLI APP until they buy a membership. alli_entries keeps the amount positive; the kind gives the sign.
     const [[own]] = await conn.query(
-      `SELECT COALESCE(SUM(CASE kind WHEN 'withdrawal' THEN -ABS(amount) ELSE ABS(amount) END), 0) AS own
-         FROM alli_entries WHERE user_id = ? AND kind IN ('deposit','withdrawal','withdrawal_reversal')`,
+      `SELECT COALESCE(SUM(CASE kind
+                              WHEN 'withdrawal' THEN -ABS(amount)
+                              WHEN 'transfer_out' THEN -ABS(amount)
+                              ELSE ABS(amount)
+                            END), 0) AS own
+         FROM alli_entries WHERE user_id = ? AND kind IN ('deposit','withdrawal','withdrawal_reversal','transfer_out')`,
       [userId],
     );
     const left = toUnits(own.own);
@@ -56,13 +60,13 @@ async function last24hTotal(conn, userId, currency = 'USDT') {
 }
 
 /**
- * Moves ALLI held in ALLI Run (users.alli_balance) for a withdrawal: negative when requested, positive when it comes
+ * Moves ALLI held in ALLI APP (users.alli_balance) for a withdrawal: negative when requested, positive when it comes
  * back. One alli_entries row per change. Refuses to go below zero. The user row must already be locked.
  */
 async function postAlli(conn, { userId, amount, kind, withdrawalId }) {
   const [[u]] = await conn.query('SELECT alli_balance FROM users WHERE id = ?', [userId]);
   const after = toUnits(u.alli_balance) + amount;
-  if (after < 0n) throw Object.assign(new Error('Not enough ALLI in your ALLI Run balance'), { statusCode: 402 });
+  if (after < 0n) throw Object.assign(new Error('Not enough ALLI in your ALLI APP balance'), { statusCode: 402 });
   await conn.query('UPDATE users SET alli_balance = ? WHERE id = ?', [fromUnits(after), userId]);
   await conn.query(
     'INSERT INTO alli_entries (user_id, kind, amount, balance_after, withdrawal_id) VALUES (?, ?, ?, ?, ?)',
@@ -78,7 +82,7 @@ export function withdrawalRules(s, currency = 'USDT') {
 }
 
 /**
- * A user asks to withdraw `amount` of `currency` (USDT from their balance, or ALLI held in ALLI Run) to `toAddress`.
+ * A user asks to withdraw `amount` of `currency` (USDT from their balance, or ALLI held in ALLI APP) to `toAddress`.
  * The amount leaves their balance at once (so it cannot be spent twice); `amount - fee` is what arrives on chain.
  * ALLI withdrawals always wait for staff review.
  */
@@ -115,7 +119,7 @@ export async function requestWithdrawal(ctx, { userId, toAddress, amount, idempo
 
     // Sending to one of our own deposit addresses would just be re-credited as a deposit.
     const [[own]] = await conn.query('SELECT id FROM users WHERE deposit_address = ?', [to]);
-    if (own) throw new ValidationError('That is an ALLI Run deposit address. Withdraw to your own external wallet.');
+    if (own) throw new ValidationError('That is an ALLI APP deposit address. Withdraw to your own external wallet.');
 
     // Lock the user row so two simultaneous requests can't both pass the daily-limit check.
     await conn.query('SELECT id FROM users WHERE id = ? FOR UPDATE', [userId]);
@@ -223,7 +227,7 @@ export async function rejectWithdrawal(ctx, admin, { id, reason, ip = null }) {
     return w;
   });
   await audit(ctx.db, { actorId: admin.id, ip, action: 'withdrawal.reject', details: { id, reason: text } });
-  await notifyUser(ctx, result.user_id, 'Your ALLI Run withdrawal was not approved',
+  await notifyUser(ctx, result.user_id, 'Your ALLI APP withdrawal was not approved',
     `Your withdrawal of ${fromUnits(toUnits(result.amount))} ${result.currency ?? 'USDT'} was not approved and the amount is back in your balance.\n\nReason: ${text}`);
   return { ok: true };
 }
@@ -232,7 +236,7 @@ export async function rejectWithdrawal(ctx, admin, { id, reason, ip = null }) {
 export async function notifyUser({ db, log }, userId, subject, text) {
   try {
     await notify(db, userId, {
-      kind: 'withdrawal', title: subject.replace(/^Your ALLI Run withdrawal/, 'Your withdrawal'), body: text,
+      kind: 'withdrawal', title: subject.replace(/^Your ALLI APP withdrawal/, 'Your withdrawal'), body: text,
       link: '/account/balance', cta: 'See your balance',
     });
   } catch (err) {

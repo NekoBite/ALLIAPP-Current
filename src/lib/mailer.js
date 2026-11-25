@@ -2,7 +2,7 @@ import nodemailer from 'nodemailer';
 import { plainEmail } from './emails.js';
 
 /**
- * Returns { send({to, subject, text, html}) }. An email sent with text only gets the ALLI Run HTML frame around it
+ * Returns { send({to, subject, text, html}) }. An email sent with text only gets the ALLI APP HTML frame around it
  * (lib/emails.js), so every email looks the same. `publicUrl` is where the logo and links point.
  * Without SMTP_URL (local development) messages are printed to the log instead of sent.
  */

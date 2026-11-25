@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Updates the running ALLI Run app on the server: back up the database, pull the new code, install,
+# Updates the running ALLI APP on the server: back up the database, pull the new code, install,
 # migrate, restart the web process, check it works, and put the old code back if it does not.
 #
 # Run it on the server, from anywhere, as the user that owns the app and runs PM2:

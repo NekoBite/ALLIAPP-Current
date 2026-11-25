@@ -56,7 +56,7 @@ export async function requestTransfer(ctx, admin, { token, amount, ip = null }) 
     return r;
   });
   await notifySuperadmins(ctx, {
-    subject: `ALLI Run: ${fromUnits(value)} ${t} moving to the treasury`,
+    subject: `ALLI APP: ${fromUnits(value)} ${t} moving to the treasury`,
     text: [`${admin.email} asked the hot wallet to send ${fromUnits(value)} ${t} to the treasury:`, treasury.address, '',
       'If you did not expect this, sign in to the back office and cancel it now (System Wallet & Gas).'].join('\n'),
   });
@@ -209,7 +209,7 @@ export async function recordWallets(ctx, hot) {
   );
   if (low && !alerted) {
     await notifySuperadmins(ctx, {
-      subject: 'ALLI Run: the hot wallet is low on BNB',
+      subject: 'ALLI APP: the hot wallet is low on BNB',
       text: [`The hot wallet ${hot.address} has ${fromUnits(hotBal.bnb)} BNB, below the alert threshold of ${fromUnits(threshold)} BNB.`, '',
         'Withdrawals and deposit sweeps stop when it runs out of gas. Send it BNB from the treasury.'].join('\n'),
     });

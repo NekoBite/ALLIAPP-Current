@@ -39,7 +39,7 @@ export function loadConfig(overrides = {}) {
 
     smtp: {
       url: process.env.SMTP_URL || '',
-      from: process.env.MAIL_FROM || 'ALLI Run <no-reply@allicoin.io>',
+      from: process.env.MAIL_FROM || 'ALLI APP <no-reply@allicoin.io>',
     },
 
     chain: {

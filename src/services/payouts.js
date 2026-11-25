@@ -43,13 +43,13 @@ export async function processNextPayout(ctx, payout, opts = {}) {
           "UPDATE withdrawals SET status = 'sent', block_number = ?, sent_at = UTC_TIMESTAMP(), error = NULL WHERE id = ? AND status = 'sending'",
           [receipt.blockNumber, inflight.id],
         );
-        await notifyUser(ctx, inflight.user_id, 'Your ALLI Run withdrawal was sent',
+        await notifyUser(ctx, inflight.user_id, 'Your ALLI APP withdrawal was sent',
           `${fromUnits(toUnits(inflight.net_amount))} ${inflight.currency ?? 'USDT'} was sent to ${inflight.to_address}.\n\nTransaction: ${ctx.cfg?.chain?.explorerUrl ?? 'https://bscscan.com'}/tx/${inflight.tx_hash}`);
         return { action: 'sent', id: inflight.id };
       }
       // Reverted: no USDT moved, so the user gets the full amount back.
       await withTx(db, (conn) => refundWithdrawal(conn, inflight, 'failed', { error: 'Transaction reverted on chain' }));
-      await notifyUser(ctx, inflight.user_id, 'Your ALLI Run withdrawal failed',
+      await notifyUser(ctx, inflight.user_id, 'Your ALLI APP withdrawal failed',
         `Your withdrawal of ${fromUnits(toUnits(inflight.amount))} ${inflight.currency ?? 'USDT'} could not be completed. The full amount is back in your balance.`);
       return { action: 'failed', id: inflight.id };
     }
