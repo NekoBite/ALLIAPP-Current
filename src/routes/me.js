@@ -11,7 +11,7 @@ import { sessionToken } from '../lib/session.js';
 import { currentSettings } from '../services/settings.js';
 import { STAFF_ROLES } from '../services/staff.js';
 import { requestWithdrawal, cancelWithdrawal, listUserWithdrawals, freeTierWithdrawable } from '../services/withdrawals.js';
-import { sendTransfer, listTransfers } from '../services/transfers.js';
+import { sendTransfer, listTransfers, lookupTransferRecipient } from '../services/transfers.js';
 import { memberRunCycleHistory } from '../services/runcycles.js';
 import { memberStarHistory } from '../services/stars.js';
 import { startRun, checkpointRun, finishRun, activeRun, starsEarnedToday } from '../services/runs.js';
@@ -171,6 +171,11 @@ export default async function meRoutes(app) {
   // Member-to-member transfers (src/services/transfers.js). Instant and final, so the client sends an idempotency key
   // and a retried request returns the first answer instead of sending twice.
   app.get('/transfers', async (req) => listTransfers(ctx.db, req.user.id, req.query?.currency === 'ALLI' ? 'ALLI' : 'USDT'));
+
+  // The withdraw screen's check: is the address another member's deposit address? Then the money can go instantly.
+  app.get('/transfers/lookup', { config: perMember(20) }, async (req) =>
+    lookupTransferRecipient(ctx.db, { userId: req.user.id, address: req.query?.address }));
+
 
   app.post('/transfers', { config: perMember(5) }, async (req) => {
     const key = req.headers['idempotency-key'];
