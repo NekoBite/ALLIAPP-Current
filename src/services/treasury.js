@@ -73,7 +73,7 @@ export async function setInitialTreasuryFromAdmin(ctx, admin, { address, confirm
   if (normaliseAddress(confirm) !== a) throw new ValidationError('The two addresses do not match');
   const addr = await setInitialTreasury(ctx.db, a, { actorId: admin.id, ip, via: 'admin' });
   await notifySuperadmins(ctx, {
-    subject: 'ALLI Run: treasury address set',
+    subject: 'ALLI APP: treasury address set',
     text: [`${admin.email} set the treasury address to:`, addr, '', 'If you did not expect this, sign in to the back office now.'].join('\n'),
   });
   return addr;
@@ -97,7 +97,7 @@ export async function createTreasuryChallenge(ctx, admin, address) {
   if (!addr) throw new ValidationError('Not a valid BNB Chain address');
   const nonce = randomBytes(16).toString('hex');
   const message = [
-    'ALLI Run treasury change',
+    'ALLI APP treasury change',
     `New treasury address: ${addr}`,
     `Requested by: ${admin.email}`,
     `Nonce: ${nonce}`,
@@ -141,7 +141,7 @@ export async function requestTreasuryChange(ctx, admin, { nonce, signature, ip =
 
   await audit(db, { actorId: admin.id, ip, action: 'treasury.change_requested', details: { id: change.id, address: change.address, effectiveAt: change.effective_at } });
   await notifySuperadmins(ctx, {
-    subject: 'ALLI Run: treasury address change requested',
+    subject: 'ALLI APP: treasury address change requested',
     text: [
       `${admin.email} requested a treasury change to:`,
       change.address,
@@ -163,7 +163,7 @@ export async function cancelTreasuryChange(ctx, admin, id, ip = null) {
   if (res.affectedRows === 0) throw new ValidationError('No pending change with that id (it may already be in effect)');
   await audit(ctx.db, { actorId: admin.id, ip, action: 'treasury.change_cancelled', details: { id } });
   await notifySuperadmins(ctx, {
-    subject: 'ALLI Run: treasury change cancelled',
+    subject: 'ALLI APP: treasury change cancelled',
     text: `${admin.email} cancelled pending treasury change #${id}.`,
   });
 }

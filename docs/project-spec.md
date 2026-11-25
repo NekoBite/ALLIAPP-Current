@@ -1,4 +1,4 @@
-# ALLI Run platform: project specification
+# ALLI APP platform: project specification
 
 | | |
 |---|---|
@@ -18,7 +18,7 @@ Requirement IDs (`AUTH-1`, `WAL-3`, and so on) are stable. Refer to them in comm
 
 ## 1. Purpose and scope
 
-ALLI Run is a membership and referral platform built around a walking game. Members:
+ALLI APP is a membership and referral platform built around a walking game. Members:
 
 1. sign up with an email (or Google), optionally under a sponsor's invite link;
 2. hold a **custodial USDT balance** on BNB Smart Chain, funded by deposits to a personal deposit address;
@@ -32,7 +32,7 @@ Staff run all of it from a back office on a separate domain.
 
 **In scope:** everything in sections 4 to 9. **Out of scope today:** section 10.
 
-**Business context.** ALLI Run continues the AURA RUN programme, whose vendor is gone. Its members keep their team and
+**Business context.** ALLI APP continues the AURA RUN programme, whose vendor is gone. Its members keep their team and
 shoe tier through the old-account move (LEG-1 to LEG-6); old balances and old wallets do not carry over (DEC-6).
 
 ---
@@ -212,7 +212,7 @@ shoe tier through the old-account move (LEG-1 to LEG-6); old balances and old wa
 - **WDR-2** The amount leaves the balance when the request is made. The member receives `amount − fee`; the fee stays
   with the platform.
 - **WDR-3** Each request is checked: withdrawals switched on; amount at least the minimum; the 24-hour limit; a valid
-  address; and not the USDT contract or one of ALLI Run's own deposit addresses.
+  address; and not the USDT contract or one of ALLI APP's own deposit addresses.
 - **WDR-4** Every request waits for staff review unless it is at or below `autoApproveBelow` (default 0, so all are
   reviewed). ALLI withdrawals are never auto-approved. Staff approve up to 200 at once or reject with a reason the
   member sees.

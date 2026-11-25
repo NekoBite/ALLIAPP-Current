@@ -11,6 +11,7 @@ import { sessionToken } from '../lib/session.js';
 import { currentSettings } from '../services/settings.js';
 import { STAFF_ROLES } from '../services/staff.js';
 import { requestWithdrawal, cancelWithdrawal, listUserWithdrawals, freeTierWithdrawable } from '../services/withdrawals.js';
+import { sendTransfer, listTransfers } from '../services/transfers.js';
 import { memberRunCycleHistory } from '../services/runcycles.js';
 import { memberStarHistory } from '../services/stars.js';
 import { startRun, checkpointRun, finishRun, activeRun, starsEarnedToday } from '../services/runs.js';
@@ -63,7 +64,7 @@ export default async function meRoutes(app) {
       runCycles: u.run_cycles,
       stars: u.stars,
       alliBalance: u.alli_balance,
-      // Where the ALLI held in ALLI Run came from, all time: swapped from stars (and old-account credit), and deposited
+      // Where the ALLI held in ALLI APP came from, all time: swapped from stars (and old-account credit), and deposited
       // as the ALLI token to the member's deposit address. The balance is the two less what was withdrawn.
       alliSources: await alliSources(ctx.db, u.id),
       // Step rewards for the member's shoe tier, and the run the app should pick up again, if one is open.
@@ -106,8 +107,14 @@ export default async function meRoutes(app) {
         fee: config.withdrawalFee,
         dailyLimit: config.dailyWithdrawalLimit,
       },
-      // ALLI held in ALLI Run, withdrawn as the ALLI token. `allowed`: false while the free-tier rule keeps all of this
-      // member's ALLI in ALLI Run (they have never bought a membership and deposited no ALLI). `ownLimit`: under that
+      // Member-to-member transfers: instant, no fee, final. The app shows the limits before the member types.
+      transfers: {
+        enabled: config.transfersEnabled,
+        usdt: { min: config.minTransferUsdt, dailyLimit: config.dailyTransferUsdt },
+        alli: { min: config.minTransferAlli, dailyLimit: config.dailyTransferAlli },
+      },
+      // ALLI held in ALLI APP, withdrawn as the ALLI token. `allowed`: false while the free-tier rule keeps all of this
+      // member's ALLI in ALLI APP (they have never bought a membership and deposited no ALLI). `ownLimit`: under that
       // rule, the most they may withdraw now (the ALLI they deposited, less what they withdrew); null when no limit.
       alliWithdrawals: await (async () => {
         const left = await freeTierWithdrawable(ctx.db, u.id, config, 'ALLI');
@@ -160,6 +167,22 @@ export default async function meRoutes(app) {
   });
 
   app.post('/withdrawals/:id/cancel', async (req) => cancelWithdrawal(ctx, { userId: req.user.id, id: Number(req.params.id) }));
+
+  // Member-to-member transfers (src/services/transfers.js). Instant and final, so the client sends an idempotency key
+  // and a retried request returns the first answer instead of sending twice.
+  app.get('/transfers', async (req) => listTransfers(ctx.db, req.user.id, req.query?.currency === 'ALLI' ? 'ALLI' : 'USDT'));
+
+  app.post('/transfers', { config: perMember(5) }, async (req) => {
+    const key = req.headers['idempotency-key'];
+    return sendTransfer(ctx, {
+      userId: req.user.id,
+      to: req.body?.to,
+      currency: req.body?.currency ?? 'USDT',
+      amount: req.body?.amount,
+      note: req.body?.note,
+      idempotencyKey: typeof key === 'string' && key.length <= 64 ? key : null,
+    });
+  });
 
   // The member's own wallet, from the retired "wallet is ready" screen (an app build still open in a browser may send
   // it). The keys were made in their browser and shown to them once; only the public address comes here.
@@ -222,7 +245,7 @@ export default async function meRoutes(app) {
   app.get('/alli', async (req) => alliHistory(ctx.db, req.user.id, 100));
 
   // The ALLI in the member's own wallet (the one made at sign-up), read on chain. It is theirs already and is not part
-  // of their ALLI Run balance; the app shows it next to that balance and says to send ALLI to the deposit address.
+  // of their ALLI APP balance; the app shows it next to that balance and says to send ALLI to the deposit address.
   app.get('/alli-wallet', { config: perMember(30) }, async (req) => {
     const walletAddress = req.user.wallet_address ?? null;
     const r = await onChainAlli(ctx.chainReader, { walletAddress, depositAddress: null });

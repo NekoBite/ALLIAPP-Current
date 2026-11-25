@@ -20,6 +20,9 @@ export const KINDS = Object.freeze({
   membership_expiring: { optional: true },
   deposit: { optional: false },
   withdrawal: { optional: false },
+  // A member-to-member transfer: the recipient is always told (it is their money); the sender can turn the copy off.
+  transfer_in: { optional: true },
+  transfer_out: { optional: true },
   legacy: { optional: false },
   announcement: { optional: true },
 });
@@ -45,7 +48,7 @@ async function queueEmail(conn, userId, { kind, title, body, link, cta, force = 
   if (optional && !force && !u.email_notifications) return false;
   await conn.query(
     'INSERT INTO email_outbox (user_id, to_email, subject, payload) VALUES (?, ?, ?, ?)',
-    [userId, u.email, clip(title.startsWith('ALLI Run') ? title : `ALLI Run: ${title}`, 200), JSON.stringify({ title, body, link, cta, optional })],
+    [userId, u.email, clip(title.startsWith('ALLI APP') ? title : `ALLI APP: ${title}`, 200), JSON.stringify({ title, body, link, cta, optional })],
   );
   return true;
 }
@@ -163,7 +166,7 @@ export async function sendBroadcast(ctx, admin, { audience, member, title, body,
       const [m] = await conn.query(
         `INSERT INTO email_outbox (user_id, to_email, subject, payload)
          SELECT u.id, u.email, ?, ? FROM users u WHERE ${a.where} ${audience === 'member' ? '' : 'AND u.email_notifications = 1'}`,
-        [clip(`ALLI Run: ${t}`, 200), payload, ...a.args],
+        [clip(`ALLI APP: ${t}`, 200), payload, ...a.args],
       );
       emails = m.affectedRows;
     }
@@ -233,7 +236,7 @@ export async function remindExpiring(db, { days = 3 } = {}) {
       await notify(conn, u.id, {
         kind: 'membership_expiring',
         title: 'Your membership ends soon',
-        body: `Your ALLI Run membership ends on ${when}. Renew it to keep your run cycles and keep earning commission from your team.`,
+        body: `Your ALLI APP membership ends on ${when}. Renew it to keep your run cycles and keep earning commission from your team.`,
         link: '/account/balance', cta: 'Renew membership',
       });
     });

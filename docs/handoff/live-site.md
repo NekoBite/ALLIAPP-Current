@@ -1,4 +1,4 @@
-# Handoff — the live ALLI Run site (server side), for whoever builds the next feature
+# Handoff — the live ALLI APP site (server side), for whoever builds the next feature
 
 _Verified 2026-11-22 on `main` @ `9c300f7`: `npm test` 188 passed (MariaDB), and CI is green. The owner merged
 and deployed everything through #45 (ALLI withdrawals plus a fresh `web/` built from alli-app `d745bfc`).

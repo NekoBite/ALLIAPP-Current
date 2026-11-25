@@ -3,8 +3,8 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-<title>ALLI Run — Move, Glow &amp; Earn</title>
-<meta name="description" content="ALLI Run: move-to-earn rewards in ALLICOIN on BNB Smart Chain, with a transparent 4-generation referral program.">
+<title>ALLI APP — Move, Glow &amp; Earn</title>
+<meta name="description" content="ALLI APP: move-to-earn rewards in ALLICOIN on BNB Smart Chain, with a transparent 4-generation referral program.">
 <meta name="theme-color" content="#04100a">
 <link rel="icon" href="/logo.svg" type="image/svg+xml">
 <link rel="preconnect" href="https://fonts.googleapis.com">
@@ -145,7 +145,7 @@
     </section>
   </div>
   <footer class="foot"><div class="wrap">
-    <span>© 2026 ALLI Run · Built on BNB Smart Chain. Digital assets are volatile and can lose value. This is not financial advice.</span>
+    <span>© 2026 ALLI APP · Built on BNB Smart Chain. Digital assets are volatile and can lose value. This is not financial advice.</span>
     <span><a href="https://bscscan.com/token/0x823fd06adaa5588140552c50e453885d35a5a1fd" target="_blank" rel="noopener">Token</a><a href="#login">Log in</a><a href="#signup">Sign up</a></span>
   </div></footer>
 </main>
@@ -410,12 +410,12 @@
     <table id="history"></table>
     <div id="run-history-wrap" hidden>
       <h2 style="margin-top:20px">Run cycles</h2>
-      <p class="note">Free run cycles, the runs you start, and changes made by the ALLI Run team. Run cycles that come with a membership or an extra-runs purchase are not listed here.</p>
+      <p class="note">Free run cycles, the runs you start, and changes made by the ALLI APP team. Run cycles that come with a membership or an extra-runs purchase are not listed here.</p>
       <table id="run-history"></table>
     </div>
     <div id="star-history-wrap" hidden>
       <h2 style="margin-top:20px">Alli stars</h2>
-      <p class="note">Stars added or removed by the ALLI Run team.</p>
+      <p class="note">Stars added or removed by the ALLI APP team.</p>
       <table id="star-history"></table>
     </div>
   </div>
@@ -920,13 +920,13 @@ async function loadAccount() {
     : '<tr><td class="note">No transactions yet.</td><td></td></tr>';
   $('run-history-wrap').hidden = !rc || !rc.length;
   $('run-history').innerHTML = (rc || []).map((r) => {
-    const label = r.kind === 'signup' ? 'Free sign-up run cycle' : r.kind === 'trial_topup' ? 'Free test run cycle' : r.kind === 'reward' ? 'Used for run stars' : r.kind === 'run' ? (r.test ? 'Test run started' : 'Run started') : r.amount > 0 ? 'Added by the ALLI Run team' : 'Removed by the ALLI Run team';
+    const label = r.kind === 'signup' ? 'Free sign-up run cycle' : r.kind === 'trial_topup' ? 'Free test run cycle' : r.kind === 'reward' ? 'Used for run stars' : r.kind === 'run' ? (r.test ? 'Test run started' : 'Run started') : r.amount > 0 ? 'Added by the ALLI APP team' : 'Removed by the ALLI APP team';
     const note = r.note ? `<br><span class="note">${esc(r.note)}</span>` : '';
     return `<tr><td>${label}${note}<br><span class="note">${new Date(r.createdAt).toLocaleString()} · you now have ${r.balanceAfter}</span></td><td>${r.amount > 0 ? '+' : ''}${r.amount}</td></tr>`;
   }).join('');
   $('star-history-wrap').hidden = !sh || !sh.length;
   $('star-history').innerHTML = (sh || []).map((r) => {
-    const label = r.amount > 0 ? 'Added by the ALLI Run team' : 'Removed by the ALLI Run team';
+    const label = r.amount > 0 ? 'Added by the ALLI APP team' : 'Removed by the ALLI APP team';
     const note = r.note ? `<br><span class="note">${esc(r.note)}</span>` : '';
     return `<tr><td>${label}${note}<br><span class="note">${new Date(r.createdAt).toLocaleString()} · you now have ${r.balanceAfter}</span></td><td>${r.amount > 0 ? '+' : ''}${r.amount}</td></tr>`;
   }).join('');

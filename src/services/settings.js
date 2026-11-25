@@ -14,7 +14,7 @@ const MAX_LEVELS = 20;
 export const SETTING_DEFAULTS = Object.freeze({
   // Maintenance mode closes the member site (the back office stays open).
   maintenanceMode: false,
-  maintenanceMessage: 'ALLI Run is being upgraded. Please check back soon.',
+  maintenanceMessage: 'ALLI APP is being upgraded. Please check back soon.',
   // When on, new accounts can only be created through a valid invite link.
   referralRequired: false,
   // Username of the member every sign-up without an invite link is placed under. '' = none.
@@ -28,7 +28,7 @@ export const SETTING_DEFAULTS = Object.freeze({
   // (the member's own same-email move, or staff approving it). 0 = off.
   legacyFreeMembershipDays: 30,
   withdrawalsEnabled: false,
-  // ALLI withdrawals (ALLI held in ALLI Run, sent as the ALLI token from the hot wallet). Always reviewed by staff.
+  // ALLI withdrawals (ALLI held in ALLI APP, sent as the ALLI token from the hot wallet). Always reviewed by staff.
   alliWithdrawalsEnabled: false,
   minAlliWithdrawal: '1000',
   alliWithdrawalFee: '0',
@@ -36,6 +36,14 @@ export const SETTING_DEFAULTS = Object.freeze({
   // Off: a member who has never bought a membership may withdraw only USDT they deposited themselves (not commission,
   // adjustments or old-account credit). Stops accounts made only to farm free credit from cashing it out.
   freeTierWithdrawals: true,
+  // Member-to-member transfers: USDT, or ALLI held in the app, sent to another member instantly (no fee, no review,
+  // final). Off at launch: the owner turns them on from the back office once they are happy with the limits.
+  transfersEnabled: false,
+  minTransferUsdt: '1',
+  // 0 = no daily limit. Applies to the USDT sent in the last 24 h.
+  dailyTransferUsdt: '500',
+  minTransferAlli: '100',
+  dailyTransferAlli: '5000',
   // Superadmins are emailed, and the back office turns red, when the hot wallet's BNB (gas) falls below this.
   hotWalletAlertBnb: '0.02',
   minWithdrawal: '10',
@@ -197,6 +205,15 @@ export function validateSettings(cfg) {
   out.legacyFreeMembershipDays = freeDays;
   out.withdrawalsEnabled = w.withdrawalsEnabled === true;
   out.freeTierWithdrawals = w.freeTierWithdrawals !== false;
+  out.transfersEnabled = w.transfersEnabled === true;
+  for (const key of ['minTransferUsdt', 'dailyTransferUsdt', 'minTransferAlli', 'dailyTransferAlli']) {
+    let v;
+    try { v = toUnits(w[key]); } catch { throw new ValidationError(`${key} must be a number`); }
+    if (v < 0n) throw new ValidationError(`${key} cannot be negative`);
+    out[key] = fromUnits(v);
+  }
+  if (toUnits(out.minTransferUsdt) <= 0n) throw new ValidationError('The minimum USDT transfer must be more than 0');
+  if (toUnits(out.minTransferAlli) <= 0n) throw new ValidationError('The minimum ALLI transfer must be more than 0');
   out.alliWithdrawalsEnabled = w.alliWithdrawalsEnabled === true;
   for (const key of ['minAlliWithdrawal', 'alliWithdrawalFee', 'dailyAlliWithdrawalLimit']) {
     let v;

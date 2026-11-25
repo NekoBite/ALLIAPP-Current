@@ -61,8 +61,8 @@ export async function createUser(conn, { email, sponsorId = null, sponsorSource 
     await notify(conn, sponsorId, {
       kind: 'team_signup', title: 'New member in your team',
       body: viaInvite
-        ? `${maskEmail(email)} just joined ALLI Run with your invite link. You earn commission when they buy a membership.`
-        : `${maskEmail(email)} just joined ALLI Run and was placed in your team. You earn commission when they buy a membership.`,
+        ? `${maskEmail(email)} just joined ALLI APP with your invite link. You earn commission when they buy a membership.`
+        : `${maskEmail(email)} just joined ALLI APP and was placed in your team. You earn commission when they buy a membership.`,
       link: '/referrals/run', cta: 'See your team',
     });
   }

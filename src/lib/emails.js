@@ -1,4 +1,4 @@
-// HTML emails. Every email the site sends goes through `layout`: the ALLI Run header, one white card, an optional button,
+// HTML emails. Every email the site sends goes through `layout`: the ALLI APP header, one white card, an optional button,
 // and a footer. Email clients are old browsers: tables, inline styles, no web fonts, no SVG, nothing external but the
 // logo PNG. Each email also has a plain-text version, which some people read and spam filters expect.
 
@@ -31,7 +31,7 @@ export function layout({ publicUrl, preheader = '', heading = '', content = '', 
           </td></tr>` : '';
   return `<!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<meta name="color-scheme" content="light"><meta name="supported-color-schemes" content="light"><title>${esc(heading || 'ALLI Run')}</title></head>
+<meta name="color-scheme" content="light"><meta name="supported-color-schemes" content="light"><title>${esc(heading || 'ALLI APP')}</title></head>
 <body style="margin:0;padding:0;background:#EEF2F5;-webkit-text-size-adjust:100%">
 <span style="display:none!important;visibility:hidden;opacity:0;color:transparent;height:0;width:0;overflow:hidden;mso-hide:all">${esc(preheader)}</span>
 <table role="presentation" width="100%" cellspacing="0" cellpadding="0" border="0" style="background:#EEF2F5">
@@ -50,7 +50,7 @@ export function layout({ publicUrl, preheader = '', heading = '', content = '', 
         </table>
       </td></tr>
       <tr><td style="padding:18px 8px 0;font-size:12px;line-height:1.6;color:${MUTED};text-align:center">
-        ${footer ? `${esc(footer)}<br>` : ''}ALLI Run · <a href="${esc(site)}" style="color:${MUTED}">${esc(site.replace(/^https?:\/\//, ''))}</a>
+        ${footer ? `${esc(footer)}<br>` : ''}ALLI APP · <a href="${esc(site)}" style="color:${MUTED}">${esc(site.replace(/^https?:\/\//, ''))}</a>
       </td></tr>
     </table>
   </td></tr>
@@ -62,15 +62,15 @@ export function layout({ publicUrl, preheader = '', heading = '', content = '', 
 export function codeEmail({ publicUrl, code, minutes }) {
   const digits = String(code);
   const content = `
-    <p style="margin:0 0 18px;font-size:15px;line-height:1.6;color:${INK}">Enter this code in ALLI Run to sign in:</p>
+    <p style="margin:0 0 18px;font-size:15px;line-height:1.6;color:${INK}">Enter this code in ALLI APP to sign in:</p>
     <table role="presentation" cellspacing="0" cellpadding="0" border="0" style="margin:0 0 18px"><tr><td style="background:#F1F5F9;border:1px solid #E2E8F0;border-radius:14px;padding:16px 22px">
       <span style="font-family:'SF Mono',Menlo,Consolas,'Courier New',monospace;font-size:34px;font-weight:800;letter-spacing:10px;color:${INK}">${esc(digits)}</span>
     </td></tr></table>
     <p style="margin:0 0 6px;font-size:14px;line-height:1.6;color:${MUTED}">It expires in ${esc(minutes)} minutes and works once.</p>
-    <p style="margin:0;font-size:14px;line-height:1.6;color:${MUTED}">Didn't ask for it? Ignore this email: nobody can sign in without the code. ALLI Run staff will never ask you for it.</p>`;
+    <p style="margin:0;font-size:14px;line-height:1.6;color:${MUTED}">Didn't ask for it? Ignore this email: nobody can sign in without the code. ALLI APP staff will never ask you for it.</p>`;
   return {
-    subject: `Your ALLI Run code: ${digits}`,
-    text: `Your ALLI Run sign-in code is ${digits}\n\nIt expires in ${minutes} minutes and works once. If you did not request it, ignore this email. ALLI Run staff will never ask you for it.`,
+    subject: `Your ALLI APP code: ${digits}`,
+    text: `Your ALLI APP sign-in code is ${digits}\n\nIt expires in ${minutes} minutes and works once. If you did not request it, ignore this email. ALLI APP staff will never ask you for it.`,
     html: layout({ publicUrl, preheader: `Your sign-in code is ${digits}. It expires in ${minutes} minutes.`, heading: 'Your sign-in code', content }),
   };
 }
@@ -79,11 +79,11 @@ export function codeEmail({ publicUrl, code, minutes }) {
  * A notification as an email: the title as the heading, the message, and a button to the screen it is about.
  * `optional` notices (team, commission, announcements) say how to turn them off.
  */
-export function noticeEmail({ publicUrl, title, body, link = null, cta = 'Open ALLI Run', optional = false }) {
+export function noticeEmail({ publicUrl, title, body, link = null, cta = 'Open ALLI APP', optional = false }) {
   const url = linkTo(publicUrl, link) || base(publicUrl);
-  const footer = optional ? 'You can turn these emails off in ALLI Run → Account → Notifications.' : '';
+  const footer = optional ? 'You can turn these emails off in ALLI APP → Account → Notifications.' : '';
   return {
-    subject: title.startsWith('ALLI Run') ? title : `ALLI Run: ${title}`,
+    subject: title.startsWith('ALLI APP') ? title : `ALLI APP: ${title}`,
     text: `${title}\n\n${body}\n\n${cta}: ${url}${footer ? `\n\n${footer}` : ''}`,
     html: layout({ publicUrl, preheader: String(body).split('\n')[0].slice(0, 140), heading: title, content: paragraphs(body), cta: { label: cta, url }, footer }),
   };
@@ -91,6 +91,6 @@ export function noticeEmail({ publicUrl, title, body, link = null, cta = 'Open A
 
 /** Any older plain-text email (staff alerts, legacy notices) wrapped in the same frame. */
 export function plainEmail({ publicUrl, subject, text }) {
-  const heading = String(subject).replace(/^ALLI Run:\s*/, '');
+  const heading = String(subject).replace(/^ALLI APP:\s*/, '');
   return layout({ publicUrl, preheader: String(text).split('\n')[0].slice(0, 140), heading, content: paragraphs(text) });
 }

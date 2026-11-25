@@ -126,7 +126,7 @@ export async function creditDeposit(db, { userId, txHash, logIndex, blockNumber,
     const n = Number(fromUnits(amount)).toLocaleString('en-US', { maximumFractionDigits: 6 });
     await notify(conn, userId, {
       kind: 'deposit', title: `${n} USDT deposit received`,
-      body: `${n} USDT arrived at your deposit address and is in your ALLI Run balance.`,
+      body: `${n} USDT arrived at your deposit address and is in your ALLI APP balance.`,
       link: '/account/balance', cta: 'See your balance',
     });
     return true;
@@ -134,7 +134,7 @@ export async function creditDeposit(db, { userId, txHash, logIndex, blockNumber,
 }
 
 /**
- * Credits one on-chain ALLI transfer into a member's deposit address to the ALLI they hold in ALLI Run
+ * Credits one on-chain ALLI transfer into a member's deposit address to the ALLI they hold in ALLI APP
  * (users.alli_balance, with an alli_entries 'deposit' row), under the member's row lock. Idempotent like
  * creditDeposit: one credit per (tx_hash, log_index). Returns true if it was newly credited.
  */

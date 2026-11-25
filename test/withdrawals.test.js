@@ -326,7 +326,7 @@ test('settings refuse a fee that would swallow the minimum withdrawal', async ()
   await assert.rejects(saveSettings(t.db, { actorId: null, config: { ...config, minWithdrawal: '5', withdrawalFee: '5' } }), /smaller than minWithdrawal/);
 });
 
-test('ALLI withdrawals: from ALLI held in ALLI Run, reviewed, paid in the ALLI token; refunded to the ALLI balance', async () => {
+test('ALLI withdrawals: from ALLI held in ALLI APP, reviewed, paid in the ALLI token; refunded to the ALLI balance', async () => {
   const u = await makeUser(t, { email: 'alli.w@x.com', username: 'alliw' });
   await t.db.query('UPDATE users SET alli_balance = 5000 WHERE id = ?', [u]);
   const req = (amount, extra = {}) => requestWithdrawal(t.ctx, { userId: u, toAddress: EXTERNAL, amount, currency: 'ALLI', ...extra });
