@@ -3,6 +3,7 @@ import { toUnits, fromUnits } from '../lib/money.js';
 import { currentSettings, levelAmount, ValidationError } from './settings.js';
 import { post } from './ledger.js';
 import { isActiveMember } from './users.js';
+import { shoeTierOf } from './shoes.js';
 import { notify } from './notify.js';
 
 const usd = (v) => Number(fromUnits(v)).toLocaleString('en-US', { maximumFractionDigits: 6 });
@@ -121,8 +122,10 @@ export async function buyMembership(db, { userId, idempotencyKey = null, now = n
     const settings = await currentSettings(conn);
     const cfg = settings.config;
     const price = toUnits(cfg.membershipPrice);
-    // Run cycles come from the member's shoe tier (Quests & Rewards in the back office).
-    const runCycles = (cfg.shoeTiers[buyer.shoe_tier] ?? cfg.shoeTiers.leather).runsPerRenewal;
+    // Run cycles come from the tier a membership gives (Quests & Rewards in the back office): Silver at least, so a new
+    // member gets the 30 run cycles, and Gold, or a higher shoe set by staff, gets that tier's.
+    const { tier: earned } = await shoeTierOf(conn, buyer, cfg, { now, membershipActive: true });
+    const runCycles = (cfg.shoeTiers[earned] ?? cfg.shoeTiers.silver).runsPerRenewal;
     const purchaseId = await insertPurchase(conn, {
       userId, kind: 'membership', quantity: 1, runCycles, price, settingsId: settings.id, idempotencyKey,
     });

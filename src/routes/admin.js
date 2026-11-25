@@ -119,7 +119,7 @@ export default async function adminRoutes(app) {
     );
     return {
       range: r.label, totals, period: { ...period, revenue: fromUnits(revenue), net: fromUnits(net) }, daily,
-      payout: await payoutStatus(db), treasury: await currentTreasury(db), deposits: await depositStatus(db),
+      payout: await payoutStatus(db), treasury: await currentTreasury(db), deposits: await depositStatus(db, Date.now(), { expectAlli: !!cfg.chain.alliAddress }),
       // ALLI across the system: deposited, withdrawn, held by members, swept (services/alliReport.js).
       alli: await alliReport(db, r),
     };

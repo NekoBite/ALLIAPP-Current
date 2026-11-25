@@ -59,7 +59,7 @@ test('counts only direct referrals on silver or better, and follows memberships 
   await patch({ goldDirectReferrals: 5 });
 });
 
-test('a run uses the earned tier\'s step rewards; the run cycles a membership adds still follow the stored shoe', async () => {
+test('a run uses the earned tier\'s step rewards; a membership adds the run cycles of the tier it gives', async () => {
   await patch({
     shoeTiers: {
       leather: { stepsPerReward: 6000, starsPerReward: 1, dailyStarLimit: 0, runsPerRenewal: 1, active: true },
@@ -76,7 +76,7 @@ test('a run uses the earned tier\'s step rewards; the run cycles a membership ad
   await finishRun(t.ctx, u, leatherRun.runId, { steps: 0 });
 
   const bought = await buyMembership(t.db, { userId: u });
-  assert.equal(bought.runCyclesAdded, 1, 'run cycles follow the stored leather shoe, as before');
+  assert.equal(bought.runCyclesAdded, 30, 'a membership gives Silver, so the Silver number of run cycles, whatever the stored shoe');
 
   const silverRun = await startRun(t.ctx, u);
   assert.equal(silverRun.tier, 'silver');
@@ -97,7 +97,7 @@ test('/api/me gives the tier, every tier\'s steps and stars, and the progress to
     ['leather', 'Leather', 6000, 1], ['silver', 'Silver', 200, 1], ['gold', 'Gold', 200, 2],
   ]);
   assert.deepEqual(me.tierProgress, { membershipActive: false, silverDirects: 0, goldDirectReferrals: 5 });
-  assert.equal(me.runCyclesPerMembership, 1);
+  assert.equal(me.runCyclesPerMembership, 30, 'what a membership adds is what Silver adds');
 
   await t.db.query('UPDATE users SET membership_expires_at = UTC_TIMESTAMP() + INTERVAL 30 DAY WHERE id = ?', [id]);
   for (let i = 0; i < 5; i += 1) await makeUser(t, { email: `ref${i}@x.com`, sponsorId: id, activeDays: 30 });
@@ -106,5 +106,15 @@ test('/api/me gives the tier, every tier\'s steps and stars, and the progress to
   assert.equal(me.rewards.tierName, 'Gold');
   assert.equal(me.rewards.starsPerReward, 2);
   assert.deepEqual(me.tierProgress, { membershipActive: true, silverDirects: 5, goldDirectReferrals: 5 });
-  assert.equal(me.runCyclesPerMembership, 1, 'still the stored leather shoe');
+  assert.equal(me.runCyclesPerMembership, 30, 'Gold adds its own number of run cycles');
+});
+
+test('a membership gives 30 run cycles to a new member on default settings, and to one with a higher shoe set by staff', async () => {
+  const { config } = await currentSettings(t.db);
+  assert.equal(config.shoeTiers.silver.runsPerRenewal, 30);
+  const fresh = await makeUser(t, { email: 'fresh30@x.com', username: 'fresh30', balance: '25' });
+  assert.equal((await buyMembership(t.db, { userId: fresh })).runCyclesAdded, 30);
+  const [[u]] = await t.db.query('SELECT run_cycles, shoe_tier FROM users WHERE id = ?', [fresh]);
+  assert.equal(Number(u.run_cycles), 30);
+  assert.equal(u.shoe_tier, 'leather', 'the stored shoe is not changed by buying');
 });

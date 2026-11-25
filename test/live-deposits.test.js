@@ -175,3 +175,18 @@ test('deposit status: warns in plain words when deposits are not being credited 
   await recordDepositStatus(t.db, { okAt: ok, error: null, head: 1020, confirmations: 15, live: null });
   assert.match((await depositStatus(t.db, Date.now() + DEPOSIT_STALE_MS + 1000)).warning, /has not finished a check since/);
 });
+
+test('deposit status: warns when the running watcher is not watching ALLI although the server knows the ALLI token', async () => {
+  await t.db.query("REPLACE INTO worker_state (name, value) VALUES ('deposits.last_block', '1000')");
+  const ok = new Date().toISOString();
+  // An old watcher reports no tokens at all; a current one reports USDT and ALLI.
+  await recordDepositStatus(t.db, { okAt: ok, error: null, head: 1020, confirmations: 15, live: true });
+  assert.equal((await depositStatus(t.db)).warning, null, 'nothing to warn about when the server has no ALLI token');
+  assert.match((await depositStatus(t.db, Date.now(), { expectAlli: true })).warning, /not watching ALLI deposits.*pm2 restart allirun-deposits/);
+  await recordDepositStatus(t.db, { okAt: ok, error: null, head: 1020, confirmations: 15, live: true, tokens: ['USDT'] });
+  assert.match((await depositStatus(t.db, Date.now(), { expectAlli: true })).warning, /not watching ALLI/);
+  await recordDepositStatus(t.db, { okAt: ok, error: null, head: 1020, confirmations: 15, live: true, tokens: ['USDT', 'ALLI'] });
+  const s = await depositStatus(t.db, Date.now(), { expectAlli: true });
+  assert.equal(s.warning, null);
+  assert.deepEqual(s.tokens, ['USDT', 'ALLI']);
+});

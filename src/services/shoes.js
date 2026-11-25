@@ -13,7 +13,7 @@ import { isActiveMember } from './users.js';
  * runs with less than it. The earned part follows the membership, so it drops back when the membership lapses.
  *
  * The tier from here sets a run's step rewards (steps and stars per reward, daily limit, paused tiers). The run cycles a
- * membership adds still follow the stored tier (src/services/purchase.js).
+ * membership adds follow the tier the membership gives (Silver at least, src/services/purchase.js).
  */
 
 const rank = (tier) => Math.max(0, SHOE_TIERS.indexOf(tier));

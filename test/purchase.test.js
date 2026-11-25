@@ -51,7 +51,7 @@ test('pays 4 generations instantly, stops at gen 4, and debits the buyer', async
   assert.equal(await balance(t, ids.g5), '0.000000000000000000', 'gen 5 earns nothing');
 
   const [[u]] = await t.db.query('SELECT run_cycles, membership_expires_at FROM users WHERE id = ?', [ids.buyer]);
-  assert.equal(u.run_cycles, 1);
+  assert.equal(u.run_cycles, 30, 'a membership gives the 30 run cycles of Silver');
   assert.ok(new Date(u.membership_expires_at) > new Date(Date.now() + 29 * 86_400_000));
 });
 
@@ -180,7 +180,7 @@ test('membership time and run cycles stack on renewal', async () => {
   await withTx(t.db, (conn) => post(conn, { userId: ids.buyer, amount: toUnits('25'), kind: 'adjustment' }));
   await buyMembership(t.db, { userId: ids.buyer });
   const [[u]] = await t.db.query('SELECT run_cycles, membership_expires_at FROM users WHERE id = ?', [ids.buyer]);
-  assert.equal(u.run_cycles, 2);
+  assert.equal(u.run_cycles, 60);
   assert.ok(new Date(u.membership_expires_at) > new Date(Date.now() + 59 * 86_400_000));
 });
 

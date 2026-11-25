@@ -42,7 +42,7 @@ test('one-time top-up (part of the migration): existing non-staff accounts with 
   const staff = await makeUser(t, { email: 'old-staff@x.com', username: 'oldstaff' });
   await t.db.query("UPDATE users SET role = 'admin', permissions = JSON_ARRAY() WHERE id = ?", [staff]);
   const buyer = await makeUser(t, { email: 'old-buyer@x.com', username: 'oldbuyer', balance: '25' });
-  await buyMembership(t.db, { userId: buyer });                                                         // 1 cycle (leather)
+  await buyMembership(t.db, { userId: buyer });                                                         // 30 cycles (Silver)
   const adjusted = await makeUser(t, { email: 'old-adj@x.com', username: 'oldadj' });
   const boss = { id: await makeUser(t, { email: 'old-boss@x.com', username: 'oldboss' }) };
   await adjustRunCycles(t.ctx, boss, { userId: adjusted, change: 2, reason: 'x' });
@@ -56,7 +56,7 @@ test('one-time top-up (part of the migration): existing non-staff accounts with 
     assert.deepEqual([e.kind, e.amount, e.balance_after, e.grant_key], ['trial_topup', 1, 1, 'trial_topup']);
     assert.equal(await cyclesOf(granted), 1, 'already had one: unchanged');
     assert.equal(await cyclesOf(staff), 0, 'staff are not topped up');
-    assert.equal(await cyclesOf(buyer), 1, 'a buyer is unchanged');
+    assert.equal(await cyclesOf(buyer), 30, 'a buyer is unchanged');
     assert.equal(await cyclesOf(adjusted), 0, 'an account staff took to zero is left alone');
     await conn.query(sql); // running it again changes nothing
     assert.equal(await cyclesOf(plain), 1);
