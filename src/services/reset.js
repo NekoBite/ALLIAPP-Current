@@ -91,6 +91,9 @@ export async function resetForLaunch(db, { keepEmails = [], confirm = false, for
       // Stars, ALLI and run cycles.
       await run('alli_entries', 'DELETE FROM alli_entries WHERE user_id IN (?) OR star_entry_id IN (?)', [ids, IN(starIds)]);
       await run('alli_deposits', 'DELETE FROM alli_deposits WHERE user_id IN (?)', [ids]);
+      // Transfers between members: a member who is kept may have sent to or received from one who is deleted.
+      await run('alli_entries of transfers cleared', 'UPDATE alli_entries SET transfer_id = NULL WHERE transfer_id IN (SELECT id FROM transfers WHERE from_user_id IN (?) OR to_user_id IN (?))', [ids, ids]);
+      await run('transfers', 'DELETE FROM transfers WHERE from_user_id IN (?) OR to_user_id IN (?)', [ids, ids]);
       await run('star_entries', 'DELETE FROM star_entries WHERE id IN (?)', [IN(starIds)]);
       await run('star_entries actor cleared', 'UPDATE star_entries SET actor_id = NULL WHERE actor_id IN (?)', [ids]);
       await run('run_cycle_entries', 'DELETE FROM run_cycle_entries WHERE user_id IN (?) OR run_id IN (?)', [ids, IN(runIds)]);

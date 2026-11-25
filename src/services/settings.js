@@ -28,6 +28,14 @@ export const SETTING_DEFAULTS = Object.freeze({
   // (the member's own same-email move, or staff approving it). 0 = off.
   legacyFreeMembershipDays: 30,
   withdrawalsEnabled: false,
+  // Transfers between members: a "withdrawal" to another member's deposit address moves the amount inside ALLI Run, at once,
+  // with no gas and no review (services/transfers.js). Off until staff turn it on. Minimums are per transfer, the daily
+  // limits per sender in 24 hours; 0 = no limit.
+  transfersEnabled: false,
+  minTransfer: '1',
+  minAlliTransfer: '1',
+  dailyTransferLimit: '0',
+  dailyAlliTransferLimit: '0',
   // ALLI withdrawals (ALLI held in ALLI Run, sent as the ALLI token from the hot wallet). Always reviewed by staff.
   alliWithdrawalsEnabled: false,
   minAlliWithdrawal: '1000',
@@ -196,6 +204,13 @@ export function validateSettings(cfg) {
   if (!Number.isInteger(freeDays) || freeDays < 0 || freeDays > 365) throw new ValidationError('Free membership for old Silver and Gold accounts must be a whole number of days from 0 to 365');
   out.legacyFreeMembershipDays = freeDays;
   out.withdrawalsEnabled = w.withdrawalsEnabled === true;
+  out.transfersEnabled = w.transfersEnabled === true;
+  for (const key of ['minTransfer', 'minAlliTransfer', 'dailyTransferLimit', 'dailyAlliTransferLimit']) {
+    let v;
+    try { v = toUnits(w[key]); } catch { throw new ValidationError(`${key} must be a number`); }
+    if (v < 0n) throw new ValidationError(`${key} cannot be negative`);
+    out[key] = fromUnits(v);
+  }
   out.freeTierWithdrawals = w.freeTierWithdrawals !== false;
   out.alliWithdrawalsEnabled = w.alliWithdrawalsEnabled === true;
   for (const key of ['minAlliWithdrawal', 'alliWithdrawalFee', 'dailyAlliWithdrawalLimit']) {

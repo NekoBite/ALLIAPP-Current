@@ -11,6 +11,7 @@ import { sessionToken } from '../lib/session.js';
 import { currentSettings } from '../services/settings.js';
 import { STAFF_ROLES } from '../services/staff.js';
 import { requestWithdrawal, cancelWithdrawal, listUserWithdrawals, freeTierWithdrawable } from '../services/withdrawals.js';
+import { listMemberTransfers } from '../services/transfers.js';
 import { memberRunCycleHistory } from '../services/runcycles.js';
 import { memberStarHistory } from '../services/stars.js';
 import { startRun, checkpointRun, finishRun, activeRun, starsEarnedToday } from '../services/runs.js';
@@ -120,6 +121,13 @@ export default async function meRoutes(app) {
           ownLimit: left === null ? null : fromUnits(left),
         };
       })(),
+      // Transfers between members: "withdrawing" to another member's deposit address moves the amount inside ALLI Run, at once
+      // and free (services/transfers.js). The rules per currency; `enabled` is the back office switch.
+      transfers: {
+        enabled: config.transfersEnabled,
+        usdt: { min: config.minTransfer, dailyLimit: config.dailyTransferLimit },
+        alli: { min: config.minAlliTransfer, dailyLimit: config.dailyAlliTransferLimit, available: !!ctx.cfg.chain.alliAddress },
+      },
       // ALLI is deposited to the same deposit address as USDT (null on a network with no ALLI contract).
       alliToken: ctx.cfg.chain.alliAddress || null,
     };
@@ -158,6 +166,9 @@ export default async function meRoutes(app) {
       idempotencyKey: typeof key === 'string' && key.length <= 64 ? key : null,
     });
   });
+
+  // Transfers to and from other members, newest first (their USDT and ALLI movements are also in /transactions and /alli).
+  app.get('/transfers', async (req) => listMemberTransfers(ctx.db, req.user.id));
 
   app.post('/withdrawals/:id/cancel', async (req) => cancelWithdrawal(ctx, { userId: req.user.id, id: Number(req.params.id) }));
 
@@ -263,12 +274,14 @@ export default async function meRoutes(app) {
   app.get('/transactions', async (req) => {
     const [rows] = await ctx.db.query(
       `SELECT l.id, l.amount, l.kind, l.created_at,
-              c.generation, buyer.username AS from_username, d.tx_hash
+              c.generation, COALESCE(buyer.username, cp.username) AS from_username, d.tx_hash
          FROM ledger_entries l
          LEFT JOIN commissions c ON l.kind = 'commission'
               AND (c.ledger_entry_id = l.id OR (c.ledger_entry_id IS NULL AND c.purchase_id = l.ref_id AND c.beneficiary_id = l.user_id))
          LEFT JOIN purchases p ON p.id = c.purchase_id
          LEFT JOIN users buyer ON buyer.id = p.user_id
+         LEFT JOIN transfers tr ON l.ref_type = 'transfer' AND tr.id = l.ref_id
+         LEFT JOIN users cp ON cp.id = IF(l.kind = 'transfer_out', tr.to_user_id, tr.from_user_id)
          LEFT JOIN deposits d ON l.ref_type = 'deposit' AND d.id = l.ref_id
         WHERE l.user_id = ? ORDER BY l.id DESC LIMIT 100`,
       [req.user.id],

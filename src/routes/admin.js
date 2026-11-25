@@ -6,6 +6,7 @@ import {
 import { requestTransfer, cancelTransfer, listTransfers, walletsStatus } from '../services/hotwallet.js';
 import { previewBroadcast, sendBroadcast, listBroadcasts } from '../services/notify.js';
 import { sweepOverview, requestSweep } from '../services/sweeps.js';
+import { transferOverview } from '../services/transfers.js';
 import { audit } from '../services/audit.js';
 import { approveWithdrawals, rejectWithdrawal } from '../services/withdrawals.js';
 import { payoutStatus } from '../services/payouts.js';
@@ -380,6 +381,9 @@ export default async function adminRoutes(app) {
     );
     return { rows, total: agg.total, amount: agg.amount, page: p, pageSize: PAGE_SIZE, range: r.label };
   });
+
+  // Transfers between members (services/transfers.js): the latest, and the totals. For support and for spotting abuse.
+  app.get('/transfers', need('finance.view'), async () => transferOverview(db));
 
   // ======================= Withdrawals =======================
   const W_STATUSES = ['pending_review', 'approved', 'sending', 'sent', 'failed', 'rejected', 'cancelled'];

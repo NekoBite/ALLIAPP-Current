@@ -43,6 +43,9 @@ test('reset for launch: keeps staff and the named members, deletes everyone else
   await buyMembership(t.db, { userId: a });
   const b = await makeUser(t, { email: 'gone.b@x.com', username: 'goneb', sponsorId: a });
   await t.db.query('UPDATE users SET sponsor_id = ? WHERE id = ?', [b, tester]); // a kept member under a deleted one
+  // A transfer from a deleted member to a kept one, with the ALLI entry it made on the kept side.
+  const [tr] = await t.db.query("INSERT INTO transfers (from_user_id, to_user_id, currency, amount, to_address) VALUES (?, ?, 'ALLI', 5, ?)", [a, tester, `0x${'12'.repeat(20)}`]);
+  await t.db.query("INSERT INTO alli_entries (user_id, kind, amount, balance_after, transfer_id) VALUES (?, 'transfer_in', 5, 5, ?)", [tester, tr.insertId]);
   await login(t, 'gone.c@x.com'); // signs in: a session and login code
   const c = Number((await one("SELECT id FROM users WHERE email = 'gone.c@x.com'")).id);
   await t.db.query('UPDATE users SET run_cycles = 5, membership_expires_at = UTC_TIMESTAMP() + INTERVAL 5 DAY WHERE id = ?', [c]);

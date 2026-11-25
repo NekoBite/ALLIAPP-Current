@@ -5,6 +5,7 @@ import { currentSettings, ValidationError } from './settings.js';
 import { post } from './ledger.js';
 import { audit } from './audit.js';
 import { notify } from './notify.js';
+import { sendToMember } from './transfers.js';
 
 class Forbidden extends Error {
   constructor(m) { super(m); this.statusCode = 403; }
@@ -28,8 +29,8 @@ export async function freeTierWithdrawable(conn, userId, config, currency = 'USD
     // from stars or old-account credit stays in ALLI Run until they buy a membership. alli_entries keeps withdrawals
     // as positive amounts; the kind gives the sign.
     const [[own]] = await conn.query(
-      `SELECT COALESCE(SUM(CASE kind WHEN 'withdrawal' THEN -ABS(amount) ELSE ABS(amount) END), 0) AS own
-         FROM alli_entries WHERE user_id = ? AND kind IN ('deposit','withdrawal','withdrawal_reversal')`,
+      `SELECT COALESCE(SUM(CASE WHEN kind IN ('withdrawal','transfer_out') THEN -ABS(amount) ELSE ABS(amount) END), 0) AS own
+         FROM alli_entries WHERE user_id = ? AND kind IN ('deposit','withdrawal','withdrawal_reversal','transfer_out')`,
       [userId],
     );
     const left = toUnits(own.own);
@@ -96,6 +97,10 @@ export async function requestWithdrawal(ctx, { userId, toAddress, amount, idempo
   try { amt = toUnits(amount); } catch { throw new ValidationError('Enter a valid amount'); }
 
   return withTx(db, async (conn) => {
+    // The address of another member: nothing goes on chain, the amount moves to them inside ALLI Run (services/transfers.js).
+    const [[member]] = await conn.query('SELECT id, username, suspended_at FROM users WHERE deposit_address = ?', [to]);
+    if (member) return sendToMember(conn, { userId, member, to, amt, currency, idempotencyKey });
+
     if (idempotencyKey) {
       const [[dupe]] = await conn.query(
         'SELECT * FROM withdrawals WHERE user_id = ? AND idempotency_key = ?', [userId, idempotencyKey],
@@ -112,10 +117,6 @@ export async function requestWithdrawal(ctx, { userId, toAddress, amount, idempo
     const fee = toUnits(rules.fee);
     if (amt < min) throw new ValidationError(`The minimum withdrawal is ${rules.min} ${currency}`);
     if (amt <= fee) throw new ValidationError(`The amount must be more than the ${rules.fee} ${currency} fee`);
-
-    // Sending to one of our own deposit addresses would just be re-credited as a deposit.
-    const [[own]] = await conn.query('SELECT id FROM users WHERE deposit_address = ?', [to]);
-    if (own) throw new ValidationError('That is an ALLI Run deposit address. Withdraw to your own external wallet.');
 
     // Lock the user row so two simultaneous requests can't both pass the daily-limit check.
     await conn.query('SELECT id FROM users WHERE id = ? FOR UPDATE', [userId]);

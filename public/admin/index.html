@@ -667,7 +667,8 @@ async function pageWithdrawals(el) {
     <div class="filters"><div class="seg" id="wt">${tabs.map(([k, l]) => `<button data-s="${k}">${l}</button>`).join('')}</div>
       <form id="wf" class="row"><input name="q" placeholder="email, username, address or tx" style="min-width:260px"><button>Search</button></form>
       <div style="margin-left:auto" class="row" id="wactions"></div></div>
-    <div id="wtab"></div>`;
+    <div id="wtab"></div>
+    <div id="wtransfers"></div>`;
   const draw = async () => {
     el.querySelectorAll('#wt button').forEach((b) => b.classList.toggle('on', b.dataset.s === f.status));
     const r = await api(`/admin/withdrawals?${new URLSearchParams(f)}`);
@@ -702,6 +703,19 @@ async function pageWithdrawals(el) {
     };
   };
   $('#wt', el).onclick = (e) => { if (e.target.dataset.s) { f.status = e.target.dataset.s; f.page = 1; draw().catch(fail); } };
+  // Transfers between members: not withdrawals (nothing to review or send), so a list of their own for support and for abuse.
+  if (can('finance.view')) {
+    api('/admin/transfers').then((r) => {
+      const who = (id, name, email) => `<button class="link" data-member="${id}">${esc(name || email)}</button>`;
+      const box = $('#wtransfers', el);
+      box.innerHTML = `<div class="section-title">Transfers between members <small>${num(r.totals.count, 0)} in all · ${usdt(r.totals.usdt)} USDT · ${num(r.totals.alli, 4)} ALLI · latest 100</small></div>
+        ${r.rows.length ? `<div class="table-wrap"><table><thead><tr><th>Date</th><th>From</th><th>To</th><th>Deposit address</th><th class="num">Amount</th></tr></thead><tbody>
+        ${r.rows.map((x) => `<tr><td>${dt(x.created_at)}</td><td>${who(x.from_id, x.from_username, x.from_email)}</td><td>${who(x.to_id, x.to_username, x.to_email)}</td><td>${addrLink(x.to_address)}</td>
+          <td class="num">${x.currency === 'ALLI' ? `${num(x.amount, 4)} <b>ALLI</b>` : `${usdt(x.amount)} USDT`}</td></tr>`).join('')}
+        </tbody></table></div>` : '<p class="note">None yet. Members can send to each other when the switch in Settings is on.</p>'}`;
+      box.querySelectorAll('[data-member]').forEach((b) => b.onclick = () => memberDrawer(Number(b.dataset.member)));
+    }).catch(() => {});
+  }
   $('#wf', el).onsubmit = (e) => { e.preventDefault(); f.q = new FormData(e.target).get('q'); f.page = 1; draw().catch(fail); };
   await draw();
 }
@@ -962,6 +976,13 @@ async function pageSettings(el) {
           <label class="field">Limit per member per 24 h (ALLI, 0 = none)<input id="s-alimit" value="${esc(c.dailyAlliWithdrawalLimit ?? '0')}" ${editable ? '' : 'disabled'}></label>
         </div>
         <div class="toggle" style="margin-top:14px"><div><h3 style="margin:0">Free tier may withdraw credit they did not deposit</h3><p class="note">Free tier: members who have never bought a membership. Off: they may withdraw only USDT they deposited themselves. Commission, staff adjustments and old-account credit stay in their balance until they buy a membership, so accounts made only to farm free credit cannot cash it out. On: no difference from paying members.</p></div>${sw('s-freewd', c.freeTierWithdrawals !== false)}</div></div>
+      <div class="card"><div class="toggle"><div><h3 style="margin:0">Transfers between members</h3><p class="note">When on, a member who withdraws USDT, or ALLI held in ALLI Run, to <b>another member's deposit address</b> sends it inside ALLI Run: it arrives at once, with no gas, no fee and no review, and nothing goes on chain. The tokens stay in the hot wallet. The same rule as a withdrawal decides how much a member may send: until they buy a membership, only what they deposited themselves (see the free tier switch above). Every transfer is listed on <a href="#/withdrawals">Withdrawals</a>. When off, a member's deposit address is refused as a destination.</p></div>${sw('s-tr', c.transfersEnabled === true)}</div>
+        <div class="grid g4" style="margin-top:12px">
+          <label class="field">Minimum (USDT)<input id="s-trmin" value="${esc(c.minTransfer ?? '1')}" ${editable ? '' : 'disabled'}></label>
+          <label class="field">Limit per member per 24 h (USDT, 0 = none)<input id="s-trlimit" value="${esc(c.dailyTransferLimit ?? '0')}" ${editable ? '' : 'disabled'}></label>
+          <label class="field">Minimum (ALLI)<input id="s-tramin" value="${esc(c.minAlliTransfer ?? '1')}" ${editable ? '' : 'disabled'}></label>
+          <label class="field">Limit per member per 24 h (ALLI, 0 = none)<input id="s-tralimit" value="${esc(c.dailyAlliTransferLimit ?? '0')}" ${editable ? '' : 'disabled'}></label>
+        </div></div>
       <div class="card"><h3 style="margin:0">Manual run-cycle changes</h3><p class="note">The most run cycles one change by staff can add or remove. It limits the damage from a typing mistake.</p>
         <label class="field">Limit per change<input id="s-maxrc" type="number" min="1" value="${c.maxRunCycleAdjustment}" ${editable ? '' : 'disabled'}></label></div>
       <div class="card"><div class="toggle"><div><h3 style="margin:0">Test run button on the member site</h3><p class="note">Lets a member without a membership start a free test run with their free run cycle. Off removes the button; the app is not affected.</p></div>${sw('s-testrun', c.webTestRun)}</div></div>
@@ -973,6 +994,8 @@ async function pageSettings(el) {
   $('#s-save', el).onclick = () => api('/admin/settings', { method: 'PUT', body: { note: $('#s-note', el).value || null, config: {
     maintenanceMode: $('#s-maint', el).checked, maintenanceMessage: $('#s-msg', el).value, referralRequired: $('#s-ref', el).checked,
     withdrawalsEnabled: $('#s-wd', el).checked, freeTierWithdrawals: $('#s-freewd', el).checked,
+    transfersEnabled: $('#s-tr', el).checked, minTransfer: $('#s-trmin', el).value.trim(), dailyTransferLimit: $('#s-trlimit', el).value.trim(),
+    minAlliTransfer: $('#s-tramin', el).value.trim(), dailyAlliTransferLimit: $('#s-tralimit', el).value.trim(),
     alliWithdrawalsEnabled: $('#s-awd', el).checked, minAlliWithdrawal: $('#s-amin', el).value.trim(), alliWithdrawalFee: $('#s-afee', el).value.trim(),
     dailyAlliWithdrawalLimit: $('#s-alimit', el).value.trim(), minWithdrawal: $('#s-min', el).value.trim(), withdrawalFee: $('#s-fee', el).value.trim(),
     dailyWithdrawalLimit: $('#s-limit', el).value.trim(), autoApproveBelow: $('#s-auto', el).value.trim(),

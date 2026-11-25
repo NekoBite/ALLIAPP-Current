@@ -90,14 +90,17 @@ export async function swapStars(ctx, userId, { stars, idempotencyKey, ip = null 
  */
 export async function alliHistory(db, userId, limit = 100) {
   const [rows] = await db.query(
-    `SELECT e.id, e.kind, e.amount, e.balance_after, e.stars, e.created_at, d.tx_hash AS deposit_tx, w.tx_hash AS withdrawal_tx
+    `SELECT e.id, e.kind, e.amount, e.balance_after, e.stars, e.created_at, d.tx_hash AS deposit_tx, w.tx_hash AS withdrawal_tx,
+            cp.username AS counterparty
        FROM alli_entries e LEFT JOIN alli_deposits d ON d.id = e.alli_deposit_id LEFT JOIN withdrawals w ON w.id = e.withdrawal_id
+       LEFT JOIN transfers tr ON tr.id = e.transfer_id
+       LEFT JOIN users cp ON cp.id = IF(e.kind = 'transfer_out', tr.to_user_id, tr.from_user_id)
       WHERE e.user_id = ? ORDER BY e.id DESC LIMIT ?`,
     [userId, limit],
   );
   return rows.map((r) => ({
     id: r.id, kind: r.kind, amount: fromUnits(toUnits(r.amount)), balanceAfter: fromUnits(toUnits(r.balance_after)), stars: r.stars, createdAt: r.created_at,
-    txHash: r.deposit_tx ?? r.withdrawal_tx ?? null,
+    txHash: r.deposit_tx ?? r.withdrawal_tx ?? null, counterparty: r.counterparty ?? null,
   }));
 }
 
