@@ -182,17 +182,9 @@ export async function sendTransfer(ctx, { userId, to, currency = 'USDT', amount,
       email: false,
     });
 
-    return {
-      id,
-      currency,
-      amount: amountText,
-      note: memo,
-      direction: 'out',
-      counterpart: target.username,
-      toUsername: target.username,
-      createdAt: null,
-      duplicate: false,
-    };
+    // The saved row, so the client gets the same shape the history returns (and the database's timestamp).
+    const [[saved]] = await conn.query(`${ROW_WITH_NAMES} WHERE t.id = ?`, [id]);
+    return { ...viewOf(saved, userId), toUsername: target.username, duplicate: false };
   }, { isolation: 'READ COMMITTED' });
 }
 
