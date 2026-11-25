@@ -188,6 +188,20 @@ export async function sendTransfer(ctx, { userId, to, currency = 'USDT', amount,
   }, { isolation: 'READ COMMITTED' });
 }
 
+/**
+ * Answers whether an address is a member's deposit address. The withdraw screen asks this before it refuses the
+ * address: if a member owns it, the money can go instantly as an internal transfer instead of an on-chain withdrawal.
+ * Reveals only the username, which is already public through invite links — never the email.
+ */
+export async function lookupTransferRecipient(db, { userId, address }) {
+  const text = String(address ?? '').trim();
+  if (!/^0x[0-9a-fA-F]{40}$/.test(text)) throw new ValidationError('Enter a valid BNB Chain (BEP-20) address');
+  const [[row]] = await db.query('SELECT id, username, suspended_at FROM users WHERE deposit_address = ? LIMIT 1', [text]);
+  if (!row) return { member: false, self: false, suspended: false, username: null };
+  const self = Number(row.id) === Number(userId);
+  return { member: !self, self, suspended: row.suspended_at !== null, username: row.username };
+}
+
 /** A member's transfers of one currency, both directions, newest first. */
 export async function listTransfers(db, userId, currency = 'USDT') {
   if (!CURRENCIES.includes(currency)) throw new ValidationError('Choose USDT or ALLI');

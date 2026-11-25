@@ -2,7 +2,7 @@ import { test, before, after, beforeEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { setup, makeUser, login, balance } from './helpers.js';
 import { currentSettings, saveSettings } from '../src/services/settings.js';
-import { sendTransfer, listTransfers } from '../src/services/transfers.js';
+import { sendTransfer, listTransfers, lookupTransferRecipient } from '../src/services/transfers.js';
 import { buyMembership } from '../src/services/purchase.js';
 import { toUnits } from '../src/lib/money.js';
 import { withTx } from '../src/db.js';
@@ -291,4 +291,38 @@ test('HTTP: POST /api/me/transfers sends the money for a signed-in member', asyn
   assert.equal(list.json().length, 1);
   assert.equal(list.json()[0].direction, 'out');
   assert.equal(await balance(t, from), '88.000000000000000000');
+});
+
+test('lookup: another member, a stranger, your own address, a suspended member, garbage', async () => {
+  const me = await newUser('0');
+  const other = await newUser('0');
+  const gone = await newUser('0');
+  await t.db.query('UPDATE users SET suspended_at = UTC_TIMESTAMP() WHERE id = ?', [gone]);
+  const lookup = (address) => lookupTransferRecipient(t.db, { userId: me, address });
+
+  let r = await lookup(await addressOf(other));
+  assert.deepEqual([r.member, r.self, r.suspended, r.username], [true, false, false, await usernameOf(other)]);
+
+  r = await lookup('0x' + '11'.repeat(20));
+  assert.deepEqual([r.member, r.self, r.username], [false, false, null]);
+
+  r = await lookup(await addressOf(me));
+  assert.equal(r.self, true);
+
+  r = await lookup(await addressOf(gone));
+  assert.deepEqual([r.member, r.suspended], [true, true]);
+
+  await assert.rejects(lookup('not-an-address'), (e) => e.statusCode === 400);
+});
+
+test('HTTP: GET /api/me/transfers/lookup answers whether an address is a member', async () => {
+  const me = await newUser('0');
+  const other = await newUser('0');
+  const meEmail = (await t.db.query('SELECT email FROM users WHERE id = ?', [me]))[0][0].email;
+  const { cookie } = await login(t, meEmail);
+  const res = await t.app.inject({
+    method: 'GET', url: `/api/me/transfers/lookup?address=${await addressOf(other)}`, headers: { cookie },
+  });
+  assert.equal(res.statusCode, 200);
+  assert.deepEqual(res.json(), { member: true, self: false, suspended: false, username: await usernameOf(other) });
 });
