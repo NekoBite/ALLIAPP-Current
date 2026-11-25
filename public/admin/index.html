@@ -251,7 +251,23 @@ const PAGES = [
   { id: 'staff', label: 'Staff & Roles', icon: '⛨', allow: () => isSuper(), render: pageStaff },
 ];
 
+// A page that keeps itself current: calls `fn` every `ms` while the tab is visible, and never while the person is typing, has a
+// dialog or drawer open, or has left the page. One at a time: opening another page (route) stops the last.
+let autoTimer = null;
+let routeId = 0; // changes every time a page is opened
+function autoRefresh(fn, rid, ms = 20000) {
+  clearInterval(autoTimer);
+  if (rid !== routeId) return; // the page was left while it was still loading
+  autoTimer = setInterval(() => {
+    if (rid !== routeId) { clearInterval(autoTimer); return; }
+    const busy = document.hidden || $('#overlay').children.length > 0 || ['INPUT', 'SELECT', 'TEXTAREA'].includes(document.activeElement?.tagName);
+    if (!busy) fn().catch(() => {});
+  }, ms);
+}
+
 async function route() {
+  clearInterval(autoTimer);
+  routeId += 1;
   const app = $('#app');
   $('#overlay').innerHTML = ''; // a drawer or dialog belongs to the page it was opened on
   if (!state.me) {
@@ -411,6 +427,7 @@ async function creditMissedDeposit() {
 }
 
 async function pageDashboard(el) {
+  const rid = routeId;
   const today = new Date();
   let range = { days: 30 };
   const draw = async () => {
@@ -458,6 +475,7 @@ async function pageDashboard(el) {
     $('#d-from', el).onchange = $('#d-to', el).onchange = () => { range = { from: $('#d-from', el).value, to: $('#d-to', el).value }; draw().catch(fail); };
   };
   await draw();
+  autoRefresh(draw, rid);
 }
 
 // ============================== Members ==============================
@@ -863,7 +881,7 @@ async function pageQuests(el) {
         <div class="row" style="justify-content:flex-end;margin-top:12px">${saveBtn('q-save-swap')}</div>
       </div>
       <div class="card"><h3>Moving up a tier</h3>
-        <p class="note">Everyone starts on <b>Leather</b>. An active membership gives <b>Silver</b>. An active membership and the number of direct referrals (Gen 1) below on Silver or better gives <b>Gold</b>. A tier set on a member by staff is the lowest they run with. When a membership lapses, the member drops back. The earned tier sets star rewards only: the run cycles a membership adds follow the tier set on the member.</p>
+        <p class="note">Everyone starts on <b>Leather</b>. An active membership gives <b>Silver</b>. An active membership and the number of direct referrals (Gen 1) below on Silver or better gives <b>Gold</b>. A tier set on a member by staff is the lowest they run with. When a membership lapses, the member drops back. The run cycles a membership adds are those of the tier it gives (Silver at least, so a new member gets the Silver number).</p>
         <label class="field">Direct Silver referrals for Gold<input id="q-gold" type="number" min="1" max="1000" value="${c.goldDirectReferrals}" ${dis}></label>
         <div class="row" style="justify-content:flex-end;margin-top:12px">${saveBtn('q-save-gold')}</div>
       </div>
@@ -1356,6 +1374,7 @@ function legacyImportTab(el, o, pageEl) {
 
 // ============================== Wallet & treasury ==============================
 async function pageWallet(el) {
+  const rid = routeId;
   const w = await api('/admin/wallet');
   const p = w.payout || {};
   const t = w.treasury;
@@ -1447,6 +1466,7 @@ async function pageWallet(el) {
       </tbody></table></div>` : '<p class="note" style="margin-top:12px">No ALLI deposits yet.</p>'}
     </div>`;
 
+  autoRefresh(() => pageWallet(el), rid);
   const reload = () => pageWallet(el).catch(fail);
   $('#w-ref', el).onclick = reload;
   const sweepBtn = $('#w-sweep', el);

@@ -8,7 +8,7 @@
 import { JsonRpcProvider } from 'ethers';
 import { loadConfig } from '../config.js';
 import { createPool } from '../db.js';
-import { scanDeposits, recordDepositStatus } from '../services/deposits.js';
+import { scanDeposits, recordDepositStatus, depositTokenNames } from '../services/deposits.js';
 import { startLiveDeposits } from '../services/liveDeposits.js';
 
 const cfg = loadConfig();
@@ -34,6 +34,9 @@ const live = cfg.chain.wsUrl
 if (!live) console.log('BSC_WS_URL is not set: deposits are found by polling only (every', INTERVAL_MS / 1000, 's).');
 
 let okAt = null;
+// What this watcher looks for, reported with every check so the back office can tell when it is running older code.
+const tokens = depositTokenNames(cfg.chain);
+console.log(`deposit watcher started: watching ${tokens.join(' and ')} deposits`);
 async function loop() {
   while (!stopping) {
     const seen = {};
@@ -49,7 +52,7 @@ async function loop() {
       else console.error('deposit scan failed; will retry', err);
     }
     const liveOn = live ? live.status().connected : null;
-    await recordDepositStatus(db, { okAt, error, head: seen.head ?? null, confirmations: cfg.chain.confirmations, live: liveOn })
+    await recordDepositStatus(db, { okAt, error, head: seen.head ?? null, confirmations: cfg.chain.confirmations, live: liveOn, tokens })
       .catch((err) => console.error('could not save the deposit status', err.message));
     await new Promise((res) => setTimeout(res, liveOn ? BACKSTOP_MS : INTERVAL_MS));
   }

@@ -17,7 +17,7 @@ import { startRun, checkpointRun, finishRun, activeRun, starsEarnedToday } from 
 import { swapStars, swapInfo, alliHistory, alliSources } from '../services/swap.js';
 import { onChainAlli } from '../services/alliReport.js';
 import { SHOE_TIER_NAMES, SHOE_TIERS } from '../services/settings.js';
-import { shoeTierOf } from '../services/shoes.js';
+import { shoeTierOf, shoeTierFrom } from '../services/shoes.js';
 import {
   memberLegacyStatus, claimByEmail, createLegacyRequest, memberLegacyMessage, dismissLegacyPrompt, markLegacyRead, oldTeam,
 } from '../services/legacy.js';
@@ -87,9 +87,8 @@ export default async function meRoutes(app) {
         stepsPerReward: config.shoeTiers[key].stepsPerReward, starsPerReward: config.shoeTiers[key].starsPerReward,
       })),
       tierProgress: { membershipActive: shoe.membershipActive, silverDirects: shoe.silverDirects, goldDirectReferrals: shoe.goldDirectReferrals },
-      // Run cycles a membership purchase or renewal adds. These follow the shoe set on the member (by staff, or moved from
-      // an old AURA RUN account), not the tier earned with a membership and referrals.
-      runCyclesPerMembership: (config.shoeTiers[u.shoe_tier] ?? config.shoeTiers.leather).runsPerRenewal,
+      // Run cycles a membership purchase or renewal adds: those of the tier the membership gives (Silver at least).
+      runCyclesPerMembership: config.shoeTiers[shoeTierFrom({ stored: u.shoe_tier, membershipActive: true, silverDirects: shoe.silverDirects, goldDirectReferrals: shoe.goldDirectReferrals })].runsPerRenewal,
       commissionNeedsMembership: config.requireActiveMembership,
       starValue: config.starValue,
       referralLink: u.username ? `${ctx.cfg.publicUrl}/r/${u.username}` : null,

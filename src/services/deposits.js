@@ -67,7 +67,7 @@ export const DEPOSIT_BEHIND_BLOCKS = 1_000;
  * The deposit watcher's health for the back office: the worker's last report, how far it is behind, and a warning in
  * plain words when members' deposits are not being credited promptly (null when all is well).
  */
-export async function depositStatus(db, now = Date.now()) {
+export async function depositStatus(db, now = Date.now(), { expectAlli = false } = {}) {
   const [rows] = await db.query('SELECT name, value FROM worker_state WHERE name IN (?, ?)', [STATUS, CURSOR]);
   const by = Object.fromEntries(rows.map((r) => [r.name, r.value]));
   if (!by[STATUS]) {
@@ -84,9 +84,13 @@ export async function depositStatus(db, now = Date.now()) {
     warning = `Deposits are not being credited promptly: the deposit watcher has not finished a check since ${okAt ? new Date(okAt).toISOString() : 'it started'}. It is stopped, or far behind.`;
   } else if (behind != null && behind > DEPOSIT_BEHIND_BLOCKS) {
     warning = `The deposit watcher is ${behind.toLocaleString('en-US')} blocks behind the chain. Deposits in that time are credited when it catches up.`;
+  } else if (expectAlli && !(s.tokens ?? []).includes('ALLI')) {
+    // The web server knows the ALLI token but the running watcher does not look for it: it was started before ALLI deposits
+    // were added (a deploy does not restart it without --workers), or it has no ALLI_ADDRESS.
+    warning = 'The deposit watcher is not watching ALLI deposits, so ALLI sent to deposit addresses is not credited. Restart it on the server: pm2 restart allirun-deposits (and check ALLI_ADDRESS is set in .env).';
   }
   return {
-    reported: true, at: s.at, okAt: s.okAt ?? null, error: s.error ?? null, head: s.head ?? null, scannedTo, behind,
+    reported: true, tokens: s.tokens ?? null, at: s.at, okAt: s.okAt ?? null, error: s.error ?? null, head: s.head ?? null, scannedTo, behind,
     live: s.live ?? null, warning,
     liveNote: s.live === false ? 'The live deposit feed is disconnected; deposits are credited by the slower backstop check until it reconnects.' : null,
   };
@@ -163,6 +167,11 @@ export async function creditAlliDeposit(db, { userId, txHash, logIndex, blockNum
 /** The tokens deposits are credited in: USDT always, ALLI when this network has an ALLI contract. */
 export function depositTokens(chain) {
   return [chain.usdtAddress, chain.alliAddress].filter(Boolean);
+}
+
+/** The names of those tokens, for the status the watcher reports: ['USDT'] or ['USDT', 'ALLI']. */
+export function depositTokenNames(chain) {
+  return ['USDT', ...(chain.alliAddress ? ['ALLI'] : [])];
 }
 
 /** `address` for an eth_getLogs / eth_subscribe filter: one token, or a list (one call for both, no extra RPC cost). */
