@@ -174,6 +174,13 @@ export default async function adminRoutes(app) {
     );
     const [ledger] = await db.query('SELECT id, amount, kind, ref_type, ref_id, created_at FROM ledger_entries WHERE user_id = ? ORDER BY id DESC LIMIT 100', [id]);
     const [withdrawals] = await db.query('SELECT id, currency, to_address, amount, net_amount, status, tx_hash, created_at FROM withdrawals WHERE user_id = ? ORDER BY id DESC LIMIT 50', [id]);
+    // Member-to-member transfers, both directions: who sent to whom, in which currency, and the note they left.
+    const [transfers] = await db.query(
+      `SELECT t.id, t.currency, t.amount, t.note, t.created_at, t.from_user_id, t.to_user_id,
+              f.username AS from_username, u.username AS to_username
+         FROM transfers t JOIN users f ON f.id = t.from_user_id JOIN users u ON u.id = t.to_user_id
+        WHERE t.from_user_id = ? OR t.to_user_id = ? ORDER BY t.id DESC LIMIT 50`, [id, id],
+    );
     const [[sums]] = await db.query(
       `SELECT (SELECT COALESCE(SUM(amount),0) FROM deposits WHERE user_id = ?) AS deposited,
               (SELECT COALESCE(SUM(amount),0) FROM commissions WHERE beneficiary_id = ?) AS commissionsEarned,
@@ -193,7 +200,7 @@ export default async function adminRoutes(app) {
     // The tier the member runs with now: the stored one (set by staff) is a floor; a membership and referrals add to it.
     const shoe = await shoeTierOf(db, u, (await currentSettings(db)).config);
     return {
-      member: u, upline: await upline(db, id, 4), generations, totals: sums, ledger, withdrawals, runCycleEntries, starEntries,
+      member: u, upline: await upline(db, id, 4), generations, totals: sums, ledger, withdrawals, transfers, runCycleEntries, starEntries,
       legacy: legacy ?? null, sponsorChanges, shoe,
       // ALLI: totals by source and history, and what the member holds on chain (own wallet, deposit address).
       alli: await memberAlli(db, id),

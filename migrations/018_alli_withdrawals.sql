@@ -1,4 +1,4 @@
--- ALLI withdrawals: a member sends ALLI held in ALLI Run (users.alli_balance) to their own wallet. Same table, same
+-- ALLI withdrawals: a member sends ALLI held in ALLI APP (users.alli_balance) to their own wallet. Same table, same
 -- review and payout worker as USDT withdrawals; `currency` says which token, and the ALLI leaves and comes back
 -- through alli_entries (kinds 'withdrawal' and 'withdrawal_reversal') instead of the USDT ledger.
 ALTER TABLE withdrawals ADD COLUMN currency ENUM('USDT','ALLI') NOT NULL DEFAULT 'USDT' AFTER user_id;

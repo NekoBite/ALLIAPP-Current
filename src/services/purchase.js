@@ -143,7 +143,7 @@ export async function buyMembership(db, { userId, idempotencyKey = null, now = n
     const until = expires.toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric', timeZone: 'UTC' });
     await notify(conn, userId, {
       kind: 'membership', title: `Membership active until ${until}`,
-      body: `You paid ${usd(price)} USDT for an ALLI Run membership. It is active until ${until}, and ${runCycles} run cycle${runCycles === 1 ? ' was' : 's were'} added.`,
+      body: `You paid ${usd(price)} USDT for an ALLI APP membership. It is active until ${until}, and ${runCycles} run cycle${runCycles === 1 ? ' was' : 's were'} added.`,
       link: '/run', cta: 'Start a run',
     });
     return {

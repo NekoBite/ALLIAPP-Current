@@ -162,14 +162,14 @@ test('a change is recorded with who, why and the member-facing note; the audit l
   const staffEmail = 'recorder@x.com';
   const cookie = await adminWith(staffEmail, ['members.view', 'members.run_cycles']);
   const staffId = await idOf(staffEmail);
-  await post(cookie, member, { change: 10, reason: 'Internal: promo for Run Week', note: 'Bonus from the ALLI Run team' });
+  await post(cookie, member, { change: 10, reason: 'Internal: promo for Run Week', note: 'Bonus from the ALLI APP team' });
   await post(cookie, member, { change: -4, reason: 'Internal: duplicate bonus' });
 
   const rows = await entries(member);
   assert.deepEqual(rows.map((r) => [r.kind, r.amount, r.balance_after]), [['admin_adjustment', 10, 10], ['admin_adjustment', -4, 6]]);
   assert.equal(Number(rows[0].actor_id), staffId);
   assert.equal(rows[0].reason, 'Internal: promo for Run Week');
-  assert.equal(rows[0].note, 'Bonus from the ALLI Run team');
+  assert.equal(rows[0].note, 'Bonus from the ALLI APP team');
   assert.equal(rows[1].note, null);
   assert.equal(rows[0].grant_key, null);
 
@@ -188,7 +188,7 @@ test('a change is recorded with who, why and the member-facing note; the audit l
   // Member view: note and totals only. No reason, no staff identity.
   const { cookie: mc } = await login(t, 'rec@x.com');
   const mine = (await req('GET', '/api/me/run-cycles', mc)).json();
-  assert.deepEqual(mine.map((e) => [e.amount, e.balanceAfter, e.note]), [[-4, 6, null], [10, 10, 'Bonus from the ALLI Run team']]);
+  assert.deepEqual(mine.map((e) => [e.amount, e.balanceAfter, e.note]), [[-4, 6, null], [10, 10, 'Bonus from the ALLI APP team']]);
   assert.equal(JSON.stringify(mine).includes('Internal'), false);
   assert.equal(JSON.stringify(mine).includes(staffEmail), false);
 });

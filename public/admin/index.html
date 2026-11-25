@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="robots" content="noindex, nofollow">
 <link rel="icon" href="/logo.svg" type="image/svg+xml">
-<title>ALLI Run Back Office</title>
+<title>ALLI APP Back Office</title>
 <style>
   /* Brand tokens: change these to restyle the whole back office. */
   :root {
@@ -390,12 +390,12 @@ function depositHealth(dep) {
   return '';
 }
 
-// ALLI across the system: what members hold in ALLI Run, what they deposited and withdrew, and where deposited ALLI is.
+// ALLI across the system: what members hold in ALLI APP, what they deposited and withdrew, and where deposited ALLI is.
 function alliSection(a) {
   if (!a) return '';
   return `<div class="section-title">ALLI <small>all time · this period in each card's second line</small>${can('deposits.credit') ? ' <button data-credit-tx style="margin-left:auto">Credit a missed deposit</button>' : ''}</div>
       <div class="grid g4">
-        <div class="card stat"><div class="label">ALLI held by members</div><div class="value">${num(a.heldByMembers, 2)}</div><div class="sub">${num(a.holders, 0)} member${Number(a.holders) === 1 ? '' : 's'} · owed in ALLI Run · ${num(a.swapped, 2)} swapped from stars</div></div>
+        <div class="card stat"><div class="label">ALLI held by members</div><div class="value">${num(a.heldByMembers, 2)}</div><div class="sub">${num(a.holders, 0)} member${Number(a.holders) === 1 ? '' : 's'} · owed in ALLI APP · ${num(a.swapped, 2)} swapped from stars</div></div>
         <div class="card stat good"><div class="label">ALLI deposited</div><div class="value">${num(a.deposited, 2)}</div><div class="sub">${num(a.depositCount, 0)} deposits · this period ${num(a.periodDeposited, 2)} (${num(a.periodDepositCount, 0)})</div></div>
         <div class="card stat"><div class="label">ALLI withdrawn</div><div class="value">${num(a.withdrawn, 2)}</div><div class="sub">${num(a.withdrawalCount, 0)} sent · this period ${num(a.periodWithdrawn, 2)} · ${num(a.pending, 2)} on its way (${num(a.pendingCount, 0)})</div></div>
         <div class="card stat"><div class="label">Deposited ALLI swept</div><div class="value">${num(a.swept, 2)}</div><div class="sub">into the hot wallet · ${num(a.unswept, 2)} still at deposit addresses</div></div>
@@ -520,7 +520,7 @@ async function drawMemberDrawer(id, refresh) {
   const d = await api(`/admin/members/${id}`).catch(fail);
   if (!d) return;
   const m = d.member, st = memberStatus(m);
-  const KIND = { deposit: 'Deposit', membership_purchase: 'Membership', extra_runs_purchase: 'Extra runs', commission: 'Commission', withdrawal: 'Withdrawal', withdrawal_reversal: 'Withdrawal refunded', adjustment: 'Adjustment', legacy_import: 'Old AURA RUN balance' };
+  const KIND = { deposit: 'Deposit', membership_purchase: 'Membership', extra_runs_purchase: 'Extra runs', commission: 'Commission', withdrawal: 'Withdrawal', withdrawal_reversal: 'Withdrawal refunded', adjustment: 'Adjustment', legacy_import: 'Old AURA RUN balance', transfer_in: 'Transfer received', transfer_out: 'Transfer sent' };
   ov.innerHTML = `<div class="drawer-bg"></div><div class="drawer">
     <div class="row" style="justify-content:space-between"><h2 style="margin:0">${esc(m.username || m.email)}</h2><button data-close>Close</button></div>
     <p>${pill(st)} ${m.legacy ? '<span class="pill p-grey">migrated</span>' : ''}</p>
@@ -532,7 +532,7 @@ async function drawMemberDrawer(id, refresh) {
       <div class="card stat"><div class="label">Withdrawn (USDT)</div><div class="value">${usdt(d.totals.withdrawn)}</div></div>
     </div>
     <div class="grid g4" style="margin:0 0 14px">
-      <div class="card stat"><div class="label">ALLI in ALLI Run</div><div class="value">${num(m.alli_balance, 4)}</div><div class="sub">${num(d.alli.totals.swapped, 2)} from stars</div></div>
+      <div class="card stat"><div class="label">ALLI in ALLI APP</div><div class="value">${num(m.alli_balance, 4)}</div><div class="sub">${num(d.alli.totals.swapped, 2)} from stars</div></div>
       <div class="card stat"><div class="label">ALLI deposited</div><div class="value">${num(d.alli.totals.deposited, 4)}</div><div class="sub">${Number(d.alli.totals.unswept) ? `${num(d.alli.totals.unswept, 2)} not swept yet` : 'all swept'}</div></div>
       <div class="card stat"><div class="label">ALLI withdrawn</div><div class="value">${num(d.alli.totals.withdrawn, 4)}</div><div class="sub">${Number(d.alli.totals.pending) ? `${num(d.alli.totals.pending, 2)} on its way` : 'none on its way'}</div></div>
       <div class="card stat"><div class="label">ALLI in their own wallet</div><div class="value">${d.onChain.wallet != null ? num(d.onChain.wallet, 4) : '—'}</div><div class="sub">${d.onChain.available ? 'on chain, read just now' : 'chain not readable from the web server'}</div></div>
@@ -541,7 +541,7 @@ async function drawMemberDrawer(id, refresh) {
       <dt>Email</dt><dd class="mono">${esc(m.email)}</dd><dt>Username</dt><dd>${esc(m.username || '— (not chosen yet)')}</dd>
       <dt>Membership until</dt><dd>${dt(m.membership_expires_at)} · ${d.totals.memberships} purchased · ${d.totals.extraRunsBought} extra runs bought</dd><dt>Run cycles</dt><dd>${m.run_cycles}</dd><dt>Alli stars</dt><dd>${m.stars}</dd>
       <dt>Shoe tier</dt><dd>${shoeCell(d.shoe, m.shoe_tier)} · ${num(m.step_carry, 0)} steps saved for the next run</dd>
-      <dt>ALLI held in ALLI Run</dt><dd>${num(m.alli_balance, 6)} <span class="note">(stars swapped, ALLI deposited to the deposit address${Number(d.totals.alliDeposited) ? `: ${num(d.totals.alliDeposited, 6)} so far` : ''}, and any old AURA RUN balance)</span></dd>
+      <dt>ALLI held in ALLI APP</dt><dd>${num(m.alli_balance, 6)} <span class="note">(stars swapped, ALLI deposited to the deposit address${Number(d.totals.alliDeposited) ? `: ${num(d.totals.alliDeposited, 6)} so far` : ''}, and any old AURA RUN balance)</span></dd>
       <dt>Own wallet</dt><dd>${addrLink(m.wallet_address)}${d.onChain.wallet != null ? ` <span class="note">· ${num(d.onChain.wallet, 6)} ALLI on chain. That ALLI is the member's own; only ALLI sent to the deposit address is credited.</span>` : ''}</dd>
       ${d.onChain.depositAddress != null && Number(d.onChain.depositAddress) ? `<dt>ALLI at deposit address</dt><dd>${num(d.onChain.depositAddress, 6)} <span class="note">on chain, waiting to be swept${Number(d.onChain.depositAddress) > Number(d.alli.totals.unswept) + 1e-9 ? ' · <b class="warn">more than was credited: a deposit may have been missed (Dashboard → Credit a missed deposit)</b>' : ''}</span></dd>` : ''}
       <dt>Deposit address</dt><dd>${addrLink(m.deposit_address)}</dd><dt>Registered</dt><dd>${dt(m.created_at)}</dd>
@@ -572,7 +572,7 @@ async function drawMemberDrawer(id, refresh) {
     </tbody></table></div>
     <div class="section-title">ALLI <small>swaps, deposits, withdrawals, last 100</small></div>
     <div class="table-wrap"><table><thead><tr><th>Date</th><th>Type</th><th class="num">Change</th><th class="num">After</th><th>Tx</th></tr></thead><tbody>
-      ${d.alli.entries.map((e) => { const out = e.kind === 'withdrawal'; return `<tr><td>${dt(e.created_at)}</td><td>${esc(({ swap: `Swapped ${e.stars ?? ''} stars`, legacy_import: 'Old AURA RUN balance', deposit: 'Deposit', withdrawal: 'Withdrawal', withdrawal_reversal: 'Withdrawal refunded' })[e.kind] || e.kind)}</td>
+      ${d.alli.entries.map((e) => { const out = e.kind === 'withdrawal'; return `<tr><td>${dt(e.created_at)}</td><td>${esc(({ swap: `Swapped ${e.stars ?? ''} stars`, legacy_import: 'Old AURA RUN balance', deposit: 'Deposit', withdrawal: 'Withdrawal', withdrawal_reversal: 'Withdrawal refunded', transfer_in: 'Transfer received', transfer_out: 'Transfer sent' })[e.kind] || e.kind)}</td>
         <td class="num" style="color:${out ? 'var(--red)' : 'var(--green)'}">${out ? '−' : '+'}${num(e.amount, 6)}</td><td class="num">${num(e.balance_after, 6)}</td><td>${txLink(e.deposit_tx || e.withdrawal_tx)}</td></tr>`; }).join('') || '<tr><td colspan="5" class="empty">No ALLI yet</td></tr>'}
     </tbody></table></div>
     <div class="section-title">Ledger <small>last 100 entries</small></div>
@@ -582,6 +582,10 @@ async function drawMemberDrawer(id, refresh) {
     <div class="section-title">Withdrawals</div>
     <div class="table-wrap"><table><thead><tr><th>Date</th><th>To</th><th class="num">Net</th><th>Status</th><th>Tx</th></tr></thead><tbody>
       ${d.withdrawals.map((w) => `<tr><td>${dt(w.created_at)}</td><td class="mono">${esc(short(w.to_address))}</td><td class="num">${w.currency === 'ALLI' ? `${num(w.net_amount, 4)} <b>ALLI</b>` : `${usdt(w.net_amount)} USDT`}</td><td>${pill(w.status)}</td><td>${txLink(w.tx_hash)}</td></tr>`).join('') || '<tr><td colspan="5" class="empty">None</td></tr>'}
+    </tbody></table></div>
+    <div class="section-title">Transfers between members</div>
+    <div class="table-wrap"><table><thead><tr><th>Date</th><th>Direction</th><th>Other member</th><th class="num">Amount</th><th>Note</th></tr></thead><tbody>
+      ${(d.transfers || []).map((tr) => { const out = tr.from_user_id === d.member.id; return `<tr><td>${dt(tr.created_at)}</td><td>${out ? 'Sent' : 'Received'}</td><td class="mono">${esc(out ? tr.to_username : tr.from_username)}</td><td class="num" style="color:${out ? 'var(--red)' : 'var(--green)'}">${out ? '−' : '+'}${tr.currency === 'ALLI' ? `${num(tr.amount, 6)} <b>ALLI</b>` : `${usdt(tr.amount)} USDT`}</td><td>${esc(tr.note || '')}</td></tr>`; }).join('') || '<tr><td colspan="5" class="empty">None</td></tr>'}
     </tbody></table></div>
   </div>`;
   const close = () => { ov.innerHTML = ''; };
@@ -619,7 +623,7 @@ async function drawMemberDrawer(id, refresh) {
         { name: 'mode', label: 'What to do', type: 'select', options: [['add', 'Add stars'], ['remove', 'Remove stars'], ['set', `Set the total to… (currently ${now})`]] },
         { name: 'amount', label: 'Number of stars', type: 'number', placeholder: 'whole number, e.g. 5' },
         { name: 'reason', label: 'Reason (staff only)', type: 'textarea', placeholder: 'e.g. Promotion reward, week 46' },
-        { name: 'note', label: 'Note shown to the member (optional)', placeholder: 'e.g. Bonus from the ALLI Run team' },
+        { name: 'note', label: 'Note shown to the member (optional)', placeholder: 'e.g. Bonus from the ALLI APP team' },
       ],
       confirm: 'Apply',
     });
@@ -641,7 +645,7 @@ async function drawMemberDrawer(id, refresh) {
         { name: 'mode', label: 'What to do', type: 'select', options: [['add', 'Add run cycles'], ['remove', 'Remove run cycles'], ['set', `Set the total to… (currently ${now})`]] },
         { name: 'amount', label: 'Number of run cycles', type: 'number', placeholder: 'whole number, e.g. 5' },
         { name: 'reason', label: 'Reason (staff only)', type: 'textarea', placeholder: 'e.g. Compensation for the 12 Nov outage' },
-        { name: 'note', label: 'Note shown to the member (optional)', placeholder: 'e.g. Bonus from the ALLI Run team' },
+        { name: 'note', label: 'Note shown to the member (optional)', placeholder: 'e.g. Bonus from the ALLI APP team' },
       ],
       confirm: 'Apply',
     });
@@ -661,7 +665,7 @@ async function drawMemberDrawer(id, refresh) {
 async function pageWithdrawals(el) {
   const f = { status: 'pending_review', q: '', page: 1 };
   const tabs = [['pending_review', 'Pending review'], ['approved', 'Approved'], ['sending', 'Sending'], ['sent', 'Sent'], ['failed', 'Failed'], ['rejected', 'Rejected'], ['cancelled', 'Cancelled']];
-  // Amounts in the withdrawal's own currency: USDT as before, ALLI (held in ALLI Run, sent as the ALLI token) marked.
+  // Amounts in the withdrawal's own currency: USDT as before, ALLI (held in ALLI APP, sent as the ALLI token) marked.
   const wamt = (w, v) => (w.currency === 'ALLI' ? `${num(v, 4)} <b>ALLI</b>` : usdt(v));
   el.innerHTML = header('Withdrawals', 'Review requests (USDT and ALLI); approved withdrawals are sent by the payout worker one at a time') + `
     <div class="filters"><div class="seg" id="wt">${tabs.map(([k, l]) => `<button data-s="${k}">${l}</button>`).join('')}</div>
@@ -869,7 +873,7 @@ async function pageQuests(el) {
     <p class="note" style="margin-top:8px">Each reward uses one run cycle. Rewards are collected when the run stops; the app stops the run by itself when the member has no run cycles left or reaches the daily limit. Steps short of a reward are kept for the next run. A run already under way keeps the rules it started with. Inactive: members with that shoe cannot start runs.</p>
     <div class="grid g2" style="margin-top:14px">
       <div class="card"><h3>Star → ALLI swap</h3>
-        <p class="note">Members swap stars for ALLI held in ALLI Run, at the rate below. Sending ALLI to members' own wallets is not built yet.</p>
+        <p class="note">Members swap stars for ALLI held in ALLI APP, at the rate below. Sending ALLI to members' own wallets is not built yet.</p>
         <div class="grid g3">
           <label class="field">Value of one star (USDT)<input id="q-starvalue" value="${esc(c.starValue)}" inputmode="decimal" ${dis}></label>
           <label class="field">ALLI price (USDT per ALLI)<input id="q-price" value="${esc(c.alliPriceUsdt)}" inputmode="decimal" ${dis}></label>
@@ -955,13 +959,22 @@ async function pageSettings(el) {
           <label class="field">Limit per member per 24 h (USDT, 0 = none)<input id="s-limit" value="${esc(c.dailyWithdrawalLimit)}" ${editable ? '' : 'disabled'}></label>
           <label class="field">Auto-approve up to (USDT, 0 = review all)<input id="s-auto" value="${esc(c.autoApproveBelow)}" ${editable ? '' : 'disabled'}></label>
         </div>
-        <div class="toggle" style="margin-top:14px"><div><h3 style="margin:0">ALLI withdrawals</h3><p class="note">Members send ALLI held in ALLI Run (from stars, or deposited) to their own wallet. The hot wallet pays them in the ALLI token, so it needs ALLI and BNB for gas. Every ALLI withdrawal waits for review on <a href="#/withdrawals">Withdrawals</a>.${s.alliEnabled === false ? ' <span class="warn">No ALLI contract is set on this network.</span>' : ''}</p></div>${sw('s-awd', c.alliWithdrawalsEnabled)}</div>
+        <div class="toggle" style="margin-top:14px"><div><h3 style="margin:0">ALLI withdrawals</h3><p class="note">Members send ALLI held in ALLI APP (from stars, or deposited) to their own wallet. The hot wallet pays them in the ALLI token, so it needs ALLI and BNB for gas. Every ALLI withdrawal waits for review on <a href="#/withdrawals">Withdrawals</a>.${s.alliEnabled === false ? ' <span class="warn">No ALLI contract is set on this network.</span>' : ''}</p></div>${sw('s-awd', c.alliWithdrawalsEnabled)}</div>
         <div class="grid g4" style="margin-top:12px">
           <label class="field">Minimum (ALLI)<input id="s-amin" value="${esc(c.minAlliWithdrawal ?? '1000')}" ${editable ? '' : 'disabled'}></label>
           <label class="field">Fee per withdrawal (ALLI)<input id="s-afee" value="${esc(c.alliWithdrawalFee ?? '0')}" ${editable ? '' : 'disabled'}></label>
           <label class="field">Limit per member per 24 h (ALLI, 0 = none)<input id="s-alimit" value="${esc(c.dailyAlliWithdrawalLimit ?? '0')}" ${editable ? '' : 'disabled'}></label>
         </div>
         <div class="toggle" style="margin-top:14px"><div><h3 style="margin:0">Free tier may withdraw credit they did not deposit</h3><p class="note">Free tier: members who have never bought a membership. Off: they may withdraw only USDT they deposited themselves. Commission, staff adjustments and old-account credit stay in their balance until they buy a membership, so accounts made only to farm free credit cannot cash it out. On: no difference from paying members.</p></div>${sw('s-freewd', c.freeTierWithdrawals !== false)}</div></div>
+      <div class="card"><div class="toggle"><div><h3 style="margin:0">Member-to-member transfers</h3><p class="note">Members send USDT from their balance, or ALLI held in the app, to another member by username or deposit address. Instant and final: no fee, no chain transaction, no review. Off at launch: turn on when you are ready.</p></div>${sw('s-tr', c.transfersEnabled === true)}</div>
+        <div class="grid g4" style="margin-top:12px">
+          <label class="field">Minimum (USDT)<input id="s-trmin" value="${esc(c.minTransferUsdt ?? '1')}" ${editable ? '' : 'disabled'}></label>
+          <label class="field">Limit per member per 24 h (USDT, 0 = none)<input id="s-trlimit" value="${esc(c.dailyTransferUsdt ?? '500')}" ${editable ? '' : 'disabled'}></label>
+          <label class="field">Minimum (ALLI)<input id="s-tramin" value="${esc(c.minTransferAlli ?? '100')}" ${editable ? '' : 'disabled'}></label>
+          <label class="field">Limit per member per 24 h (ALLI, 0 = none)<input id="s-tralimit" value="${esc(c.dailyTransferAlli ?? '5000')}" ${editable ? '' : 'disabled'}></label>
+        </div>
+        <p class="note">A member who has never bought a membership can transfer only what they deposited themselves — the same free-tier rule as withdrawals.</p>
+      </div>
       <div class="card"><h3 style="margin:0">Manual run-cycle changes</h3><p class="note">The most run cycles one change by staff can add or remove. It limits the damage from a typing mistake.</p>
         <label class="field">Limit per change<input id="s-maxrc" type="number" min="1" value="${c.maxRunCycleAdjustment}" ${editable ? '' : 'disabled'}></label></div>
       <div class="card"><div class="toggle"><div><h3 style="margin:0">Test run button on the member site</h3><p class="note">Lets a member without a membership start a free test run with their free run cycle. Off removes the button; the app is not affected.</p></div>${sw('s-testrun', c.webTestRun)}</div></div>
@@ -973,6 +986,8 @@ async function pageSettings(el) {
   $('#s-save', el).onclick = () => api('/admin/settings', { method: 'PUT', body: { note: $('#s-note', el).value || null, config: {
     maintenanceMode: $('#s-maint', el).checked, maintenanceMessage: $('#s-msg', el).value, referralRequired: $('#s-ref', el).checked,
     withdrawalsEnabled: $('#s-wd', el).checked, freeTierWithdrawals: $('#s-freewd', el).checked,
+    transfersEnabled: $('#s-tr', el).checked, minTransferUsdt: $('#s-trmin', el).value.trim(), dailyTransferUsdt: $('#s-trlimit', el).value.trim(),
+    minTransferAlli: $('#s-tramin', el).value.trim(), dailyTransferAlli: $('#s-tralimit', el).value.trim(),
     alliWithdrawalsEnabled: $('#s-awd', el).checked, minAlliWithdrawal: $('#s-amin', el).value.trim(), alliWithdrawalFee: $('#s-afee', el).value.trim(),
     dailyAlliWithdrawalLimit: $('#s-alimit', el).value.trim(), minWithdrawal: $('#s-min', el).value.trim(), withdrawalFee: $('#s-fee', el).value.trim(),
     dailyWithdrawalLimit: $('#s-limit', el).value.trim(), autoApproveBelow: $('#s-auto', el).value.trim(),
@@ -1015,7 +1030,7 @@ async function pageLegacy(el) {
   el.innerHTML = header('Old accounts', 'Members of the old AURA RUN site: the archive read from its admin panel, and requests to move their team and progress over. Old wallets do not move.') + `
     <div class="grid g4" style="margin-bottom:14px">
       <div class="card stat"><div class="label">Old members in the archive</div><div class="value">${num(o.archive.members, 0)}</div><div class="sub">${num(o.archive.commissions, 0)} old commission rows</div></div>
-      <div class="card stat good"><div class="label">Moved to ALLI Run</div><div class="value">${num(o.archive.claimed, 0)}</div><div class="sub">${o.archive.members ? Math.round((100 * o.archive.claimed) / o.archive.members) : 0}% of the archive</div></div>
+      <div class="card stat good"><div class="label">Moved to ALLI APP</div><div class="value">${num(o.archive.claimed, 0)}</div><div class="sub">${o.archive.members ? Math.round((100 * o.archive.claimed) / o.archive.members) : 0}% of the archive</div></div>
       <div class="card stat ${o.requests.open ? 'bad' : ''}"><div class="label">Requests waiting for staff</div><div class="value">${num(o.requests.open, 0)}</div><div class="sub">${num(o.requests.needsInfo, 0)} waiting for the member</div></div>
       <div class="card stat"><div class="label">ALLI / USDT in the archive</div><div class="value" style="font-size:20px">${num(o.archive.alli, 0)}</div><div class="sub">${usdt(o.archive.usdt)} USDT</div></div>
     </div>
@@ -1031,7 +1046,7 @@ async function pageLegacy(el) {
 }
 
 /**
- * Members who are not under their old AURA RUN sponsor although that sponsor is on ALLI Run now (for example: the upline
+ * Members who are not under their old AURA RUN sponsor although that sponsor is on ALLI APP now (for example: the upline
  * joined after them and their own move never pulled them back). Shown only when there is something to fix.
  */
 async function legacySponsorRepairs(el, refresh) {
@@ -1041,7 +1056,7 @@ async function legacySponsorRepairs(el, refresh) {
   const row = (x, extra) => `<tr><td>${who(x)}<br><span class="note mono">${esc(x.oldEmail)}</span></td><td>${esc(x.now || '— (no sponsor)')}${x.nowSource ? ` <span class="note">${esc(x.nowSource)}</span>` : ''}</td><td>${esc(x.oldSponsor.username || '(no username)')}<br><span class="note mono">${esc(x.oldSponsor.oldEmail)}</span></td>${extra}</tr>`;
   el.innerHTML = `<div class="card" style="margin-bottom:14px">
     <h3>Old sponsors to fix</h3>
-    <p class="note">These members are not under their old AURA RUN sponsor, though that sponsor is on ALLI Run now. Usually the sponsor joined after them. Commission already paid stays where it was paid; later purchases follow the new sponsor.</p>
+    <p class="note">These members are not under their old AURA RUN sponsor, though that sponsor is on ALLI APP now. Usually the sponsor joined after them. Commission already paid stays where it was paid; later purchases follow the new sponsor.</p>
     ${r.fix.length ? `<div class="table-wrap"><table><thead><tr><th>Member</th><th>Under now</th><th>Old sponsor</th></tr></thead><tbody>${r.fix.map((x) => row(x, '')).join('')}</tbody></table></div>
       ${isSuper() ? `<p><button class="primary" id="lrep-go">Put ${r.fix.length} member${r.fix.length === 1 ? '' : 's'} back under their old sponsor…</button></p>` : '<p class="note">A superadmin can put them back.</p>'}` : ''}
     ${r.skipped.length ? `<details><summary>${r.skipped.length} left as they are (not moved automatically)</summary><div class="table-wrap"><table><thead><tr><th>Member</th><th>Under now</th><th>Old sponsor</th><th>Why</th></tr></thead><tbody>${r.skipped.map((x) => row(x, `<td>${esc(x.why)}</td>`)).join('')}</tbody></table></div></details>` : ''}
@@ -1170,7 +1185,7 @@ async function legacyMove({ userId, legacyId, requestId = null }) {
   const v = await modal({
     title: 'Move old account',
     wide: true,
-    text: `Old AURA RUN account <b class="mono">${esc(p.legacy.email)}</b> → ALLI Run member <b class="mono">${esc(p.member.email)}</b>${p.member.username ? ` (@${esc(p.member.username)})` : ''}. This happens once: the old account cannot be moved again, and this member cannot receive another.<br><b>Old balances (ALLI, USDT) and the old wallet do not move.</b> They stay in the archive as a record. The member uses their ALLI Run wallet.`
+    text: `Old AURA RUN account <b class="mono">${esc(p.legacy.email)}</b> → ALLI APP member <b class="mono">${esc(p.member.email)}</b>${p.member.username ? ` (@${esc(p.member.username)})` : ''}. This happens once: the old account cannot be moved again, and this member cannot receive another.<br><b>Old balances (ALLI, USDT) and the old wallet do not move.</b> They stay in the archive as a record. The member uses their ALLI APP wallet.`
       + (plan.freeMembershipDays ? `<br><b>Migration campaign:</b> this old ${esc(String(p.legacy.tier || '').toLowerCase())} account gets <b>${plan.freeMembershipDays} days of free membership</b>, starting when you move it.` : '')
       + (plan.profileRead ? '' : `<br><span class="warn"><b>Sponsor and team not known yet.</b> The archive has this account only from the Members list. The shoe and any free month move now; the next archive import fills in the sponsor and team, and <b>Old sponsors to fix</b> then places them.</span>`),
     fields: [
@@ -1202,7 +1217,7 @@ async function legacyRequestDrawer(id, refresh) {
     <p>${reqPill(r.status)} <span class="note">${r.kind === 'email_match' ? 'Same email as the old account (proved by the sign-in code)' : 'Asked staff to find their old account'} · received ${dt(r.created_at)}</span></p>
     ${open ? `<div class="bulkbar" id="dact">${legacyAction({ ...r, username: m.username, email: m.email, match: d.match })}</div>` : ''}
     <div class="grid g2">
-      <div class="card"><h3>New ALLI Run account</h3><dl class="kv" style="grid-template-columns:110px 1fr">
+      <div class="card"><h3>New ALLI APP account</h3><dl class="kv" style="grid-template-columns:110px 1fr">
         <dt>Email</dt><dd class="mono">${esc(m.email)}</dd><dt>Username</dt><dd>${esc(m.username || '—')}</dd>
         <dt>Joined</dt><dd>${dt(m.created_at)}</dd><dt>Sponsor</dt><dd>${sponsorCell(m.sponsor, m.sponsor_email)} <span class="note">${esc(m.sponsor_source || '')}</span></dd>
         <dt>Now holds</dt><dd>${usdt(m.balance)} USDT · ${num(m.alli_balance, 4)} ALLI · ${esc(m.shoe_tier)}</dd></dl>
@@ -1322,7 +1337,7 @@ async function archiveDrawer(id, back = null, refresh = null) {
   const b = $('[data-back]', ov); if (b) b.onclick = back;
   const mv = $('[data-move]', ov);
   if (mv) mv.onclick = async () => {
-    const v = await modal({ title: 'Move to which member?', text: 'The member must have signed up on ALLI Run. Enter their email or username.', fields: [{ name: 'who', label: 'Email or username' }], confirm: 'Next' });
+    const v = await modal({ title: 'Move to which member?', text: 'The member must have signed up on ALLI APP. Enter their email or username.', fields: [{ name: 'who', label: 'Email or username' }], confirm: 'Next' });
     if (!v) return archiveDrawer(id, back, refresh);
     const found = await api(`/admin/members?q=${encodeURIComponent(v.who.trim())}`).catch(fail);
     const exact = found?.rows.find((r) => r.email === v.who.trim().toLowerCase() || (r.username || '').toLowerCase() === v.who.trim().toLowerCase()) || (found?.rows.length === 1 ? found.rows[0] : null);

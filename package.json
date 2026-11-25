@@ -3,7 +3,7 @@
   "version": "0.1.0",
   "private": true,
   "type": "module",
-  "description": "ALLI Run web app backend: email-code login, referral tree, custodial USDT balances, memberships and commissions.",
+  "description": "ALLI APP web app backend: email-code login, referral tree, custodial USDT balances, memberships and commissions.",
   "engines": {
     "node": ">=22"
   },

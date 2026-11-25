@@ -8,7 +8,7 @@ const dec = (v) => fromUnits(toUnits(v ?? 0));
  *   withdrawn        ALLI sent to members' wallets (net of fee), all time and in the period; `pending` is still on its way
  *                    (waiting for review, approved, or being sent)
  *   swapped          ALLI members got for stars (and old AURA RUN credit), all time
- *   heldByMembers    the sum of every member's ALLI balance in ALLI Run: what the system owes in ALLI
+ *   heldByMembers    the sum of every member's ALLI balance in ALLI APP: what the system owes in ALLI
  *   unswept / swept  deposited ALLI still at deposit addresses / already moved to the hot wallet
  */
 export async function alliReport(db, { from, toExclusive }) {

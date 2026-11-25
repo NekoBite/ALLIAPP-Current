@@ -69,7 +69,7 @@ test('a change is recorded with who, why and the member note; audited; the membe
   const staffEmail = 'recorder@x.com';
   const cookie = await adminWith(staffEmail, ['members.view', 'members.stars']);
   const staffId = await idOf(staffEmail);
-  await post(cookie, member, { change: 10, reason: 'Internal: week 46 reward', note: 'Bonus from the ALLI Run team' });
+  await post(cookie, member, { change: 10, reason: 'Internal: week 46 reward', note: 'Bonus from the ALLI APP team' });
   await post(cookie, member, { change: -4, reason: 'Internal: duplicate' });
 
   const rows = await entries(member);
@@ -91,7 +91,7 @@ test('a change is recorded with who, why and the member note; audited; the membe
 
   const { cookie: mc } = await login(t, 'rec@x.com');
   const mine = (await req('GET', '/api/me/stars', mc)).json();
-  assert.deepEqual(mine.map((e) => [e.amount, e.balanceAfter, e.note]), [[-4, 6, null], [10, 10, 'Bonus from the ALLI Run team']]);
+  assert.deepEqual(mine.map((e) => [e.amount, e.balanceAfter, e.note]), [[-4, 6, null], [10, 10, 'Bonus from the ALLI APP team']]);
   assert.equal(JSON.stringify(mine).includes('Internal'), false);
   assert.equal(JSON.stringify(mine).includes(staffEmail), false);
   assert.equal((await req('GET', '/api/me', mc)).json().stars, 6);

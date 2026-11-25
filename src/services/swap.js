@@ -5,7 +5,7 @@ import { audit } from './audit.js';
 
 /**
  * Star → ALLI swap. One star is worth `starValue` USDT of ALLI, at `alliPriceUsdt` USDT per ALLI, both set by staff.
- * The ALLI is held in ALLI Run (users.alli_balance, one alli_entries row per change). Members withdraw it on-chain as
+ * The ALLI is held in ALLI APP (users.alli_balance, one alli_entries row per change). Members withdraw it on-chain as
  * the ALLI token through the withdrawals flow (services/withdrawals.js, currency ALLI).
  * Not USDT: no ledger entry, no commission.
  */

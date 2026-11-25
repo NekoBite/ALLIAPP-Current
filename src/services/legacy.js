@@ -413,7 +413,7 @@ export async function applyLegacy(ctx, actor, { userId, legacyId, requestId = nu
     });
     return { applied, legacy };
   });
-  await notify(ctx, userId, 'Your AURA RUN progress is in ALLI Run', describeApplied(result.applied));
+  await notify(ctx, userId, 'Your AURA RUN progress is in ALLI APP', describeApplied(result.applied));
   return { applied: result.applied, legacyId: result.legacy.id };
 }
 
@@ -426,7 +426,7 @@ function describeApplied(a) {
   if (a.tier) lines.push(`Shoe: ${a.tier.to[0].toUpperCase()}${a.tier.to.slice(1)}.`);
   if (a.sponsor) lines.push(`You are back under your old sponsor${a.sponsor.username ? ` @${a.sponsor.username}` : ''}.`);
   if (a.downline.length) lines.push(`${a.downline.length} member${a.downline.length === 1 ? '' : 's'} from your old team ${a.downline.length === 1 ? 'is' : 'are'} back in your team.`);
-  lines.push('Your old AURA RUN balances and wallet do not move: use your ALLI Run wallet.');
+  lines.push('Your old AURA RUN balances and wallet do not move: use your ALLI APP wallet.');
   return lines.join('\n');
 }
 
@@ -836,7 +836,7 @@ export async function previewApply(db, { userId, legacyId }) {
 // ── repairing old sponsors ───────────────────────────────────────────────────────────────────
 
 /**
- * Members who are not under their old AURA RUN sponsor although that sponsor is on ALLI Run now, and why.
+ * Members who are not under their old AURA RUN sponsor although that sponsor is on ALLI APP now, and why.
  *
  * Moves only relink at the moment an old account is moved, so a member can be left under the default sponsor when the
  * order was unlucky: their upline signed up but never moved their own old account, the upline's move waited for staff,
@@ -906,7 +906,7 @@ export async function repairOldSponsors(ctx, actor, { dryRun = false, ip = null 
 const OLD_TEAM_LIMIT = 1000;
 
 /**
- * The member's old AURA RUN team that is not in their ALLI Run team yet: stand-ins for the downline screen, so a member
+ * The member's old AURA RUN team that is not in their ALLI APP team yet: stand-ins for the downline screen, so a member
  * sees their whole old team from the day they move their old account. Only for a member whose old account was moved
  * (`claimed_user_id`): that is who proved it is theirs.
  *
@@ -915,10 +915,10 @@ const OLD_TEAM_LIMIT = 1000;
  * (`realKeyById`: user id → key in the downline answer) is not repeated; the walk goes on below them.
  * Returns [{ key, parent, label, generation, status, active }]:
  *   key      "o1"…, only meaningful in this answer; parent: a real member's key, a stand-in's key, or null (under you)
- *   label    their ALLI Run username, or the old email masked ("s***@gmail.com")
- *   status   'not_joined'  not on ALLI Run yet
- *            'joined'      on ALLI Run, old account not moved yet, so not placed in this team yet
- *            'other_team'  on ALLI Run and moved, but in another team (they joined with someone else's invite link)
+ *   label    their ALLI APP username, or the old email masked ("s***@gmail.com")
+ *   status   'not_joined'  not on ALLI APP yet
+ *            'joined'      on ALLI APP, old account not moved yet, so not placed in this team yet
+ *            'other_team'  on ALLI APP and moved, but in another team (they joined with someone else's invite link)
  *   active   has an active membership (false when not joined)
  */
 export async function oldTeam(db, userId, realKeyById, depth) {

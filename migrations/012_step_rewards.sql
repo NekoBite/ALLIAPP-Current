@@ -9,7 +9,7 @@
 --
 --   users.shoe_tier          the member's shoe (NFT model): leather, silver or gold. Everyone starts on leather.
 --   users.step_carry         steps saved from earlier runs, always fewer than one reward's worth
---   users.alli_balance       ALLI from swapping stars, held in ALLI Run (not sent on-chain yet)
+--   users.alli_balance       ALLI from swapping stars, held in ALLI APP (not sent on-chain yet)
 --
 --   runs.*                   a run now has a life: active → finished, with the steps the device counted, the steps
 --                            credited (capped by the time the run took), the carry before and after, the run cycles

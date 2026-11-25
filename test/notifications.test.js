@@ -35,7 +35,7 @@ test('a sign-up with an invite link tells the sponsor, in the app and by email, 
   await login(t, 'friend.of.inviter@x.com', 'inviter');
   const [note] = await notes(sponsor.id);
   assert.equal(note.kind, 'team_signup');
-  assert.match(note.body, /f\*+@x\.com just joined ALLI Run with your invite link/);
+  assert.match(note.body, /f\*+@x\.com just joined ALLI APP with your invite link/);
   assert.equal(note.link, '/referrals/run');
   assert.equal((await outbox(sponsor.email)).length, 1);
   assert.equal(maskEmail('ab@x.com'), 'a**@x.com');
@@ -151,7 +151,7 @@ test('the outbox sends HTML emails with the logo and a link to the screen, retri
   await t.db.query("UPDATE email_outbox SET status = 'sent' WHERE status = 'pending'");
   const u = await mk({ email: 'inbox@x.com' });
   await t.db.query(
-    "INSERT INTO email_outbox (user_id, to_email, subject, payload) VALUES (?, 'inbox@x.com', 'ALLI Run: Hello', ?)",
+    "INSERT INTO email_outbox (user_id, to_email, subject, payload) VALUES (?, 'inbox@x.com', 'ALLI APP: Hello', ?)",
     [u.id, JSON.stringify({ title: 'Hello', body: 'First line.\n\nSecond <b>paragraph</b>.', link: '/referrals/run', optional: true })],
   );
   t.sent.length = 0;
@@ -165,7 +165,7 @@ test('the outbox sends HTML emails with the logo and a link to the screen, retri
   assert.equal(await sendOutbox(t.ctx), 0, 'sent once');
 
   await t.db.query(
-    "INSERT INTO email_outbox (user_id, to_email, subject, payload) VALUES (?, 'bounce@x.com', 'ALLI Run: x', ?)",
+    "INSERT INTO email_outbox (user_id, to_email, subject, payload) VALUES (?, 'bounce@x.com', 'ALLI APP: x', ?)",
     [u.id, JSON.stringify({ title: 'x', body: 'y' })],
   );
   const real = t.ctx.mailer;
@@ -194,7 +194,7 @@ test('membership reminders: three days before it ends, once per membership perio
 
 test('email templates: the sign-in code is in the subject, the text and big in the HTML', () => {
   const m = codeEmail({ publicUrl: 'https://alliapp.io', code: '123456', minutes: 10 });
-  assert.equal(m.subject, 'Your ALLI Run code: 123456');
+  assert.equal(m.subject, 'Your ALLI APP code: 123456');
   assert.match(m.text, /123456/);
   assert.match(m.html, /font-size:34px[^>]*>123456</);
   assert.match(m.html, /https:\/\/alliapp\.io\/img\/email-logo\.png/);

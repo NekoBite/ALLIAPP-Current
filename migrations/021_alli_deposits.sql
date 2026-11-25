@@ -1,5 +1,5 @@
 -- ALLI deposits: a member sends the ALLI token (BEP-20) to their own deposit address, the same address they deposit
--- USDT to, and it is added to the ALLI they hold in ALLI Run (users.alli_balance), next to the ALLI from stars.
+-- USDT to, and it is added to the ALLI they hold in ALLI APP (users.alli_balance), next to the ALLI from stars.
 --
 -- The deposit watcher (services/deposits.js) and the live feed (services/liveDeposits.js) already look at every
 -- Transfer into deposit addresses; they now ask for both tokens in the same eth_getLogs / eth_subscribe (an address

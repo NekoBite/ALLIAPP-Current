@@ -1,6 +1,6 @@
-# ALLI Run app (allirun.allicoin.io)
+# ALLI APP (allirun.allicoin.io)
 
-Backend and web UI for ALLI Run memberships. It covers:
+Backend and web UI for ALLI APP memberships. It covers:
 
 - onboarding and sign-in: one email field, then a password or an emailed 6-digit code; Google sign-in (no wallet is made at sign-up: members deposit to their deposit address)
 - usernames
@@ -23,7 +23,7 @@ Admin settings are versioned and audited. The treasury address is protected.
 | Usernames: self-chosen, unique ignoring case, set once | Done |
 | Per-user deposit address (HD-derived from an xpub; no keys on the server) | Done |
 | Deposit watcher: credits USDT transfers once, after confirmations | Done |
-| **ALLI deposits**: the ALLI token sent to a member's deposit address is added to the ALLI they hold in ALLI Run, next to ALLI from stars (see **ALLI deposits**) | Done |
+| **ALLI deposits**: the ALLI token sent to a member's deposit address is added to the ALLI they hold in ALLI APP, next to ALLI from stars (see **ALLI deposits**) | Done |
 | Buy membership from balance; time and run cycles stack (run cycles per renewal come from the member's shoe tier: Leather 1, Silver and Gold 30, set on Quests & Rewards) | Done |
 | Extra run cycles add-on: per-run price, monthly cap, commission on percent levels | Done |
 | Free run cycles: 1 for every new sign-up (setting, 0 = off), and manual add/remove by staff with the `members.run_cycles` permission (reason required, audited, member sees a note) | Done |
@@ -40,8 +40,8 @@ Admin settings are versioned and audited. The treasury address is protected.
 | Back office (dashboard, members, withdrawals, commissions, old accounts, announcements, logs, commission config, settings, system wallet & gas, staff & roles) | Done |
 | Maintenance mode, invite-only sign-up, member suspension, superadmin balance adjustment | Done |
 | Step rewards: 1 star per 200 steps (per shoe tier), one run cycle per reward, leftover steps saved, auto-stop when cycles or the daily star limit run out (see **Runs and step rewards**) | Done |
-| Alli stars: earned by runs, changed by staff with the `members.stars` permission, swapped for ALLI held in ALLI Run at a staff-set rate (see **Alli stars and the ALLI swap**) | Done |
-| ALLI withdrawals: ALLI held in ALLI Run sent to members' wallets as the ALLI token, after staff review (see **Withdrawals**) | Done |
+| Alli stars: earned by runs, changed by staff with the `members.stars` permission, swapped for ALLI held in ALLI APP at a staff-set rate (see **Alli stars and the ALLI swap**) | Done |
+| ALLI withdrawals: ALLI held in ALLI APP sent to members' wallets as the ALLI token, after staff review (see **Withdrawals**) | Done |
 | **Buying NFT shoes, Gold position, quests, tournaments, the Garden** | **Not built** |
 | **Old AURA RUN accounts**: archive read from the old admin panel (browser-console script), imported in the back office; members move their own (same email) or ask staff (made-up email); staff talk to them, check who they are and move the old account: shoe, sponsor and team; old ALLI and USDT balances do not move (see **Old AURA RUN accounts**) | Done |
 
@@ -112,7 +112,7 @@ can also be moved from the Archive tab without a request. An account whose profi
 
 **What moves, and what does not.** The member's **team** (sponsor and downline) and **shoe tier** move. **Old
 balances (ALLI and USDT) do not move**: they stay in the archive as a record only. **The AURA RUN wallet does not
-move either**: the old vendor held its keys and is gone, and the member uses their ALLI Run wallet. The old wallet
+move either**: the old vendor held its keys and is gone, and the member uses their ALLI APP wallet. The old wallet
 address stays in the archive only to help staff recognise a member. The app and the move dialog say this.
 
 **Sponsor and team come from the old profile page.** An archive read only partly (the console script's **Download
@@ -143,8 +143,8 @@ member moves their own with the matching email, or when staff approve it. It is 
 running. No money moves and no commission is paid; the move dialog, the member's message and the request say so.
 
 **The old team in the app.** Once a member's old account is moved, their downline (`GET /api/me/downline`, field
-`oldTeam`) also lists their old AURA RUN team that is not in their ALLI Run team yet, as stand-ins with a status:
-not on ALLI Run yet; signed up but old account not moved yet; or in another team (joined with someone else's invite
+`oldTeam`) also lists their old AURA RUN team that is not in their ALLI APP team yet, as stand-ins with a status:
+not on ALLI APP yet; signed up but old account not moved yet; or in another team (joined with someone else's invite
 link). Each shows their username, or the old email masked, and whether their membership is active. Stand-ins are drawn
 in the tree, but not counted in the team and earn nothing until the person is placed in the team.
 
@@ -289,7 +289,7 @@ app's Wallet and Wallet › ALLI show one total, with "from stars" and "deposite
 - **Dashboard → ALLI**: held by members (what the system owes in ALLI), deposited, withdrawn (sent, net of fee; and on
   its way), swept and still at deposit addresses, swapped from stars. All time, with this period's deposits and
   withdrawals. ALLI withdrawal fees are reported here, not in USDT revenue.
-- **Members** list: an ALLI column (each member's ALLI held in ALLI Run).
+- **Members** list: an ALLI column (each member's ALLI held in ALLI APP).
 - **Member page**: ALLI held, deposited, withdrawn, and in their own wallet on chain; the ALLI at their deposit address
   on chain (with a warning when it is more than was credited: a missed deposit); and the ALLI history with each
   transaction. Withdrawals show their currency.
@@ -304,7 +304,7 @@ member requests ──► pending_review ──admin approves──► approved 
                                      (rejected, cancelled and failed are refunded in full)
 ```
 
-- **ALLI withdrawals.** Members send ALLI held in ALLI Run (from swapping stars) to their own wallet: Settings →
+- **ALLI withdrawals.** Members send ALLI held in ALLI APP (from swapping stars) to their own wallet: Settings →
   Withdrawals → "ALLI withdrawals" (off by default; minimum, fee and 24-hour limit in ALLI). Same table, review and
   payout worker as USDT (`withdrawals.currency` = `ALLI`); the ALLI leaves and comes back through `alli_entries`, every
   ALLI withdrawal waits for review (USDT auto-approve does not apply), and the worker pays it in the ALLI token from the
@@ -321,7 +321,7 @@ member requests ──► pending_review ──admin approves──► approved 
   - Withdrawals must be switched on.
   - The amount must be at least the minimum, and the user's withdrawals must stay within the
     24-hour limit.
-  - The destination must be a valid address. The USDT contract and ALLI Run's own deposit
+  - The destination must be a valid address. The USDT contract and ALLI APP's own deposit
     addresses are refused.
 - **An admin approves requests.** They can approve up to 200 at once. Requests at or
   below `autoApproveBelow` skip review; it defaults to 0, so every request is reviewed.
@@ -344,7 +344,7 @@ As on the old AURA RUN system (the client's request), there are **two wallets**:
 
 | | Hot wallet | Treasury |
 |---|---|---|
-| What it is | A wallet made for ALLI Run, whose key is on the server | The client's own wallet. **Watch-only**: only its address is stored |
+| What it is | A wallet made for ALLI APP, whose key is on the server | The client's own wallet. **Watch-only**: only its address is stored |
 | Key | `.env.payout` (`PAYOUT_PRIVATE_KEY`), read only by the treasury worker | Never on the server. Can be a hardware wallet |
 | Does | Pays withdrawals, pays all BNB gas, receives swept deposits, moves funds to the treasury when staff ask | Holds the reserves. The client sends BNB or USDT back to the hot wallet when it runs low |
 | Set by | `npm run hot-wallet -- new` (makes a key, writes it to `.env.payout`, never prints it) | Back office, **System Wallet & Gas** (first time: typed twice; after that a signature from the new wallet and a 24 h wait) |
@@ -388,7 +388,7 @@ Settings (`.env`): `SWEEP_MIN_USDT` (1), `SWEEP_MIN_ALLI` (1), `SWEEP_GAS_BUFFER
 ## Notifications and emails
 
 Members see notices under the **bell** on Today (`GET /api/me/notifications`), and most are emailed too. Emails are
-HTML (`src/lib/emails.js`: the ALLI Run header and logo, one card, a button to the screen it is about) with a plain-text
+HTML (`src/lib/emails.js`: the ALLI APP header and logo, one card, a button to the screen it is about) with a plain-text
 version.
 
 | Notice | Who | Email |
