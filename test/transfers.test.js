@@ -63,7 +63,7 @@ test('a USDT transfer moves the money and writes both ledger rows', async () => 
     userId: from, to: `@${await usernameOf(to)}`, currency: 'USDT', amount: '25',
   });
 
-  assert.equal(transfer.amount, '25');
+  assert.equal(transfer.amount, '25.000000000000000000');
   assert.equal(transfer.toUsername, await usernameOf(to));
   assert.equal(transfer.direction, 'out');
   assert.equal(await balance(t, from), '75.000000000000000000');
