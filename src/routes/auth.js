@@ -50,7 +50,18 @@ export default async function authRoutes(app) {
   // Email and password: how members with a password sign in.
   const loginLimit = { config: { rateLimit: { max: ctx.cfg.passwordRateLimit, timeWindow: '10 minutes' } } };
   app.post('/login', loginLimit, async (req, reply) => {
-    const result = await passwordLogin(ctx, { email: req.body?.email, password: req.body?.password });
+    let result;
+    try {
+      result = await passwordLogin(ctx, { email: req.body?.email, password: req.body?.password });
+    } catch (err) {
+      // A locked account says so, and for how long: the sign-in screen offers "email me a code instead" from it, and a
+      // plain "Incorrect password" would send the member back to guessing. A wrong password still looks like a wrong
+      // password, never like a lock.
+      if (err.reason === 'locked') {
+        throw Object.assign(new Error(err.message), { statusCode: 401, reason: 'locked', retryAfterMinutes: err.retryAfterMinutes });
+      }
+      throw err;
+    }
     const session = startSession(req, reply, result.token);
     if (STAFF_ROLES.includes(result.user.role)) await audit(ctx.db, { actorId: result.user.id, ip: req.ip, action: 'staff.signin', details: { method: 'password' } });
     return { ok: true, needsUsername: !result.user.username, ...session };

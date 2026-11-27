@@ -91,6 +91,9 @@ export async function buildApp(ctx, { logger = true } = {}) {
     reply.code(status).send({
       error: status === 500 ? 'Something went wrong' : err.message,
       ...(status === 429 && err.retryAfter ? { retryAfter: err.retryAfter } : {}),
+      // A locked password sign-in says how long the lock lasts, so the screen can offer the emailed code instead of
+      // asking the member to guess again. Nothing else sets `reason`.
+      ...(err.reason ? { reason: err.reason } : {}),
     });
   });
 
