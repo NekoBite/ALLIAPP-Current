@@ -71,7 +71,7 @@ export async function adjustRunCycles(ctx, actor, { userId, change, reason, note
       [userId, change, after, why, memberNote, actor.id, versionId],
     );
     return { before, after };
-  });
+  }, { isolation: 'READ COMMITTED' });
 
   await audit(ctx.db, {
     actorId: actor.id, ip, action: 'member.adjust_run_cycles',

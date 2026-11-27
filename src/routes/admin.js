@@ -20,12 +20,12 @@ import {
   importArchive, legacyOverview, searchArchive, archiveMember, listRequests, getRequest, staffLegacyMessage,
   rejectRequest, previewApply, applyLegacy, repairOldSponsors, approveRequest, approveCertain, ASK_DETAILS,
 } from '../services/legacy.js';
-import { sponsorOverview, placeUnsponsored } from '../services/sponsor.js';
+import { sponsorOverview, placeUnsponsored, teamByGeneration, changeSponsorById } from '../services/sponsor.js';
 import { findUserByUsername } from '../services/users.js';
 import { shoeTierOf } from '../services/shoes.js';
 import { toUnits, fromUnits } from '../lib/money.js';
 import {
-  PERMISSIONS, STAFF_ROLES, permissionsOf, listStaff, addStaff, updateStaff, setSuspended,
+  PERMISSIONS, STAFF_ROLES, permissionsOf, can, listStaff, addStaff, updateStaff, setSuspended,
 } from '../services/staff.js';
 
 const PAGE_SIZE = 50;
@@ -163,7 +163,9 @@ export default async function adminRoutes(app) {
     const [[u]] = await db.query(
       `SELECT u.id, u.email, u.username, u.role, u.membership_expires_at, u.run_cycles, u.stars, u.shoe_tier, u.step_carry, u.alli_balance,
               u.created_at, u.deposit_address, u.wallet_address,
-              u.suspended_at, u.suspended_reason, u.legacy, u.sponsor_source, b.available AS balance
+              u.suspended_at, u.suspended_reason, u.legacy, u.sponsor_source, b.available AS balance,
+              u.password_hash IS NOT NULL AS has_password,
+              u.pw_failed_count, u.pw_locked_until, (u.pw_locked_until > UTC_TIMESTAMP()) AS pw_locked
          FROM users u LEFT JOIN balances b ON b.user_id = u.id WHERE u.id = ?`, [id],
     );
     if (!u) throw Object.assign(new Error('Member not found'), { statusCode: 404 });
@@ -298,6 +300,66 @@ export default async function adminRoutes(app) {
     });
     await audit(db, { actorId: req.user.id, ip: req.ip, action: 'member.shoe_tier', details: { userId: id, before, after: tier, reason } });
     return { ok: true, before, after: tier };
+  });
+
+  // Password help. Two separate things, because they answer two different support requests:
+  //  - Unlock: forget the wrong-password count and any lock, so the member can try their own password again. Enough
+  //    when someone locked themselves out with typos. No password is changed.
+  //  - Reset: remove the password entirely and sign the member out everywhere. They then sign in with an emailed code
+  //    and choose a new one. The member is never signed out by staff switching to a password nobody knows: staff never
+  //    see or set a new password, so nobody but the member can sign in with it afterwards.
+  // Both are members.manage (the permission that suspends an account) and both are audited.
+  app.post('/members/:id/password-unlock', need('members.manage'), async (req) => {
+    const id = Number(req.params.id);
+    const reason = String(req.body?.reason ?? '').trim().slice(0, 300);
+    const [[u]] = await db.query('SELECT id, pw_failed_count, pw_locked_until FROM users WHERE id = ?', [id]);
+    if (!u) throw Object.assign(new Error('Member not found'), { statusCode: 404 });
+    await db.query('UPDATE users SET pw_failed_count = 0, pw_locked_until = NULL WHERE id = ?', [id]);
+    await audit(db, {
+      actorId: req.user.id, ip: req.ip, action: 'member.password_unlock',
+      details: { userId: id, wasLocked: !!u.pw_locked_until, failures: u.pw_failed_count, reason },
+    });
+    return { ok: true, wasLocked: !!u.pw_locked_until, failures: u.pw_failed_count };
+  });
+  app.post('/members/:id/password-reset', need('members.manage'), async (req) => {
+    const id = Number(req.params.id);
+    const reason = String(req.body?.reason ?? '').trim().slice(0, 300);
+    if (!reason) throw new ValidationError('Give a reason for the reset');
+    const [[u]] = await db.query('SELECT id, password_hash FROM users WHERE id = ?', [id]);
+    if (!u) throw Object.assign(new Error('Member not found'), { statusCode: 404 });
+    if (!u.password_hash) throw new ValidationError('This member has no password to remove: they sign in with an emailed code.');
+    const sessions = await withTx(db, async (conn) => {
+      await conn.query('UPDATE users SET password_hash = NULL, pw_failed_count = 0, pw_locked_until = NULL WHERE id = ?', [id]);
+      const [r] = await conn.query('DELETE FROM sessions WHERE user_id = ?', [id]);
+      return r.affectedRows ?? 0;
+    });
+    await audit(db, { actorId: req.user.id, ip: req.ip, action: 'member.password_reset', details: { userId: id, sessionsEnded: sessions, reason } });
+    return { ok: true, sessionsEnded: sessions };
+  });
+
+  // ======================= Sponsor and generations =======================
+  // Who is under a member, generation by generation, with each one's current sponsor: the list "Change user in
+  // generations" starts from. `?generation=2` narrows it; `Member generations` in the drawer has the counts.
+  app.get('/members/:id/team', need('members.view'), async (req) => teamByGeneration(db, Number(req.params.id), {
+    generation: req.query.generation ?? null,
+  }));
+  // Moving ONE member under a new sponsor: { toUserId, reason }. Their own team stays under them and moves with them.
+  // Without `apply: true` it only reports what would change: who earns from their purchases before and after.
+  // A sponsor from the member's own team is refused (it would make a loop), as is the same person and a member already
+  // under that sponsor. Applying is members.manage: it changes who earns commission on that member's future purchases.
+  // Already-paid commission stays where it was paid. Recorded in sponsor_changes (the member's "Sponsor changes") and
+  // the audit log.
+  app.post('/members/:id/sponsor', need('members.view'), async (req) => {
+    const b = req.body ?? {};
+    const apply = b.apply === true;
+    // Reading is members.view; changing needs members.manage, the same permission that suspends an account.
+    if (apply && !can(req.user, 'members.manage')) {
+      throw Object.assign(new Error('You do not have permission for this'), { statusCode: 403 });
+    }
+    return changeSponsorById(ctx, {
+      userId: Number(req.params.id), toUserId: Number(b.toUserId), reason: b.reason, apply, actorId: req.user.id,
+      via: apply ? `back office (${req.user.email})` : undefined,
+    });
   });
 
   // ======================= Default sponsor =======================

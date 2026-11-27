@@ -5,7 +5,7 @@ import { createUser, findUserByEmail, normaliseEmail } from './users.js';
 import { sponsorForSignup } from './sponsor.js';
 import { grantSignupRunCycles } from './runcycles.js';
 import { ValidationError } from './settings.js';
-import { hashPassword, passwordProblem, verifyAgainstNothing, verifyPassword } from '../lib/password.js';
+import { hashPassword, passwordProblem, PASSWORD_MAX, verifyAgainstNothing, verifyPassword } from '../lib/password.js';
 import { STAFF_ROLES } from './staff.js';
 
 class TooManyRequests extends Error {
@@ -13,11 +13,20 @@ class TooManyRequests extends Error {
 }
 
 const MAX_ATTEMPTS = 5;
+// Password guesses: this many wrong ones in a row lock password sign-in on the account for this long. The emailed code
+// still works, so the owner is never shut out.
+const MAX_PASSWORD_ATTEMPTS = 5;
+const PASSWORD_LOCK_MINUTES = 15;
 // How recent an emailed code must be to change a password that already exists.
 const RESET_WINDOW_MINUTES = 15;
 
 class AuthFailed extends Error {
-  constructor(m = 'Incorrect password. Try again.') { super(m); this.statusCode = 401; }
+  /** `extra` rides along on the error so a caller (the app) can say how long the lock lasts. */
+  constructor(m = 'Incorrect password. Try again.', extra = {}) {
+    super(m);
+    this.statusCode = 401;
+    Object.assign(this, extra);
+  }
 }
 
 export async function requestLoginCode(ctx, rawEmail) {
@@ -159,8 +168,15 @@ export async function googleSignIn(ctx, { sub, email }, ref, { session = true } 
 
 /**
  * Signs a member in with email and password. Returns { token, user }.
- * Members and staff alike. There is no attempt limit in this phase (only the per-IP request limit on the route). The reason for every refusal
- * is logged, without the email or password, so a support question can be answered from the log.
+ * Members and staff alike.
+ *
+ * Wrong passwords are counted on the account (`users.pw_failed_count`), and at `MAX_PASSWORD_ATTEMPTS` the account stops
+ * accepting passwords for `PASSWORD_LOCK_MINUTES`: the per-IP limit on the route cannot stop a distributed guess, and a
+ * password is all that stands in front of a balance. A correct password clears the count. The emailed code still signs
+ * the owner in while it is locked, so being locked out is never the same as losing the account.
+ *
+ * The reason for every refusal is logged, without the email or password, so a support question can be answered from
+ * the log.
  */
 export async function passwordLogin(ctx, { email: rawEmail, password }) {
   const { db, cfg } = ctx;
@@ -175,10 +191,53 @@ export async function passwordLogin(ctx, { email: rawEmail, password }) {
   // The same refusal for an unknown email, no password set and a wrong password.
   if (!user) return refuse('unknown_email');
   if (!user.password_hash) return refuse('no_password_set', user.id);
-  if (typeof password !== 'string' || !password || password.length > 128) return refuse('bad_input', user.id);
-  if (!(await verifyPassword(password, user.password_hash))) return refuse('wrong_password', user.id);
+
+  // Locked: refuse before the hash is even checked, so no guess gets through. The message says how long, because
+  // otherwise the member has no way to tell a lock from a forgotten password.
+  if (user.pw_locked_until && new Date(user.pw_locked_until) > new Date()) {
+    const minutes = Math.max(1, Math.ceil((new Date(user.pw_locked_until) - Date.now()) / 60_000));
+    ctx.log?.info({ reason: 'locked', userId: user.id }, 'password sign-in refused');
+    throw new AuthFailed(
+      `Too many wrong passwords. Try again in ${minutes} minute${minutes === 1 ? '' : 's'}, or sign in with an emailed code.`,
+      { reason: 'locked', retryAfterMinutes: minutes },
+    );
+  }
+  if (typeof password !== 'string' || !password || password.length > PASSWORD_MAX) return refuse('bad_input', user.id);
+
+  if (!(await verifyPassword(password, user.password_hash))) {
+    // Count it, and lock at the limit. One statement, so two guesses arriving together cannot both read the same count
+    // and slide past the limit.
+    //
+    // The two numbers come in as user variables, and this is not cosmetic: with plain placeholders MariaDB takes the
+    // comparison's `?` as the INTERVAL count instead of the threshold, so the statement locks on the attempt *before*
+    // the limit (4 wrong passwords locked a five-attempt account). A user variable cannot be misread that way, and the
+    // SET and the UPDATE share one connection, so the values are the same statement's.
+    //
+    // The comparison is `>=` against the count *before* the increment: five wrong passwords leave
+    // pw_failed_count = 5 and a lock, the fifth being the one that gets the "too many" answer.
+    await db.query('SET @pw_limit = ?, @pw_lock_minutes = ?', [MAX_PASSWORD_ATTEMPTS, PASSWORD_LOCK_MINUTES]);
+    await db.query(
+      `UPDATE users SET pw_failed_count = pw_failed_count + 1,
+              pw_locked_until = IF(pw_failed_count >= @pw_limit, UTC_TIMESTAMP() + INTERVAL @pw_lock_minutes MINUTE, NULL)
+        WHERE id = ?`,
+      [user.id],
+    );
+    const [[now]] = await db.query('SELECT pw_failed_count, pw_locked_until FROM users WHERE id = ?', [user.id]);
+    if (now?.pw_locked_until && new Date(now.pw_locked_until) > new Date()) {
+      ctx.log?.warn({ userId: user.id, failures: now.pw_failed_count }, 'password sign-in locked');
+      throw new AuthFailed(
+        `Too many wrong passwords. Try again in ${PASSWORD_LOCK_MINUTES} minutes, or sign in with an emailed code.`,
+        { reason: 'locked', retryAfterMinutes: PASSWORD_LOCK_MINUTES },
+      );
+    }
+    return refuse('wrong_password', user.id);
+  }
   if (user.suspended_at) throw Object.assign(new Error('This account is suspended. Contact support.'), { statusCode: 403 });
 
+  // The right password: the count starts again from zero, and any lock from a previous run is gone.
+  if (user.pw_failed_count || user.pw_locked_until) {
+    await db.query('UPDATE users SET pw_failed_count = 0, pw_locked_until = NULL WHERE id = ?', [user.id]);
+  }
   const token = randomToken();
   await db.query(
     'INSERT INTO sessions (token_hash, user_id, expires_at) VALUES (?, ?, UTC_TIMESTAMP() + INTERVAL ? DAY)',
@@ -195,7 +254,7 @@ export async function passwordLogin(ctx, { email: rawEmail, password }) {
  */
 export async function setPassword(ctx, user, sessionToken, password) {
   const { db } = ctx;
-  const problem = passwordProblem(password);
+  const problem = passwordProblem(password, { email: user.email });
   if (problem) throw new ValidationError(problem);
 
   // Changing a password needs an emailed code from the last few minutes. For staff the same goes for the first

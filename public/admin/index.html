@@ -545,6 +545,10 @@ async function drawMemberDrawer(id, refresh) {
       <dt>Own wallet</dt><dd>${addrLink(m.wallet_address)}${d.onChain.wallet != null ? ` <span class="note">· ${num(d.onChain.wallet, 6)} ALLI on chain. That ALLI is the member's own; only ALLI sent to the deposit address is credited.</span>` : ''}</dd>
       ${d.onChain.depositAddress != null && Number(d.onChain.depositAddress) ? `<dt>ALLI at deposit address</dt><dd>${num(d.onChain.depositAddress, 6)} <span class="note">on chain, waiting to be swept${Number(d.onChain.depositAddress) > Number(d.alli.totals.unswept) + 1e-9 ? ' · <b class="warn">more than was credited: a deposit may have been missed (Dashboard → Credit a missed deposit)</b>' : ''}</span></dd>` : ''}
       <dt>Deposit address</dt><dd>${addrLink(m.deposit_address)}</dd><dt>Registered</dt><dd>${dt(m.created_at)}</dd>
+      <dt>Password</dt><dd>${m.has_password ? 'set' : 'none yet — they sign in with an emailed code'}${
+        m.pw_locked ? ` · <b class="warn">locked for wrong passwords until ${dt(m.pw_locked_until)}</b>`
+          : Number(m.pw_failed_count) ? ` · ${m.pw_failed_count} wrong ${Number(m.pw_failed_count) === 1 ? 'try' : 'tries'} since the last sign-in` : ''
+      }</dd>
       <dt>Upline</dt><dd>${d.upline.length ? d.upline.map((u) => `Gen ${u.generation}: ${u.username ? esc(u.username) : `<span class="mono">${esc(u.email || '(no username)')}</span> <span class="note">(no username yet)</span>`}`).join(' · ') : '— (no sponsor)'}${m.sponsor_source ? ` <span class="note">· ${({ invite: 'joined with an invite link', default: 'placed under the default sponsor', legacy: 'back under their old AURA RUN sponsor', manual: 'set by our team' })[m.sponsor_source]}</span>` : ''}</dd>
       ${d.sponsorChanges?.length ? `<dt>Sponsor changes</dt><dd>${d.sponsorChanges.map((c) => `${day(c.created_at)}: ${esc(c.from_sponsor || 'none')} → <b>${esc(c.to_sponsor || '?')}</b> <span class="note">(${esc(c.reason || c.source)}${c.actor ? `, ${esc(c.actor)}` : ''})</span>`).join('<br>')}</dd>` : ''}
       ${d.legacy ? `<dt>Old AURA RUN account</dt><dd class="mono">${esc(d.legacy.email)} <span class="note">moved ${dt(d.legacy.claimed_at)} · ${num(d.legacy.alli_balance, 4)} ALLI · ${usdt(d.legacy.usdt_balance)} USDT</span></dd>` : ''}
@@ -557,6 +561,9 @@ async function drawMemberDrawer(id, refresh) {
       ${can('members.run_cycles') ? '<button data-cycles>Adjust run cycles</button>' : ''}
       ${can('members.stars') ? '<button data-stars>Adjust stars</button>' : ''}
       ${can('members.manage') ? '<button data-tier>Change shoe tier</button>' : ''}
+      ${can('members.view') ? '<button data-sponsor>Change sponsor</button><button data-generations>Change user in generations</button>' : ''}
+      ${can('members.manage') ? '<button data-unlock>Unlock password</button>' : ''}
+      ${can('members.manage') && m.has_password ? '<button class="danger" data-reset-pw>Reset password</button>' : ''}
     </div>
     <div class="section-title">Run cycles not bought, and runs <small>free cycles, runs started, changes by staff</small></div>
     <div class="table-wrap"><table><thead><tr><th>Date</th><th>Type</th><th class="num">Change</th><th class="num">After</th><th>By / reason</th></tr></thead><tbody>
@@ -609,7 +616,107 @@ async function drawMemberDrawer(id, refresh) {
     });
     if (v) api(`/admin/members/${id}/shoe-tier`, { method: 'POST', body: v }).then(() => { toast('Shoe tier changed'); reopen(); }).catch(fail);
   };
+  // Who earns from this member's next purchase, before and after a move: the same sentence in both confirm dialogs.
+  const chainText = (list) => (list.length ? list.map((u, i) => `<b>Gen ${i + 1}</b> ${esc(u.username || u.email)}`).join(' · ') : 'nobody above them');
+
+  /**
+   * One member under a new sponsor. Shared by both buttons: "Change sponsor" moves this member, "Change user in
+   * generations" picks one of their team and moves that one. The move is previewed first (who earns from their next
+   * purchases before and after) and only done on the second confirm. `who` is the member to move.
+   */
+  const moveMember = async (who, what = '') => {
+    const v = await modal({
+      title: `Change sponsor${what ? ` · ${what}` : ''}`,
+      text: `${esc(who.username || who.email)} is under <b>${esc(who.sponsor || 'nobody')}</b>. Type the new sponsor's username (as chosen in the app) or their email.`,
+      fields: [
+        { name: 'sponsor', label: 'New sponsor (username or email)', placeholder: 'e.g. somchai or somchai@example.com' },
+        { name: 'reason', label: "Reason (kept in the audit log and on the member's history)", type: 'textarea', placeholder: 'e.g. Moved at the member\'s request, ticket #214' },
+      ],
+      confirm: 'Preview the move',
+    });
+    if (!v) return;
+    const typed = String(v.sponsor ?? '').trim().replace(/^@/, '');
+    if (!typed) return fail(new Error('Type the username or email of the new sponsor'));
+    // The move endpoint takes an id, so the typo is caught here with a sentence rather than a 404 halfway through.
+    const found = await api(`/admin/members?q=${encodeURIComponent(typed)}`).catch(fail);
+    const target = found?.rows.find((r) => (r.username || '').toLowerCase() === typed.toLowerCase() || (r.email || '').toLowerCase() === typed.toLowerCase());
+    if (!target) return fail(new Error(`No member "${typed}". Use their username (as chosen in the app) or their email.`));
+    const preview = await api(`/admin/members/${who.id}/sponsor`, { method: 'POST', body: { toUserId: target.id, reason: v.reason } }).catch(fail);
+    if (!preview) return;
+    const sure = await modal({
+      title: `Move ${esc(who.username || who.email)}?`,
+      text: `Under <b>${esc(preview.to.username || preview.to.email)}</b> instead of <b>${esc(preview.from ? (preview.from.username || preview.from.email) : 'nobody')}</b>.<br><br>
+        Earns from their next purchases, before: ${chainText(preview.uplineBefore)}<br>
+        Earns from their next purchases, after: ${chainText(preview.uplineAfter)}<br>
+        ${preview.team ? `<br>They keep their own team: ${preview.team} member${preview.team === 1 ? '' : 's'} move with them.` : ''}
+        ${preview.warnings.length ? `<br><b class="warn">${preview.warnings.map(esc).join('<br>')}</b>` : ''}
+        <br>Commission already paid stays where it was paid.`,
+      confirm: 'Move them',
+    });
+    if (!sure) return;
+    api(`/admin/members/${who.id}/sponsor`, { method: 'POST', body: { toUserId: target.id, reason: v.reason, apply: true } })
+      .then((r) => { toast(`${who.username || who.email}: ${r.from ? (r.from.username || r.from.email) : 'nobody'} → ${r.to.username || r.to.email}`); reopen(); }).catch(fail);
+  };
+
+  // This member under someone else. Their own team stays under them and moves with them.
+  const sponsorBtn = $('[data-sponsor]', ov);
+  if (sponsorBtn) sponsorBtn.onclick = () => moveMember(
+    { id: d.member.id, username: d.member.username, email: d.member.email, sponsor: d.upline[0] ? (d.upline[0].username || d.upline[0].email) : null },
+    `Gen 1 of ${d.member.username || d.member.email}`,
+  );
+
+  // Someone from their team: pick the member (Gen 1, Gen 2 …) and who they go under. A sponsor from that member's own
+  // team is refused by the server (it would make a loop), so the wrong pick cannot do damage.
+  const genBtn = $('[data-generations]', ov);
+  if (genBtn) genBtn.onclick = async () => {
+    const team = await api(`/admin/members/${id}/team`).catch(fail);
+    if (!team) return;
+    if (!team.members.length) return toast('This member has nobody under them yet', true);
+    const pick = await modal({
+      title: 'Change user in generations',
+      width: true,
+      text: `${esc(d.member.username || d.member.email)} has ${team.members.length}${team.truncated ? '+' : ''} member${team.members.length === 1 ? '' : 's'} under them${team.generations.length ? ` (Gen ${team.generations.join(', ')})` : ''}. Pick the one to move, then who they go under.`,
+      fields: [
+        { name: 'memberId', label: 'Member to move', type: 'select', options: team.members.map((u) => [String(u.id), `Gen ${u.generation} · ${u.username || u.email}${u.active ? '' : ' (no active membership)'}${u.suspended ? ' (suspended)' : ''}`]) },
+      ],
+      confirm: 'Next',
+    });
+    if (!pick) return;
+    const who = team.members.find((u) => String(u.id) === String(pick.memberId));
+    if (who) await moveMember(who, `Gen ${who.generation} of ${d.member.username || d.member.email}`);
+  };
   if (res) res.onclick = () => api(`/admin/members/${id}/restore`, { method: 'POST' }).then(() => { toast('Account restored'); reopen(); }).catch(fail);
+
+  // "It says too many wrong passwords." Clears the count and the lock and changes nothing else, so the member can try
+  // the password they think they have.
+  const unlockBtn = $('[data-unlock]', ov);
+  if (unlockBtn) unlockBtn.onclick = async () => {
+    const v = await modal({
+      title: 'Unlock password sign-in',
+      text: `${esc(m.username || m.email)} has <b>${Number(m.pw_failed_count) || 0}</b> wrong ${Number(m.pw_failed_count) === 1 ? 'try' : 'tries'} recorded${m.pw_locked ? ` and password sign-in locked until <b>${dt(m.pw_locked_until)}</b>` : ''}. Unlocking clears the count and the lock. The password itself does not change.`,
+      fields: [{ name: 'reason', label: 'Reason (kept in the audit log)', type: 'textarea', placeholder: 'e.g. Member called: locked out after mistyping, ticket #231' }],
+      confirm: 'Unlock',
+    });
+    if (!v) return;
+    api(`/admin/members/${id}/password-unlock`, { method: 'POST', body: v })
+      .then((r) => { toast(r.wasLocked ? 'Unlocked: they can sign in again' : 'Wrong-password count cleared'); reopen(); }).catch(fail);
+  };
+
+  // "I forgot my password and the email is not arriving." Removes the password and signs them out everywhere; they sign
+  // in with an emailed code and choose a new one. Staff never see or set a password.
+  const resetPwBtn = $('[data-reset-pw]', ov);
+  if (resetPwBtn) resetPwBtn.onclick = async () => {
+    const v = await modal({
+      title: 'Reset password',
+      text: `This removes ${esc(m.username || m.email)}'s password and signs them out on every device. They sign in with an emailed code (the “forgot password” link) and choose a new password there. <b>You never see or choose their password, so nobody but them can sign in with it.</b>`,
+      fields: [{ name: 'reason', label: 'Reason (kept in the audit log)', type: 'textarea', placeholder: 'e.g. Member asked by LINE: password forgotten, ticket #232' }],
+      confirm: 'Remove the password',
+    });
+    if (!v) return;
+    api(`/admin/members/${id}/password-reset`, { method: 'POST', body: v })
+      .then((r) => { toast(`Password removed · ${r.sessionsEnded} session${r.sessionsEnded === 1 ? '' : 's'} signed out`); reopen(); }).catch(fail);
+  };
+
   if (adj) adj.onclick = async () => {
     const v = await modal({ title: 'Adjust balance', text: 'Use a negative number to deduct. This is recorded in the member\'s ledger and the audit log.', fields: [{ name: 'amount', label: 'Amount (USDT)', placeholder: 'e.g. 10 or -10' }, { name: 'reason', label: 'Reason', type: 'textarea' }], confirm: 'Apply adjustment' });
     if (v) api(`/admin/members/${id}/adjust`, { method: 'POST', body: { amount: v.amount, reason: v.reason } }).then(() => { toast('Balance adjusted'); reopen(); }).catch(fail);

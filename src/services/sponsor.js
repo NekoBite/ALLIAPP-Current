@@ -112,6 +112,49 @@ export async function placeUnsponsored(ctx, actor, { dryRun = false, ip = null, 
   });
 }
 
+/**
+ * A member's team, generation by generation, with each member's current sponsor. The back office uses it for "change
+ * user in generations": pick one of these and move them (and their own team with them) under someone else, without
+ * typing a username. Generations count from the member being looked at: Gen 1 is who they sponsored, Gen 2 who those
+ * sponsored. `generation` narrows it to one; without it the first `limit` members in generation order are returned.
+ */
+export async function teamByGeneration(db, userId, { generation = null, limit = 500 } = {}) {
+  const [[m]] = await db.query('SELECT id, username, email FROM users WHERE id = ?', [userId]);
+  if (!m) throw Object.assign(new Error('Member not found'), { statusCode: 404 });
+  const { config } = await currentSettings(db);
+  const depth = Math.max(config.commissionLevels?.length ?? 4, 4);
+  const g = Number.parseInt(generation, 10);
+  const [rows] = await db.query(
+    `WITH RECURSIVE t AS (SELECT id, sponsor_id, 1 AS g FROM users WHERE sponsor_id = ?
+       UNION ALL SELECT x.id, x.sponsor_id, t.g + 1 FROM users x JOIN t ON x.sponsor_id = t.id WHERE t.g < 10)
+     SELECT t.id, t.g AS generation, u.username, u.email, u.suspended_at, u.membership_expires_at, u.role,
+            s.username AS sponsor_username, s.email AS sponsor_email
+       FROM t JOIN users u ON u.id = t.id LEFT JOIN users s ON s.id = u.sponsor_id
+      ${g > 0 ? 'WHERE t.g = ?' : ''} ORDER BY t.g, u.id LIMIT ?`,
+    g > 0 ? [userId, g, limit + 1] : [userId, limit + 1],
+  );
+  const now = new Date();
+  const members = rows.slice(0, limit).map((r) => ({
+    id: Number(r.id),
+    generation: Number(r.generation),
+    username: r.username,
+    email: r.email,
+    sponsor: r.sponsor_username ?? r.sponsor_email ?? null,
+    suspended: !!r.suspended_at,
+    active: !!r.membership_expires_at && new Date(r.membership_expires_at) > now,
+    staff: ['admin', 'superadmin'].includes(r.role),
+  }));
+  return {
+    member: { id: Number(m.id), username: m.username, email: m.email },
+    members,
+    truncated: rows.length > limit,
+    generations: [...new Set(members.map((r) => r.generation))].sort((a, b) => a - b),
+    // The chain above the member, nearest first: who earns from what they buy, and the slots a moved member fills.
+    upline: await uplineOf(db, m.id, depth),
+    depth,
+  };
+}
+
 /** A member by username (with or without the @) or by email, or null. */
 export async function findMember(db, who) {
   const q = String(who ?? '').trim().replace(/^@/, '');
@@ -160,42 +203,72 @@ export async function changeSponsor(ctx, { member, sponsor, reason = null, apply
     if (!m) throw new ValidationError(`No member "${member}". Use their username (as chosen in the app) or their email.`);
     const to = await findMember(conn, sponsor);
     if (!to) throw new ValidationError(`No member "${sponsor}" to be the new sponsor. Use their username or their email.`);
-    if (Number(m.id) === Number(to.id)) throw new ValidationError('A member cannot be their own sponsor.');
-    if (Number(m.sponsor_id) === Number(to.id)) throw new ValidationError(`${m.username ?? m.email} is already under ${to.username ?? to.email}. Nothing to change.`);
-    if (await wouldLoop(conn, m.id, to.id)) {
-      throw new ValidationError(`${to.username ?? to.email} is in ${m.username ?? m.email}'s own team, so that would make a loop. Move ${to.username ?? to.email} out first.`);
-    }
-    const [[fromRow]] = m.sponsor_id
-      ? await conn.query('SELECT id, username, email FROM users WHERE id = ?', [m.sponsor_id])
-      : [[null]];
-    const { config } = await currentSettings(conn);
-    const depth = Math.max(config.commissionLevels?.length ?? 4, 1);
-    const before = await uplineOf(conn, m.id, depth);
-    const team = await teamSize(conn, m.id);
-
-    const warnings = [];
-    if (['admin', 'superadmin'].includes(m.role)) warnings.push('The member is staff.');
-    if (to.suspended_at) warnings.push('The new sponsor is suspended.');
-    if (to.membership_expires_at === null || new Date(to.membership_expires_at) <= new Date()) {
-      warnings.push('The new sponsor has no active membership, so they earn nothing from this member until they renew.');
-    }
-
-    let applied = false;
-    if (apply) {
-      applied = await moveSponsor(conn, { userId: m.id, toSponsorId: to.id, source: 'manual', reason: why ?? 'Changed by hand (command line)', actorId });
-      if (!applied) throw new ValidationError('Nothing was changed.');
-      await audit(conn, {
-        actorId, action: 'members.sponsor_changed',
-        details: { memberId: Number(m.id), member: m.username ?? m.email, from: fromRow?.username ?? fromRow?.email ?? null, to: to.username ?? to.email, team, reason: why, via },
-      });
-    }
-    const after = apply ? await uplineOf(conn, m.id, depth) : [{ id: Number(to.id), username: to.username, email: to.email }, ...(await uplineOf(conn, to.id, depth - 1))];
-    return {
-      applied,
-      member: { id: Number(m.id), username: m.username, email: m.email },
-      from: fromRow ? { id: Number(fromRow.id), username: fromRow.username, email: fromRow.email } : null,
-      to: { id: Number(to.id), username: to.username, email: to.email },
-      team, uplineBefore: before, uplineAfter: after, warnings, depth,
-    };
+    return moveUnder(conn, { m, to, why, apply, actorId, via });
   });
+}
+
+/**
+ * The same move as changeSponsor, for the back office, where both members are already picked by id from the row that
+ * was clicked and from the team list. Nothing is guessed from what was typed: an id that no longer exists is refused.
+ */
+export async function changeSponsorById(ctx, { userId, toUserId, reason = null, apply = false, actorId = null, via = 'back office' }) {
+  const why = String(reason ?? '').trim().slice(0, 300) || null;
+  return withTx(ctx.db, async (conn) => {
+    const m = await findMemberById(conn, userId);
+    if (!m) throw Object.assign(new Error('That member no longer exists'), { statusCode: 404 });
+    const to = await findMemberById(conn, toUserId);
+    if (!to) throw Object.assign(new Error('The member to move them under no longer exists'), { statusCode: 404 });
+    return moveUnder(conn, { m, to, why, apply, actorId, via });
+  });
+}
+
+async function findMemberById(conn, id) {
+  const n = Number(id);
+  if (!Number.isInteger(n) || n <= 0) return null;
+  const [[u]] = await conn.query('SELECT id, username, email, role, sponsor_id, suspended_at, membership_expires_at FROM users WHERE id = ?', [n]);
+  return u ?? null;
+}
+
+/**
+ * One member under a new sponsor: the checks, the before/after upline, the warnings, the move and the audit entry.
+ * Shared by the command line and the back office so both refuse and record exactly the same thing.
+ */
+async function moveUnder(conn, { m, to, why, apply, actorId, via }) {
+  if (Number(m.id) === Number(to.id)) throw new ValidationError('A member cannot be their own sponsor.');
+  if (Number(m.sponsor_id) === Number(to.id)) throw new ValidationError(`${m.username ?? m.email} is already under ${to.username ?? to.email}. Nothing to change.`);
+  if (await wouldLoop(conn, m.id, to.id)) {
+    throw new ValidationError(`${to.username ?? to.email} is in ${m.username ?? m.email}'s own team, so that would make a loop. Move ${to.username ?? to.email} out first.`);
+  }
+  const [[fromRow]] = m.sponsor_id
+    ? await conn.query('SELECT id, username, email FROM users WHERE id = ?', [m.sponsor_id])
+    : [[null]];
+  const { config } = await currentSettings(conn);
+  const depth = Math.max(config.commissionLevels?.length ?? 4, 1);
+  const before = await uplineOf(conn, m.id, depth);
+  const team = await teamSize(conn, m.id);
+
+  const warnings = [];
+  if (['admin', 'superadmin'].includes(m.role)) warnings.push('The member is staff.');
+  if (to.suspended_at) warnings.push('The new sponsor is suspended.');
+  if (to.membership_expires_at === null || new Date(to.membership_expires_at) <= new Date()) {
+    warnings.push('The new sponsor has no active membership, so they earn nothing from this member until they renew.');
+  }
+
+  let applied = false;
+  if (apply) {
+    applied = await moveSponsor(conn, { userId: m.id, toSponsorId: to.id, source: 'manual', reason: why ?? 'Changed by hand', actorId });
+    if (!applied) throw new ValidationError('Nothing was changed.');
+    await audit(conn, {
+      actorId, action: 'members.sponsor_changed',
+      details: { memberId: Number(m.id), member: m.username ?? m.email, from: fromRow?.username ?? fromRow?.email ?? null, to: to.username ?? to.email, team, reason: why, via },
+    });
+  }
+  const after = apply ? await uplineOf(conn, m.id, depth) : [{ id: Number(to.id), username: to.username, email: to.email }, ...(await uplineOf(conn, to.id, depth - 1))];
+  return {
+    applied,
+    member: { id: Number(m.id), username: m.username, email: m.email },
+    from: fromRow ? { id: Number(fromRow.id), username: fromRow.username, email: fromRow.email } : null,
+    to: { id: Number(to.id), username: to.username, email: to.email },
+    team, uplineBefore: before, uplineAfter: after, warnings, depth,
+  };
 }

@@ -52,7 +52,7 @@ export async function adjustStars(ctx, actor, { userId, change, reason, note, ex
       [userId, change, after, why, memberNote, actor.id, versionId],
     );
     return { before, after };
-  });
+  }, { isolation: 'READ COMMITTED' });
 
   await audit(ctx.db, {
     actorId: actor.id, ip, action: 'member.adjust_stars',
