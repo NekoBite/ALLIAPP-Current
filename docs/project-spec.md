@@ -4,13 +4,16 @@
 |---|---|
 | Repository | NekoBite/ALLIAPP-Current (this repo): the production back end, back office and member-site host |
 | Companion | [NekoBite/alli-app `docs/project-spec.md`](https://github.com/NekoBite/alli-app/blob/main/docs/project-spec.md): the client app and its web build |
-| Version | 1.0, written 24 November 2026 against `main` at the merge of PR #65 |
+| Version | 1.1, updated 29 November 2026 against `main` at the merge of PR #88. History in section 14; how to change this document in section 15 |
 | Status | The platform is live on alliapp.io. Garden, Market, NFT shoes, the on-chain token wallet and the card are **not built** (section 10) |
 
 This document says **what the platform must do and why**, in numbered requirements that can be tested.
 [`README.md`](../README.md) says how each part works and how to run, deploy and operate it, and goes into detail this
-spec only summarises. [`docs/handoff/live-site.md`](handoff/live-site.md) is the working note for whoever builds next.
-When code and this spec disagree, one of them is wrong: fix it and add a line to the change log (section 14).
+spec only summarises. [`docs/handoff/live-site.md`](handoff/live-site.md) is the working note for whoever builds next,
+and [`docs/HANDOVER.md`](HANDOVER.md) is the owner's guide to running the system day to day.
+**The client changes requirements often: section 15 says how this document is kept in step, and `npm run docs:check`
+catches the drift that can be checked by a machine.** When code and this spec disagree, one of them is wrong: fix it
+and add a line to the change log (section 14).
 
 Requirement IDs (`AUTH-1`, `WAL-3`, and so on) are stable. Refer to them in commits, tests and incident reports.
 
@@ -24,11 +27,13 @@ ALLI APP is a membership and referral platform built around a walking game. Memb
 2. hold a **custodial USDT balance** on BNB Smart Chain, funded by deposits to a personal deposit address;
 3. buy a **membership** (default 25 USDT for 30 days) that unlocks run cycles and team commission;
 4. walk or run in the app, earning **stars** (one reward per 200 steps) that swap for **ALLI** at a staff-set price;
-5. hold **ALLI** inside the platform (from stars or deposited), and withdraw USDT or ALLI to a wallet they control
-   elsewhere;
+5. hold **ALLI** inside the platform (from stars or deposited), withdraw USDT or ALLI to a wallet they control
+   elsewhere, or send either instantly to another member;
 6. earn **instant, multi-generation commission** in USDT when people in their team buy a membership.
 
-Staff run all of it from a back office on a separate domain.
+Staff run all of it from a back office on a separate domain. The platform's name in everything a member reads is
+**ALLI APP**; "ALLI RUN" names only the walking feature, and technical names (PM2 processes, database, environment
+variables, domains, API paths) keep their old ones (DEC-8).
 
 **In scope:** everything in sections 4 to 9. **Out of scope today:** section 10.
 
@@ -76,19 +81,22 @@ shoe tier through the old-account move (LEG-1 to LEG-6); old balances and old wa
 | Component | Technology | Source |
 |---|---|---|
 | Web app, API, back office host | Node 22+, Fastify 5, plain JS (ESM) | `src/app.js`, `src/routes/`, `src/services/` |
-| Database | MariaDB through mysql2; migrations `001` to `022` | `migrations/`, `src/migrate.js` |
-| Deposit watcher | Node process, `eth_getLogs` plus live WebSocket | `src/workers/deposits.js`, `src/services/deposits.js`, `liveDeposits.js` |
+| Database | MariaDB through mysql2; migrations `001` to `026` | `migrations/`, `src/migrate.js` |
+| Deposit watcher | Node process: `eth_getLogs` plus live WebSocket, and the deposit check that backs them up | `src/workers/deposits.js`, `src/services/deposits.js`, `liveDeposits.js`, `reconcile.js` |
 | Treasury worker | Node process with the keys | `src/workers/payouts.js`, `src/services/payouts.js`, `sweeps.js`, `hotwallet.js` |
 | Member site | The alli-app Expo web build, committed as `web/app` (and `web/demo`) | `web/`, built by `scripts/build-web.sh` |
 | Previous member site | One HTML page at `/classic` | `public/classic.html` |
 | Back office | One HTML file, no build step | `public/admin/index.html` |
-| Process manager | PM2: `allirun-web`, `allirun-deposits`, `allirun-payouts` | README, "Deploying" |
+| Process manager | PM2: `allirun-web`, `allirun-deposits`, `allirun-payouts` | README, "Server commands" and "Deploying" |
 | Hosting | CyberPanel / LiteSpeed proxying to `127.0.0.1:3000` | README, "Deploying" |
 
 **Domains.** `alliapp.io` is the member site (`PUBLIC_URL`). `allirun.allicoin.io` still works. `admin.allicoin.io`
 (`ADMIN_HOST`) serves only the back office and `/api/auth` and `/api/admin`; the member domains return 404 for `/admin/`.
 
 **Run exactly one web process**: the e-mail outbox and some rate limits assume it.
+
+**Where the people work.** The owner deploys and operates over SSH (README, "Server commands (SSH cheat sheet)"). Work
+is tracked as GitHub issues in both repositories (`docs/GITHUB-ISSUES.md`).
 
 ---
 
@@ -99,7 +107,7 @@ shoe tier through the old-account move (LEG-1 to LEG-6); old balances and old wa
 - **AUTH-1** One email field decides the path. A member with a password goes to the password screen; everyone else
   receives a 6-digit code by e-mail (`/api/auth/start`, `/request-code`, `/verify`).
 - **AUTH-2** After a code sign-in the member may choose a password or skip; it is offered again at the next code sign-in.
-  "Forgot password" e-mails a code and then asks for a new password.
+  "Forgot password" e-mails a code and then asks for a new password. Every password is subject to AUTH-7.
 - **AUTH-3** Google sign-in uses the authorisation-code flow with PKCE and accepts only an e-mail Google has verified. A
   new e-mail creates an account (invite rules apply); an existing e-mail signs in to the same account.
 - **AUTH-4** Sessions are an httpOnly `sid` cookie on the web. The native app sends `X-Alli-Client: app` at sign-in,
@@ -109,12 +117,28 @@ shoe tier through the old-account move (LEG-1 to LEG-6); old balances and old wa
 - **AUTH-5** Staff cannot use Google. A staff password may only be set or changed with an e-mailed code from the last
   15 minutes. Every staff sign-in is written to the audit log (`staff.signin`).
 - **AUTH-6** Suspending a member or changing a password ends their sessions, cookie or bearer alike.
+- **AUTH-7** A password must have 8 to 128 characters, at least one letter and one number, must not be one of the
+  common breached passwords (`src/lib/password.js`) or one repeated character, and must not contain the member's own
+  e-mail name (at least 3 characters of it). It is checked wherever one is set (sign-up, change, reset, staff) by
+  `passwordProblem()`, and the app applies the same rules as the member types. The refusal says what to change.
+- **AUTH-8** Five wrong passwords in a row lock **password** sign-in on that account for 15 minutes; a correct password
+  clears the count. The e-mailed code still works, so a lock is never the same as losing the account. `/api/auth/login`
+  answers `reason: 'locked'` with the minutes left so the app can say so.
+- **AUTH-9** Staff with `members.manage` can **Unlock password** (clear the count and the lock, change nothing else)
+  or **Reset password** (a reason is required; remove the password, end every session; the member signs in with an
+  e-mailed code and chooses a new one). Staff never see or set a member's password. Both are audited.
 - **ACCT-1** A username is chosen once after sign-up, is unique ignoring case, and is the member's invite link
   `/r/<username>`.
 - **ACCT-2** A new member's sponsor is set at sign-up from the invite link. With no valid invite they are placed under
   the **default sponsor** (a setting). With invite-only sign-up on, a valid invite is required.
-- **ACCT-3** Every sponsor change is recorded (`sponsor_changes`: `invite`, `default`, `legacy` or `manual`). A sponsor
-  set by `npm run set-sponsor` is never replaced automatically. A change that would create a loop is refused.
+- **ACCT-3** Every sponsor change is recorded (`sponsor_changes`: `default`, `legacy` or `manual`; `users.sponsor_source`
+  also has `invite`). A sponsor set by hand (`manual`) is never replaced automatically. A change that would create a
+  loop, name the same person, or leave the member where they are is refused.
+- **ACCT-6** Staff move **one** member to another sponsor: in the back office (member page, **Change sponsor**, or
+  **Change user in generations** to pick someone from the member's team) or on the server with `npm run set-sponsor`.
+  Both go through `changeSponsor()`. The member's whole team moves with them; commission already paid stays where it was
+  paid; later purchases pay the new upline. A preview shows who earns before and after (viewing it needs `members.view`;
+  applying needs `members.manage` and a reason). The change is audited (`members.sponsor_changed`).
 - **ACCT-4** `GET /api/me` always reports `onboarded: true` (DEC-1).
 - **ACCT-5** Every new account receives `signupRunCycles` free run cycles once (default 1; 0 turns it off), in the same
   transaction that creates the account, for both e-mail and Google sign-up.
@@ -146,6 +170,12 @@ shoe tier through the old-account move (LEG-1 to LEG-6); old balances and old wa
   missed deposit"; `npm run credit-deposit`). It previews first, applies the same confirmation and deposit-address rules,
   is audited, and never credits the same transfer twice.
 - **DEP-5** The deposit address page tells members to send **only** USDT or ALLI on BNB Smart Chain (BEP-20) to it.
+- **DEP-6** **The deposit check.** The watcher only reads blocks newer than the last one it scanned, so a deposit it
+  skips stays skipped. Every `RECONCILE_POLL_MS` (10 minutes) it therefore compares every deposit address's USDT and
+  ALLI on the chain with what was credited and not swept; where the chain holds more, it reads that one address's
+  Transfer history from the member's sign-up and credits what is missing through the DEP-1 path, so nothing is credited
+  twice. What it still cannot explain is shown on the Dashboard and e-mailed once to every superadmin, and nothing is
+  swept (SWP-5). `npm run reconcile-deposits` runs it by hand (a preview; `--confirm` credits).
 
 ### 4.3 Membership, purchases and commission
 
@@ -153,7 +183,7 @@ shoe tier through the old-account move (LEG-1 to LEG-6); old balances and old wa
   membership (time stacks), add run cycles (`shoeTiers[tier].runsPerRenewal`), and credit every eligible sponsor. All of
   it happens or none of it does. A balance never goes negative, including under double-clicks and concurrent requests.
 - **MEM-2** Extra run cycles can be bought on top of an active membership at `extraRunPrice` each (default 0.8333333
-  USDT), at most `extraRunMaxPerMonth` per calendar month (default 300). They pay commission on **percent** levels only.
+  USDT), at most `extraRunMaxPerMonth` per calendar month (30 on any install: migration 012 lowered it from 300). They pay commission on **percent** levels only.
   Run cycles never expire.
 - **COM-1** Commission is configured per generation as `percent` (of the price) or `fixed` (USDT). Level 1 is the direct
   sponsor. The number of generations is the length of the list.
@@ -245,6 +275,9 @@ shoe tier through the old-account move (LEG-1 to LEG-6); old balances and old wa
   for staff.
 - **SWP-4** The hot wallet signs one thing at a time (withdrawal, gas transfer, treasury move), so two never share a
   nonce. Sweeping never changes a member's balance; balances are the ledger's.
+- **SWP-5** A sweep moves only what was **credited** (the member's unswept deposits, never more than the address
+  holds), never the address's whole balance. Tokens at an address that were never credited stay there for the deposit
+  check (DEP-6) to find, instead of being carried into the hot wallet unseen.
 
 ### 4.7 Old AURA RUN accounts
 
@@ -288,6 +321,9 @@ shoe tier through the old-account move (LEG-1 to LEG-6); old balances and old wa
   Maintenance mode, invite-only sign-up and member suspension are available.
 - **ADM-6** The dashboard reports revenue as memberships + extra runs + withdrawal fees, by source, plus ALLI held,
   deposited, withdrawn, swept and swapped. ALLI withdrawal fees are reported in ALLI, not in USDT revenue.
+- **ADM-7** `members.manage` covers suspending and restoring an account, unlocking or resetting a password (AUTH-9) and
+  applying a sponsor change (ACCT-6). A superadmin can also place every member who has no sponsor under the default
+  sponsor in one step.
 
 ### 4.10 Member site and clients
 
@@ -302,6 +338,29 @@ shoe tier through the old-account move (LEG-1 to LEG-6); old balances and old wa
   "Couldn't load this list. Try again"; an account that cannot load shows "We couldn't load your account" with Try again
   and Sign out. A 401 shows the landing page; maintenance mode shows its own screen.
 
+### 4.11 Transfers between members
+
+Design note: [`docs/design/2026-11-25-internal-transfers.md`](design/2026-11-25-internal-transfers.md).
+
+- **TRF-1** A member may send USDT from their balance, or ALLI held in the app, to another member by `@username` or by
+  the other member's deposit address. It is **instant and final**: one database transaction debits the sender and
+  credits the recipient, with no chain transaction, no fee, no staff review and no reversal. A wrong recipient can only
+  be put right by staff with an audited adjustment.
+- **TRF-2** Transfers are **off** until staff turn on `transfersEnabled`. Each currency has a minimum and a 24-hour
+  limit (`minTransferUsdt`, `dailyTransferUsdt`, `minTransferAlli`, `dailyTransferAlli`).
+- **TRF-3** Refused: the member themselves, a member that does not exist, a suspended recipient, an amount under the
+  minimum or over the limit, and an amount over the sender's balance (which changes nothing). `POST /api/me/transfers`
+  requires an `Idempotency-Key`; a repeat returns the first answer and moves nothing.
+- **TRF-4** The **free-tier rule** of withdrawals applies (WDR-6, ALLI-2): until a member has bought a membership they
+  may send only money they deposited themselves, less what they already withdrew or sent. Without it, free credit
+  farmed on many accounts could be gathered into one paying account.
+- **TRF-5** Both sides get a notice (the recipient also by e-mail), and both histories show `transfer_in` or
+  `transfer_out`. Only the other member's **username** is shown to a member, never their e-mail.
+- **TRF-6** Typing another member's deposit address in the Withdraw screen looks it up first
+  (`GET /api/me/transfers/lookup?address=`, 20 a minute, answers only `{ member, self, suspended, username }`) and offers
+  this transfer instead of refusing it. An on-chain withdrawal to a member's own deposit address is still refused
+  (WDR-3). A paused withdrawal switch does not block a transfer.
+
 ---
 
 ## 5. Configurable numbers (defaults)
@@ -310,19 +369,23 @@ Edited in the back office; versioned and audited (ADM-5). Source: `src/services/
 
 | Setting | Default | Meaning |
 |---|---|---|
+| `maintenanceMode`, `maintenanceMessage` | off, "ALLI APP is being upgraded…" | Closes the member site (the back office and sign-in stay open) |
+| `referralRequired` | off | New accounts need a valid invite link |
+| `defaultSponsor` | empty | Username every sign-up without an invite link is placed under (ACCT-2) |
 | `membershipPrice`, `membershipDays` | 25 USDT, 30 days | Price and length of a membership |
 | `runCyclesPerMembership` | 30 | Used with the shoe tier's `runsPerRenewal` |
 | `commissionLevels` | none until set | Per generation: `percent` or `fixed` |
 | `requireActiveMembership` | on | Sponsors must be active to earn (COM-3) |
 | `rollupCommission` | off | Active uplines take the place of lapsed sponsors (COM-7) |
-| `extraRunPrice`, `extraRunMaxPerMonth`, `extraRunCommission` | 0.8333333, 300, on | Extra run cycles |
+| `extraRunPrice`, `extraRunMaxPerMonth`, `extraRunCommission` | 0.8333333, 30, on | Extra run cycles (migrations 004 and 012 set these; the code's own fallback is 0 and 300) |
 | `signupRunCycles` | 1 | Free run cycles at sign-up |
 | `shoeTiers` | see RUN-3 | Steps and stars per reward, daily star limit, cycles per renewal, active |
 | `goldDirectReferrals` | 5 | Direct referrals needed for Gold |
 | `maxStepsPerMinute` | 0 | 0 = no limit |
 | `starValue`, `alliPriceUsdt`, `swapEnabled`, `swapMinStars` | 1, 0, off, 1 | Star to ALLI swap (closed until priced) |
 | `withdrawalsEnabled`, `minWithdrawal`, `withdrawalFee`, `dailyWithdrawalLimit`, `autoApproveBelow` | off, 10, 0, 1000, 0 | USDT withdrawals |
-| `alliWithdrawalsEnabled` (+ min, fee, limit in ALLI) | off | ALLI withdrawals |
+| `alliWithdrawalsEnabled`, `minAlliWithdrawal`, `alliWithdrawalFee`, `dailyAlliWithdrawalLimit` | off, 1000, 0, 0 (no limit) | ALLI withdrawals, in ALLI |
+| `transfersEnabled`, `minTransferUsdt`, `dailyTransferUsdt`, `minTransferAlli`, `dailyTransferAlli` | off, 1, 500, 100, 5000 | Transfers between members (TRF-2) |
 | `freeTierWithdrawals` | on | Whether non-members may withdraw credit they did not deposit |
 | `hotWalletAlertBnb` | 0.02 | Low-gas alert |
 | `legacyAutoClaim`, `legacyAutoClaimUnverified`, `legacyFreeMembershipDays` | on, on, 30 | Old-account move |
@@ -331,9 +394,10 @@ Edited in the back office; versioned and audited (ADM-5). Source: `src/services/
 
 Environment (`.env`, `.env.payout`): see `.env.example` and the README for `DB_*`, `PUBLIC_URL`, `ADMIN_HOST`,
 `APP_SECRET`, `DEPOSIT_XPUB`, `BSC_RPC_URL`, `BSC_WS_URL`, `CHAIN_ID`, `USDT_ADDRESS`, `ALLI_ADDRESS`,
-`DEPOSIT_CONFIRMATIONS`, `PAYOUT_CONFIRMATIONS`, `PAYOUT_MIN_BNB`, the `SWEEP_*` limits, `TREASURY_CHANGE_DELAY_HOURS`,
-`TREASURY_ALERT_EMAILS`, `SMTP_URL`, `MAIL_FROM`, `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET`, and (treasury worker only)
-`PAYOUT_PRIVATE_KEY` and `DEPOSIT_MNEMONIC`.
+`DEPOSIT_CONFIRMATIONS`, `PAYOUT_CONFIRMATIONS`, `PAYOUT_MIN_BNB`, the `SWEEP_*` limits, the `RECONCILE_*` deposit-check
+settings (DEP-6), `EMAIL_BATCH` and `EMAIL_POLL_MS`, `TREASURY_CHANGE_DELAY_HOURS`, `TREASURY_ALERT_EMAILS`, `SMTP_URL`,
+`MAIL_FROM`, `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET`, and (treasury worker only) `PAYOUT_PRIVATE_KEY` and
+`DEPOSIT_MNEMONIC`. A change to `.env` needs `pm2 restart <process> --update-env`.
 
 ---
 
@@ -345,18 +409,20 @@ Migrations are additive and numbered. The ledgers are append-only: a balance is 
 |---|---|
 | Accounts, sessions | `users` (roles and permissions are columns of it), `login_codes`, `sessions`, `app_sign_in_codes` (001, 006, 007, 019) |
 | USDT ledger, purchases, commission | `ledger_entries`, `balances`, `purchases`, `commissions` (001, 004) |
-| Deposits | `deposits` (001), `alli_deposits` (021), `worker_state` |
+| Deposits | `deposits` (001), `alli_deposits` (021), `worker_state` (001; `value` is TEXT since 026) |
 | Withdrawals | `withdrawals` (002, 018) |
 | Settings and audit | `config_versions` (versioned settings), `audit_log` (003) |
 | Run cycles | `run_cycle_entries` (008), `run_cycle_batches` (011) |
 | Stars, ALLI | `star_entries`, `alli_entries` (009, 021) |
 | Runs | `runs` (010, 012, 013), `users.step_carry` |
 | Old accounts | `legacy_imports`, `legacy_members`, `legacy_commissions`, `legacy_requests`, `legacy_request_messages` (014, 020) |
-| Sponsors | `sponsor_changes` |
+| Sponsors | `sponsor_changes` (014; `manual` since 023), `users.sponsor_source` |
+| Commission roll-up | `commissions.rolled_from_id` (024) |
+| Transfers between members | `transfers` (025) |
 | Sweeps, treasury | `sweeps` (015, 022), `hot_wallet_transfers`, `treasury_challenges`, `treasury_changes` (016) |
 | Notifications | `notifications`, `broadcasts`, `email_outbox` (017) |
 
-Garden v2 migrations start at **023**.
+Garden v2 migrations start at **027**.
 
 ---
 
@@ -386,16 +452,24 @@ Garden v2 migrations start at **023**.
   reason and an audit entry.
 - **SEC-6** Secrets never appear in logs, the repo or chat. The old AURA RUN archive holds personal data and stays out
   of chat and git.
-- **SEC-7 (accepted risk)** In this phase there are **no password rules and no attempt limit**, for members and staff.
-  A weak staff password is a way into the back office (OPEN-5).
+- **SEC-7** Passwords follow AUTH-7 and are locked after five wrong guesses (AUTH-8), for members and staff alike. This
+  closes the accepted risk of the first release (no rules, no limit); see OPEN-5, resolved 27 Nov 2026. A staff
+  password remains a way into the back office, so staff should use long ones.
 
 **Integrity and reliability**
 - **REL-1** The ledger is the record of what each member is owed. Back it up daily; `scripts/deploy.sh` also dumps the
   database before every deploy.
 - **REL-2** Deploys use `scripts/deploy.sh` only (dry run first). It fast-forwards `main`, backs up, installs, migrates,
-  restarts, verifies the new process answers with live settings, and rolls the code back on failure. The database is
-  not rolled back, so migrations must stay additive.
+  restarts the web process, verifies it answers with live settings, and rolls the code back on failure. The database
+  is not rolled back, so migrations must stay additive.
 - **REL-3** Workers survive crashes without double payment (WDR-5, SWP-4).
+- **REL-4** A deploy leaves no worker on older code: it restarts the deposit watcher and the treasury worker whenever
+  either runs code older than the files on disk (anything under `src/`, or the dependencies), checks each one comes back
+  and stays up, waits for the deposit watcher's report and says which tokens it watches, and warns loudly about a worker
+  missing from PM2. `--workers` forces a restart; `--no-workers` skips it. (A watcher left on older code once missed
+  every ALLI deposit.)
+- **REL-5** A deposit the watcher skipped is found and credited by the deposit check (DEP-6), not by luck or by a
+  member complaining.
 
 **Operability**
 - **OPS-1** The back office shows both wallets' BNB, USDT and ALLI, unswept deposits, sweep history, gas spent, the
@@ -416,10 +490,15 @@ Garden v2 migrations start at **023**.
 | DEC-1 | **No self-custody wallet is created for members on the live site.** The sign-up "Your wallet is ready" screen, its recovery phrase and private key, and the token-wallet preview are removed. | Members were given an address only they could control, in a site with no way to use it. Nothing credited tokens sent there; a member who sent ALLI to it without saving the phrase lost it. See Incident 2026-11-24 below. | 24 Nov 2026 |
 | DEC-2 | **USDT is custodial.** Members hold a balance on the server; deposits go to per-member addresses from an xpub; withdrawals come from a hot wallet. | The live AURA RUN system works this way and members expect it. | Nov 2026 |
 | DEC-3 | **ALLI inside the platform is a balance, too.** ALLI deposited to the deposit address and ALLI from stars share one balance and are swept like USDT. | One mental model for members; one custody model. | 24 Nov 2026 |
-| DEC-4 | **Commission is instant and in USDT**, with no roll-up past a lapsed sponsor. | Matches the live AURA RUN rules. | Nov 2026 |
+| DEC-4 | **Commission is instant and in USDT.** By default a lapsed sponsor's share is not passed up; the owner may switch on `rollupCommission` so the next active upline takes their place (COM-7). | Matches the live AURA RUN rules; the roll-up was added at the owner's request. | Nov 2026; roll-up 24 Nov |
 | DEC-5 | **Steps, not GPS, judge a run.** No step limit per minute (0). | The client prefers an easy game; people on treadmills must not be penalised. | Nov 2026 |
 | DEC-6 | **Old AURA RUN balances and wallets do not move.** Team and shoe tier do. | The old vendor held those keys and is gone. | Nov 2026 |
 | DEC-7 | **The web build is the member site until the store apps ship.** | The store release waits for the DUNS number. | Nov 2026 |
+| DEC-8 | **The platform is called ALLI APP.** "ALLI RUN" names only the walking feature. PM2 processes, the database, environment variables, domains and API paths keep their old names. | Owner's rename; renaming technical names would break a running system for no benefit. | 25 Nov 2026 |
+| DEC-9 | **Transfers between members are instant, free and final, and ship switched off.** | A book move needs no chain round trip; an on-chain withdrawal to a member's deposit address would cost gas twice and be re-credited as a deposit. Default-off is the guard until legal sign-off (OPEN-8). | 25 Nov 2026 |
+| DEC-10 | **A sponsor set by hand is final** until someone sets it by hand again. | The default sponsor's placement and old-account moves must not undo a correction made on purpose. | 24 Nov 2026 |
+| DEC-11 | **Passwords have rules and a lock; the e-mailed code is the way back in.** | "1" was accepted as a password and a wrong guess cost nothing. A lock is never the same as losing the account. | 27 Nov 2026 |
+| DEC-12 | **Deposits are verified against the chain, not only read from it.** The deposit check compares balances with credits, and sweeps move only credited funds. | A watcher that only reads new blocks cannot see what it skipped. | 29 Nov 2026 |
 
 ### Incident 2026-11-24: ALLI sent to the sign-up wallet
 
@@ -435,6 +514,21 @@ watcher never looks at that address, and she had not saved the recovery phrase, 
 - **Recovery.** Possible only from the member's recovery phrase or private key, in whole or in part. The platform holds
   no key for that address.
 - **Requirements this created.** WAL-3 to WAL-7, ALLI-3. Open items: OPEN-2 and OPEN-3.
+
+### Incident 2026-11-29: a member's ALLI deposit was never credited
+
+A member sent ALLI to their own deposit address (transaction `0x9afcfcf4…`, about 25 Nov). Nothing appeared in their
+history, and the back office showed the address held more ALLI than had been credited.
+
+- **Probable cause** (not confirmed: the chain cannot be read from the development environment). The watcher reads only
+  blocks newer than the last one it scanned, so a deposit it skips stays skipped. ALLI watching went live on 24 Nov
+  (migration 021). A deploy without `--workers` leaves the previous watcher, which looked only for USDT, running; an ALLI
+  deposit that arrived while it ran was never seen. `scripts/deploy.sh` then only *suggested* restarting the workers, and
+  its list of files the workers load was out of date.
+- **Fix.** Merged 29 Nov 2026: ALLIAPP-Current #88 (DEP-6, SWP-5, REL-4, REL-5, DEC-12, migration 026).
+- **State.** After the deploy, `npm run reconcile-deposits` reported "Checked 261 deposit addresses (USDT and ALLI). No
+  missed deposits." That is consistent with the member having been credited by the watcher's own first check right after
+  the restart, but it was not yet confirmed for this member (OPEN-9).
 
 ---
 
@@ -463,13 +557,20 @@ watcher never looks at that address, and she had not saved the recovery phrase, 
   right for the member in the incident above has been agreed in principle; its amount, source, term and what happens when
   the wallet is recovered are not yet defined, and nothing records it in the system.
 - **OPEN-4** **ALLI price and swap.** `alliPriceUsdt` is 0 and `swapEnabled` is off, so stars cannot be swapped yet.
-- **OPEN-5** **Password rules and attempt limits** before wide launch (SEC-7).
+- **OPEN-5** ~~**Password rules and attempt limits** before wide launch.~~ **Resolved 27 Nov 2026**: AUTH-7 to AUTH-9,
+  SEC-7, DEC-11 (ALLIAPP-Current #83).
 - **OPEN-6** **Run cycles against rewards.** One 200-step reward uses one run cycle (RUN-2), and a membership adds 30
   cycles (RUN-3). As configured, those 30 cycles pay for 30 rewards, which is 6,000 steps in total, not per day. The app
   shows a 6,000-step daily goal. Confirm which is intended; if the goal is per day, the cycles or the step ratio must
   change (see also `alli-app/README.md`, "The economics").
 - **OPEN-7** **Premium-yield exposure** when Garden ships: treasury-funded emission needs a modelled liability first
   (`alli-app/docs/architecture.md` section 4).
+- **OPEN-8** **Transfers between members** ship switched off (TRF-2). Before turning them on: legal and AML sign-off for
+  user-to-user value transfer, and the limits (`minTransferUsdt`, `dailyTransferUsdt`, `minTransferAlli`,
+  `dailyTransferAlli`).
+- **OPEN-9** **Confirm the 29 Nov deposit is credited.** The member's page in the back office should list an ALLI
+  deposit for transaction `0x9afcfcf4…`; or `pm2 logs allirun-deposits --lines 300 --nostream | grep "deposit check"`
+  shows `deposit credited (deposit check)`. If neither, run `npm run credit-deposit -- <hash>` and report the finding here.
 
 ---
 
@@ -483,7 +584,11 @@ watcher never looks at that address, and she had not saved the recovery phrase, 
 | Deposit | Send a small USDT and ALLI amount to a member's deposit address | Credited once, after confirmations, with notices |
 | Membership and commission | Buy a membership under a sponsor | Debit, membership, run cycles and each commission appear together |
 | Withdrawal | Request, approve, let the worker pay | Funds arrive; the amount minus fee; BscScan link e-mailed |
-| Sweep | Wait for the worker | Deposit address emptied into the hot wallet; balances unchanged |
+| Sweep | Wait for the worker | The credited deposit is moved into the hot wallet; balances unchanged |
+| Deposit check | Send ALLI to a deposit address while the watcher is stopped past that block, or run `npm run reconcile-deposits` after a deposit the watcher skipped | Credited once, within one check (10 minutes); an amount no transfer explains shows on the Dashboard and is e-mailed, and is not swept |
+| Deploy | `scripts/deploy.sh` after a change under `src/` | Each stale worker restarted, still up, and the deposit watcher reports it watches USDT and ALLI |
+| Password | Set `1` as a password; enter a wrong one five times | Refused with a reason; then locked 15 minutes, while the e-mailed code still signs in |
+| Transfer | Turn `transfersEnabled` on, send USDT to another member | Debit and credit together, both notified; a repeat with the same `Idempotency-Key` moves nothing |
 | Domain isolation | `curl` `/admin/` on a member host and on `ADMIN_HOST` | 404 and 200 |
 | Before real money | Testnet dry run, then a small real deposit (for example 26 USDT) through sign-up, deposit, membership and commission | As above |
 
@@ -498,7 +603,10 @@ watcher never looks at that address, and she had not saved the recovery phrase, 
 | Deposit address | A member's own address derived from the xpub; the platform holds its key |
 | Hot wallet | The platform's wallet that pays withdrawals and gas; key on the server, read only by the treasury worker |
 | Treasury | The client's own wallet; watch-only here |
-| Sweep | Moving a deposit address's tokens into the hot wallet |
+| Sweep | Moving a deposit address's credited tokens into the hot wallet |
+| Deposit check | The watcher's periodic comparison of every deposit address on the chain with what was credited (DEP-6) |
+| Transfer | An instant, final move of USDT or in-app ALLI between two members (section 4.11) |
+| Change request | A requirement the client asks to change; recorded in the register in section 15 |
 | xpub | Extended public key: derives addresses, cannot spend |
 | Run cycle | A unit spent by a step reward; comes from a membership or is bought or given |
 | Star | The reward unit earned by running; swappable for ALLI |
@@ -511,12 +619,85 @@ watcher never looks at that address, and she had not saved the recovery phrase, 
 
 ## 14. Related documents and change log
 
-- [`README.md`](../README.md): operation, deployment, every endpoint and setting in full.
+- [`README.md`](../README.md): operation, deployment, every endpoint and setting in full, and the SSH cheat sheet.
+- [`docs/HANDOVER.md`](HANDOVER.md): the owner's guide to running the system day to day.
 - [`docs/handoff/live-site.md`](handoff/live-site.md): current state and traps for the next builder.
+- [`docs/design/2026-11-25-internal-transfers.md`](design/2026-11-25-internal-transfers.md): why transfers work as they do.
 - [`docs/garden-design.md`](garden-design.md): Garden v2, the server side.
+- [`docs/GITHUB-ISSUES.md`](GITHUB-ISSUES.md): how issues are logged in both repositories.
 - alli-app: `README.md`, `docs/architecture.md`, `docs/referral-programs.md`, `docs/garden-staking-design.md`,
   `docs/project-spec.md`.
 
 | Date | Change |
 |---|---|
 | 24 Nov 2026 | v1.0. First written specification. Records DEC-1 (no sign-up wallet) and the 2026-11-24 incident |
+| 24 Nov 2026 | Commission roll-up option (COM-7, DEC-4); `npm run rollup-purchase`; `npm run set-sponsor` and the `manual` sponsor source (ACCT-3, DEC-10, migration 023). Commits `ca2e076`, `9e11b96`; #65 |
+| 25 Nov 2026 | Transfers between members (section 4.11, DEC-9, migration 025); the platform is called ALLI APP (DEC-8); the deposit-address lookup. #77, #78, #81 |
+| 25 Nov 2026 | A membership gives the run cycles of Silver (RUN-3); the Dashboard warns when the watcher is not watching ALLI. #76 |
+| 27 Nov 2026 | Password rules and a lock (AUTH-7 to AUTH-9, SEC-7, DEC-11); staff unlock or reset a password and change a member's sponsor (ACCT-6, ADM-7); closes OPEN-5. #83 |
+| 29 Nov 2026 | **v1.1.** The deposit check (DEP-6), sweeps of credited funds only (SWP-5), deploys restart stale workers (REL-4, REL-5, DEC-12), migration 026; the 2026-11-29 incident (OPEN-9). #88 |
+| 29 Nov 2026 | Section 15 (keeping this spec current, change request register), `npm run docs:check`, `docs/HANDOVER.md`; the settings table now lists every setting. This change |
+
+---
+
+## 15. Keeping this specification current
+
+The client changes requirements often. This document stays useful only if changing it is as cheap as changing the code,
+so it follows a few rules, and a machine checks the ones a machine can.
+
+### 15.1 Rules
+
+1. **One change, one pull request, one spec edit.** A pull request that changes what the platform does edits the
+   requirement it affects (or adds one) here and adds a row to the change log (section 14). The pull request template
+   has the checkbox; a reviewer refuses one that skips it.
+2. **A requirement says what is true now**, in a sentence or two that a test or a person can check. History goes in the
+   change log, reasons in decisions (section 9).
+3. **IDs are stable.** Never renumber. A new requirement takes the next free number in its prefix. One that
+   no longer applies stays, starting with **Retired <date>:** and the reason, because commits, tests and reports refer
+   to it. Never reuse a retired ID.
+4. **Settings, permissions, tables and migrations are listed here too**: a setting is a row in section 5, a permission is
+   named in ADM-2, a migration is counted in section 3 and the "start at" note in section 6. `npm run docs:check` fails
+   when code has one of these and this file does not.
+5. **Open questions go to section 11** with an ID until the client answers. The answer becomes a requirement or a
+   decision, and the question is struck through with its date.
+6. **Keep the client's request in their words** in the register (15.3): who asked, when, what.
+
+### 15.2 When the client asks for a change
+
+1. Add a row to the register (15.3), status **Requested**, with the date and the client's wording.
+2. Search this file for the topic and list the requirement IDs it touches in the row.
+3. Edit those requirements, or add new ones, **before** building. Where the wording matters, show it to the client:
+   status **Agreed**.
+4. Build it. Name the requirement ID in a test title where that reads naturally. Status **In progress**, then **Done**
+   with the pull request number.
+5. Add the change log row (section 14). Raise the version line: the minor number for a change, the date, and the pull
+   request the text was written against.
+6. If the change adds a setting, permission, script or migration, `npm run docs:check` says what is still missing.
+
+### 15.3 Change request register
+
+Newest last. Status: Requested, Agreed, In progress, Done, Dropped. "Source" says where the request was recorded; rows
+before this section existed were reconstructed from the pull requests and say so.
+
+| ID | Date | Source | Request | Requirements | Status |
+|---|---|---|---|---|---|
+| CR-001 | 24 Nov 2026 | PR history | A lapsed sponsor's share goes to the next active upline (optional) | COM-7, DEC-4 | Done (`ca2e076`, `9e11b96`) |
+| CR-002 | 24 Nov 2026 | Owner, chat | Change one member's sponsor from the server, and keep it | ACCT-3, ACCT-6, DEC-10 | Done (#65) |
+| CR-003 | 25 Nov 2026 | PR description ("owner request") | Members can send USDT and ALLI to each other; rename the platform ALLI APP | TRF-1 to TRF-6, DEC-8, DEC-9 | Done (#77, #78, #81); switched off until OPEN-8 |
+| CR-004 | 27 Nov 2026 | PR history | Real password rules and a lock; staff can unlock or reset; staff can change a member's sponsor | AUTH-7 to AUTH-9, ACCT-6, ADM-7, DEC-11 | Done (#83) |
+| CR-005 | 29 Nov 2026 | Owner, chat | Every server command in one place in the README | README | Done (#86) |
+| CR-006 | 29 Nov 2026 | Owner, chat | A member's ALLI deposit was not credited: find the cause and make it impossible to repeat | DEP-6, SWP-5, REL-4, REL-5, DEC-12 | Done (#88); confirm OPEN-9 |
+| CR-007 | 29 Nov 2026 | Owner, chat | Bring README, handoff and spec documents up to date, and make the spec easy to update when requirements change | Section 15, `docs/HANDOVER.md` | Done (this change) |
+
+### 15.4 What `npm run docs:check` verifies
+
+It runs with `npm test` and in CI, needs no database, and fails with a list of what to fix when:
+
+- a requirement or decision ID is defined twice, or referred to but never defined;
+- a setting in `SETTING_DEFAULTS` or a permission in `PERMISSIONS` is missing from this file;
+- section 3 does not say migrations run `001` to the highest one, or section 6 does not say Garden starts at the next
+  number, or the handoff's "next migration" note is behind;
+- an `npm run` script is missing from the README;
+- a relative link in a document points at a file that does not exist.
+
+It cannot tell whether a sentence is **true**. That is what rule 1 and the review are for.

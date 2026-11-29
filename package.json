@@ -23,7 +23,8 @@
     "testnet": "node scripts/testnet.js",
     "hot-wallet": "node scripts/hot-wallet.js",
     "set-sponsor": "node scripts/set-sponsor.js",
-    "reconcile-deposits": "node scripts/reconcile-deposits.js"
+    "reconcile-deposits": "node scripts/reconcile-deposits.js",
+    "docs:check": "node scripts/check-docs.js"
   },
   "dependencies": {
     "@fastify/cookie": "^11.1.5",
