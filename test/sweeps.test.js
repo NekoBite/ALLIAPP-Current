@@ -206,6 +206,24 @@ test('ALLI: deposited ALLI is swept to the hot wallet after the USDT, gas first,
   assert.equal((await processNextSweep(t.ctx, c.treasury, c.deposits, opts)).action, 'idle');
 });
 
+test('a sweep moves only what was credited: tokens that were never credited stay at the address for the deposit check', async () => {
+  const c = fakeChain();
+  const m = await depositFor(c, '10');
+  // 15 more USDT arrived that the watcher never credited (a missed deposit).
+  c.chain.usdt.set(m.address, c.chain.usdt.get(m.address) + toUnits('15'));
+  const created = await processNextSweep(t.ctx, c.treasury, c.deposits, opts);
+  assert.equal(created.action, 'created');
+  assert.equal(created.amount, '10', 'the sweep is for the credited 10, not the 25 on the chain');
+  c.chain.bnb.set(m.address, COST * 2n); // has its gas already
+  const r = await processNextSweep(t.ctx, c.treasury, c.deposits, opts);
+  assert.equal(r.action, 'sweep_broadcast');
+  const s = await sweepOf(created.id);
+  assert.equal(c.chain.txs.get(s.sweep_tx_hash).amount, toUnits('10'));
+  c.chain.mine(s.sweep_tx_hash); c.chain.head += 2;
+  assert.equal((await processNextSweep(t.ctx, c.treasury, c.deposits, opts)).action, 'swept');
+  assert.equal(c.chain.usdt.get(m.address), toUnits('15'), 'the uncredited 15 is still at the address, where the check sees it');
+});
+
 test('a deposit address that already has the gas is swept without sending more', async () => {
   const c = fakeChain();
   const m = await depositFor(c, '10');

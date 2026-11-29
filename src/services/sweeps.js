@@ -44,6 +44,22 @@ export async function takeSweepRequest(db) {
 /** The deposits table behind each sweepable token. */
 const DEPOSITS_TABLE = { USDT: 'deposits', ALLI: 'alli_deposits' };
 
+/**
+ * What a sweep may move: the member's credited deposits not swept yet (up to `lastId`), never more than the address
+ * holds. Anything the address holds beyond that was never credited (a deposit the watcher missed): it is left where it
+ * is, so the deposit check (services/reconcile.js) still sees it, finds its transaction and credits it. Sweeping the
+ * whole balance would carry it into the hot wallet and hide it.
+ */
+async function creditedUnswept(db, currency, userId, lastId = null) {
+  const [[r]] = await db.query(
+    `SELECT COALESCE(SUM(amount), 0) AS total FROM ${DEPOSITS_TABLE[currency]}
+      WHERE user_id = ? AND swept_at IS NULL ${lastId ? 'AND id <= ?' : ''}`,
+    lastId ? [userId, lastId] : [userId],
+  );
+  return toUnits(r.total);
+}
+const min = (a, b) => (a < b ? a : b);
+
 /** What a deposit address holds of the sweep's token. */
 const tokenBalance = (chain, currency, address) => (currency === 'ALLI' ? chain.getAlliBalance(address) : chain.getUsdtBalance(address));
 
@@ -158,7 +174,10 @@ async function advanceReady(ctx, s, treasury, chain, o) {
     await db.query("UPDATE sweeps SET status = 'failed' WHERE id = ? AND status = 'ready'", [s.id]);
     return { action: 'failed', id: s.id };
   }
-  const amount = await tokenBalance(chain, s.currency, s.deposit_address);
+  const amount = min(
+    await tokenBalance(chain, s.currency, s.deposit_address),
+    await creditedUnswept(db, s.currency, s.user_id, s.last_deposit_id),
+  );
   if (amount === 0n) {
     await db.query("UPDATE sweeps SET status = 'failed', error = ? WHERE id = ?", [`The deposit address holds no ${s.currency} now`, s.id]);
     return { action: 'failed', id: s.id, error: 'empty' };
@@ -221,7 +240,7 @@ async function startNext(ctx, chain, o) {
   const { db } = ctx;
   const tokens = [['USDT', o.minUsdt]];
   if (typeof chain.getAlliBalance === 'function' && chain.alliAddress !== '') tokens.push(['ALLI', o.minAlli]);
-  for (const [currency, min] of tokens) {
+  for (const [currency, minAmount] of tokens) {
     const table = DEPOSITS_TABLE[currency];
     const [candidates] = await db.query(
       `SELECT d.user_id, MAX(d.id) AS last_id, u.deposit_address
@@ -238,8 +257,11 @@ async function startNext(ctx, chain, o) {
         await setStatus(db, { message: `The deposit seed does not match member #${c.user_id}'s deposit address. Sweeping stopped.` });
         return { action: 'seed_mismatch', userId: c.user_id };
       }
-      const balance = await tokenBalance(chain, currency, c.deposit_address);
-      if (balance < min) continue;
+      const balance = min(
+        await tokenBalance(chain, currency, c.deposit_address),
+        await creditedUnswept(db, currency, c.user_id, c.last_id),
+      );
+      if (balance < minAmount) continue;
       const [res] = await db.query(
         `INSERT INTO sweeps (user_id, currency, deposit_address, to_address, amount, last_deposit_id) VALUES (?, ?, ?, ?, ?, ?)`,
         [c.user_id, currency, c.deposit_address, o.treasuryAddress, fromUnits(balance), c.last_id],
