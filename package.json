@@ -22,7 +22,8 @@
     "test": "node --test --test-concurrency=1 test/*.test.js",
     "testnet": "node scripts/testnet.js",
     "hot-wallet": "node scripts/hot-wallet.js",
-    "set-sponsor": "node scripts/set-sponsor.js"
+    "set-sponsor": "node scripts/set-sponsor.js",
+    "reconcile-deposits": "node scripts/reconcile-deposits.js"
   },
   "dependencies": {
     "@fastify/cookie": "^11.1.5",

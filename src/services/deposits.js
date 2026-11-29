@@ -74,6 +74,8 @@ export async function depositStatus(db, now = Date.now(), { expectAlli = false }
     return { reported: false, warning: 'The deposit watcher has not reported yet. Start allirun-deposits on the server, or deposits are not credited.' };
   }
   const s = JSON.parse(by[STATUS]);
+  const [[rc]] = await db.query("SELECT value FROM worker_state WHERE name = 'deposits.reconcile'");
+  const check = rc ? JSON.parse(rc.value) : null;
   const okAt = s.okAt ? Date.parse(s.okAt) : null;
   const scannedTo = by[CURSOR] != null ? Number(by[CURSOR]) : null;
   const behind = s.head != null && scannedTo != null ? Math.max(0, s.head - s.confirmations - scannedTo) : null;
@@ -89,7 +91,13 @@ export async function depositStatus(db, now = Date.now(), { expectAlli = false }
     // were added (a deploy does not restart it without --workers), or it has no ALLI_ADDRESS.
     warning = 'The deposit watcher is not watching ALLI deposits, so ALLI sent to deposit addresses is not credited. Restart it on the server: pm2 restart allirun-deposits (and check ALLI_ADDRESS is set in .env).';
   }
+  // The deposit check found tokens at deposit addresses that no transfer explains: staff must look (they are not swept).
+  if (!warning && check?.unexplained?.length) {
+    const list = check.unexplained.slice(0, 5).map((x) => `${x.username ? `@${x.username}` : x.email} ${x.difference} ${x.token}`).join(', ');
+    warning = `${check.unexplained.length} deposit address${check.unexplained.length === 1 ? ' holds' : 'es hold'} more than was credited, and no transfer the deposit check could read explains it (${list}${check.unexplained.length > 5 ? ', …' : ''}). They are not swept. Find the transfer on BscScan and credit it with Credit a missed deposit.`;
+  }
   return {
+    reconcile: check ? { at: check.at, checked: check.checked, credited: check.credited?.length ?? 0, unexplained: check.unexplained ?? [] } : null,
     reported: true, tokens: s.tokens ?? null, at: s.at, okAt: s.okAt ?? null, error: s.error ?? null, head: s.head ?? null, scannedTo, behind,
     live: s.live ?? null, warning,
     liveNote: s.live === false ? 'The live deposit feed is disconnected; deposits are credited by the slower backstop check until it reconnects.' : null,

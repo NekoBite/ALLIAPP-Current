@@ -282,6 +282,17 @@ app's Wallet and Wallet › ALLI show one total, with "from stars" and "deposite
   deployed and the workers restarted): Dashboard → **Credit a missed deposit**, permission `deposits.credit`. Paste the
   transaction hash from BscScan; it shows what it would credit, then credits it on confirm, audited with the staff
   member. Same rules as `npm run credit-deposit`: confirmations, deposit addresses only, never twice.
+- **The deposit check** (`src/services/reconcile.js`) catches missed deposits by itself. The watcher only reads blocks
+  newer than the last one it scanned, so a deposit it skipped stayed skipped: ALLI sent while an older watcher that only
+  looked for USDT was still running was never credited. Every `RECONCILE_POLL_MS` (10 minutes) the watcher compares each
+  member's deposit address on the chain (USDT and ALLI, read in batches through Multicall3) with what was credited and
+  not swept yet. Where the chain holds more, it reads that one address's Transfer history from the member's sign-up and
+  credits what is missing, the same way the watcher does: one credit per transaction and log, so nothing is ever
+  credited twice. Anything it still cannot explain is shown on the Dashboard and emailed to superadmins once. Differences
+  under `RECONCILE_MIN_USDT` (0.01) / `RECONCILE_MIN_ALLI` (1) are ignored. Run it now with
+  `npm run reconcile-deposits` (a preview) and `-- --confirm` (credits).
+- **Sweeps move only what was credited** (never the address's whole balance). Tokens at a deposit address that were never
+  credited stay there, where the deposit check finds them, instead of being carried into the hot wallet unseen.
 - **The member's own wallet** (made at sign-up, keys in their browser) is not a deposit address: ALLI sent there stays
   theirs and is never credited. The web server reads its ALLI on chain (`src/lib/chainReader.js`, `BSC_RPC_URL`, cached
   a minute per address) so the member sees it on Wallet and Wallet › ALLI (`GET /api/me/alli-wallet`), with a pointer to
@@ -370,7 +381,8 @@ As on the old AURA RUN system (the client's request), there are **two wallets**:
   `SWEEP_MIN_USDT`:
   1. If the address has too little BNB for the transfer, the hot wallet sends it exactly what the transfer costs plus
      `SWEEP_GAS_BUFFER_PERCENT` (20%), and waits for that to confirm.
-  2. The address sends all its USDT to the hot wallet, signed with its key from the deposit seed (`DEPOSIT_MNEMONIC`).
+  2. The address sends its credited USDT (never more: see "The deposit check") to the hot wallet, signed with its key
+     from the deposit seed (`DEPOSIT_MNEMONIC`).
   3. Once confirmed, the member's deposits are marked swept. Member balances do not change: they are the ledger's.
 - **Never twice, one at a time.** Every transaction is saved before it is broadcast and re-broadcast as is after a
   crash. A transfer that reverts or is dropped is tried again, up to `SWEEP_MAX_ATTEMPTS`, then waits for staff ("Needs
@@ -639,15 +651,18 @@ Commands that change money or members **show what they would do first and change
 | What | Command |
 |---|---|
 | See what a deploy would bring (changes nothing) | `scripts/deploy.sh --dry-run` |
-| Deploy (backup, pull, install, migrate, restart the web process, check, roll back the code on failure) | `scripts/deploy.sh` |
-| Deploy and also restart the deposit watcher and the treasury worker (needed when their code changed: the deploy says so) | `scripts/deploy.sh --workers` |
+| Deploy (backup, pull, install, migrate, restart the web process and every worker running older code, check them all, roll back the code on failure) | `scripts/deploy.sh` |
+| Deploy and restart the workers even if their code did not change | `scripts/deploy.sh --workers` |
+| Deploy without touching the workers (not recommended) | `scripts/deploy.sh --no-workers` |
 | Is everything running? (`allirun-web`, `allirun-deposits`, `allirun-payouts` should be `online`) | `pm2 list` |
 | Last lines of a process's log (add `--err` for errors only) | `pm2 logs allirun-deposits --lines 30 --nostream` |
 | Restart one process | `pm2 restart allirun-web` (or `allirun-deposits`, `allirun-payouts`) |
 | Remember the process list across reboots (after any start or delete) | `pm2 save` |
 | Apply database migrations by hand (a deploy does this) | `npm run migrate` |
 
-Never `git pull` by hand: `scripts/deploy.sh` does it. If a process is missing from `pm2 list`, start it (once):
+Never `git pull` by hand: `scripts/deploy.sh` does it. After a deploy it says, for each worker, whether it was
+restarted and stays up, and which tokens the deposit watcher watches; read its WARNING lines. If a process is missing
+from `pm2 list`, start it (once):
 
 ```bash
 pm2 start src/server.js --name allirun-web
@@ -703,6 +718,8 @@ node --env-file=.env --env-file=.env.payout -e "const e=process.env;console.log(
 |---|---|
 | One deposit, by its transaction hash: preview (says whose deposit address it went to, and the token) | `npm run credit-deposit -- <0x transaction hash>` |
 | …credit it | `npm run credit-deposit -- <0x transaction hash> --confirm` |
+| The deposit check now (every deposit address against what was credited): preview | `npm run reconcile-deposits` |
+| …credit what it finds | `npm run reconcile-deposits -- --confirm` |
 | Every ALLI deposit the watcher missed since a block: preview | `npm run backfill-alli -- --from-block <block>` |
 | …credit them | `npm run backfill-alli -- --from-block <block> --confirm` |
 

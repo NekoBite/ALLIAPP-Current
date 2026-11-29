@@ -10,6 +10,9 @@ import { loadConfig } from '../config.js';
 import { createPool } from '../db.js';
 import { scanDeposits, recordDepositStatus, depositTokenNames } from '../services/deposits.js';
 import { startLiveDeposits } from '../services/liveDeposits.js';
+import { reconcileDeposits, unexplainedEmail } from '../services/reconcile.js';
+import { notifySuperadmins } from '../services/treasury.js';
+import { createMailer } from '../lib/mailer.js';
 
 const cfg = loadConfig();
 if (!cfg.chain.rpcUrl) {
@@ -21,6 +24,9 @@ const db = createPool(cfg.db);
 const provider = new JsonRpcProvider(cfg.chain.rpcUrl, cfg.chain.chainId, { staticNetwork: true });
 const INTERVAL_MS = Number(process.env.DEPOSIT_POLL_MS || 15_000);
 const BACKSTOP_MS = Number(process.env.DEPOSIT_BACKSTOP_POLL_MS || 60_000);
+// The deposit check (services/reconcile.js): every deposit address's balances against what was credited.
+const RECONCILE_MS = Number(process.env.RECONCILE_POLL_MS || 10 * 60_000);
+const mailer = createMailer(cfg.smtp, console, { publicUrl: cfg.publicUrl });
 const log = {
   info: (o, m) => console.log(m ?? o, m ? JSON.stringify(o) : ''),
   warn: (o, m) => console.warn(m ?? o, m ? JSON.stringify(o) : ''),
@@ -34,6 +40,17 @@ const live = cfg.chain.wsUrl
 if (!live) console.log('BSC_WS_URL is not set: deposits are found by polling only (every', INTERVAL_MS / 1000, 's).');
 
 let okAt = null;
+let nextReconcile = Date.now() + 30_000; // the first check soon after start, once a scan has run
+const reconcileMemory = {};
+async function reconcile() {
+  const r = await reconcileDeposits({
+    db, provider, chain: cfg.chain, log, memory: reconcileMemory,
+    alert: (items) => notifySuperadmins({ db, mailer, log: console }, unexplainedEmail(items)),
+  });
+  if (r.credited.length || r.unexplained.length) {
+    console.log(`deposit check: ${r.checked} addresses, credited ${r.credited.length} missed deposit(s), ${r.unexplained.length} not explained`);
+  }
+}
 // What this watcher looks for, reported with every check so the back office can tell when it is running older code.
 const tokens = depositTokenNames(cfg.chain);
 console.log(`deposit watcher started: watching ${tokens.join(' and ')} deposits`);
@@ -45,6 +62,10 @@ async function loop() {
       const r = await scanDeposits({ db, provider, chain: cfg.chain, seen });
       if (r) console.log(`scanned ${r.from}-${r.to}, credited ${r.credited}`);
       okAt = new Date().toISOString();
+      if (RECONCILE_MS > 0 && Date.now() >= nextReconcile) {
+        nextReconcile = Date.now() + RECONCILE_MS;
+        await reconcile().catch((err) => console.error('deposit check failed; will retry', err.shortMessage || err.message));
+      }
     } catch (err) {
       error = String(err?.shortMessage || err?.message || err).slice(0, 300);
       // A provider that refuses eth_getLogs outright gets one clear line, not a stack trace every poll.

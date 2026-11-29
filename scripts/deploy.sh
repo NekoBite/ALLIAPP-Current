@@ -9,7 +9,8 @@
 #
 # Options:
 #   --dry-run       fetch and show the incoming commits, changed files and new migrations. Changes nothing.
-#   --workers       also restart the deposit watcher and the payout worker (see "Workers" below).
+#   --workers       restart the deposit watcher and the payout worker even if their code did not change.
+#   --no-workers    do not restart them, even if their code changed (not recommended: see "Workers" below).
 #   --no-backup     skip the database backup (not recommended).
 #   --force         run the steps even when nothing looks out of date (for example to re-run a migration that failed
 #                   and was fixed by hand).
@@ -38,10 +39,17 @@
 # and a failed one can be half applied. Migrations are written to be additive so the previous code keeps working
 # after them; if a migration itself fails, fix it by hand or restore the backup this script names.
 #
-# Workers: the deposit watcher and the payout worker are NOT restarted unless you pass --workers, because a restart
-# is only needed when the code they load changed. The script tells you when it did. The payout worker saves each
-# signed transaction before broadcasting it, so restarting it between sends is safe.
+# Workers: the deposit watcher and the payout worker are restarted whenever any file under src/ (or the installed
+# dependencies) is newer than the running process, so a deploy can never leave them on older code. (A watcher left on
+# older code once missed every ALLI deposit: it only looked for USDT.) Then the script checks each one comes back up
+# and stays up, that the deposit watcher reports in, and which tokens it watches. A worker missing from PM2 is a loud
+# warning with the command to start it. Restarting is safe: the payout worker saves each signed transaction before
+# broadcasting it, and the deposit watcher credits each deposit once.
 
+# The whole script is one { … } block, so Bash reads all of it before running any of it. A deploy replaces this file
+# (step 3); without the block, Bash would carry on reading the NEW file at the old file's byte offset, part way through
+# a line. (That is also why the deploy that brings a change to this script still runs the old one.)
+{
 set -Eeuo pipefail
 
 BRANCH="${DEPLOY_BRANCH:-main}"
@@ -50,14 +58,15 @@ PM2_DEPOSITS="${PM2_DEPOSITS:-allirun-deposits}"
 PM2_PAYOUTS="${PM2_PAYOUTS:-allirun-payouts}"
 BACKUP_DIR="${BACKUP_DIR:-$HOME/allirun-backups}"
 
-DRY_RUN=0 WORKERS=0 BACKUP=1 FORCE=0
+DRY_RUN=0 WORKERS=auto BACKUP=1 FORCE=0
 for arg in "$@"; do
   case "$arg" in
     --dry-run) DRY_RUN=1 ;;
-    --workers) WORKERS=1 ;;
+    --workers) WORKERS=always ;;
+    --no-workers) WORKERS=never ;;
     --no-backup) BACKUP=0 ;;
     --force) FORCE=1 ;;
-    -h|--help) sed -n '2,/^set -E/p' "$0" | sed '$d' | sed 's/^# \{0,1\}//'; exit 0 ;;
+    -h|--help) sed -n '2,/^# The whole script is one/p' "$0" | sed '$d' | sed 's/^# \{0,1\}//'; exit 0 ;;
     *) echo "Unknown option: $arg (try --help)" >&2; exit 2 ;;
   esac
 done
@@ -101,15 +110,42 @@ BASE_URL="http://127.0.0.1:$APP_PORT"
 
 pm2c describe "$PM2_WEB" >/dev/null 2>&1 || die "no PM2 process named '$PM2_WEB' (set PM2_WEB, or see 'pm2 ls')"
 
-# "<status> <start time in ms>" for the web process, as PM2 reports it. "unknown 0" if PM2's output can't be read.
-web_state() {
+# "<status> <start time in ms> <restart count>" for a PM2 process. "missing 0 0" if PM2 has no such process, "unknown 0 0"
+# if PM2's output can't be read.
+proc_state() {
   pm2c jlist 2>/dev/null | node -e '
     let s = ""; process.stdin.on("data", (d) => { s += d; }).on("end", () => {
       try {
         const p = JSON.parse(s.slice(s.indexOf("["))).find((x) => x.name === process.argv[1]);
-        console.log(p ? `${p.pm2_env.status} ${p.pm2_env.pm_uptime}` : "missing 0");
-      } catch { console.log("unknown 0"); }
-    });' "$PM2_WEB"
+        console.log(p ? `${p.pm2_env.status} ${p.pm2_env.pm_uptime} ${p.pm2_env.restart_time ?? 0}` : "missing 0 0");
+      } catch { console.log("unknown 0 0"); }
+    });' "$1"
+}
+# "<status> <start time in ms>" for the web process.
+web_state() { proc_state "$PM2_WEB" | cut -d' ' -f1,2; }
+
+# True when a file the workers load (src/, the installed dependencies) is newer than <start time in ms>.
+code_newer_than() {
+  local secs=$(( $1 / 1000 + 2 )) # 2 seconds of margin: PM2 and the filesystem round their times differently
+  [ -n "$(find src package-lock.json -type f -newermt "@$secs" -print -quit 2>/dev/null || true)" ]
+}
+
+# What the deposit watcher last reported (src/workers/deposits.js), if it reported after <ms>: "<tokens> | <error>".
+# Prints nothing if it has not reported since.
+deposit_report_since() {
+  node -e '
+    require("dotenv").config({ quiet: true });
+    const mysql = require("mysql2/promise");
+    (async () => {
+      const e = process.env;
+      const c = await mysql.createConnection({ host: e.DB_HOST || "127.0.0.1", port: Number(e.DB_PORT) || 3306, user: e.DB_USER, password: e.DB_PASSWORD || "", database: e.DB_NAME });
+      const [[r]] = await c.query("SELECT value FROM worker_state WHERE name = ?", ["deposits.status"]);
+      await c.end();
+      if (!r) return;
+      const s = JSON.parse(r.value);
+      if (Date.parse(s.at) >= Number(process.argv[1])) console.log(`${(s.tokens || []).join(" and ") || "?"} | ${s.error || ""}`);
+    })().catch(() => {});
+  ' "$1"
 }
 
 # wait_healthy <restart time in ms> <seconds>: true once PM2 reports the web process online, started after the restart,
@@ -185,6 +221,18 @@ if [ "$PREV" = "$NEW" ] && [ "$FORCE" = 0 ]; then
     newer="$(find src public migrations -type f -newermt "@$(( web_started / 1000 + 2 ))" -print -quit 2>/dev/null || true)"
     [ -z "$newer" ] || REASONS+=("files changed after the web process started (for example $newer), so it is running older code")
   fi
+  if [ "$WORKERS" != never ]; then
+    for p in "$PM2_DEPOSITS" "$PM2_PAYOUTS"; do
+      read -r w_status w_started _ < <(proc_state "$p")
+      case "$w_status" in
+        missing) REASONS+=("no PM2 process named '$p'") ;;
+        unknown) ;;
+        online) code_newer_than "$w_started" && REASONS+=("$p is running code older than the files") ;;
+        *) REASONS+=("$p is not online (PM2 says: $w_status)") ;;
+      esac
+    done
+    [ "$WORKERS" = always ] && REASONS+=("--workers: restart the workers")
+  fi
   if [ "${#REASONS[@]}" -eq 0 ]; then
     say "Already up to date. Nothing to deploy (use --force to run the steps anyway)."
     exit 0
@@ -212,15 +260,18 @@ else note "none"; fi
 if grep -qE '^package(-lock)?\.json$' <<<"$CHANGED"; then note "package.json / package-lock.json changed: dependencies will be reinstalled"; fi
 
 NEED_WORKERS=0
+# Any file under src/ may be loaded by a worker (services import each other), and so may the dependencies.
 # (here-string, not a pipe: `grep -q` exits early and a pipe would then fail under pipefail)
-if grep -qE '^src/(workers/|lib/|db\.js|config\.js|services/(deposits|withdrawals|payouts|ledger|treasury|settings|audit)\.js)' <<<"$CHANGED"; then NEED_WORKERS=1; fi
+if grep -qE '^(src/|package(-lock)?\.json$)' <<<"$CHANGED"; then NEED_WORKERS=1; fi
 
 # Code updated by hand: the workers may be running older code too.
 [ "$AUTO_FORCED" = 1 ] && NEED_WORKERS=1
 
 if [ "$DRY_RUN" = 1 ]; then
   say "Dry run: nothing was changed."
-  [ "$NEED_WORKERS" = 1 ] && note "Code the workers load changes, so a real deploy would suggest --workers."
+  if [ "$WORKERS" = never ]; then note "Workers: not restarted (--no-workers)."
+  elif [ "$NEED_WORKERS" = 1 ] || [ "$WORKERS" = always ]; then note "Workers: $PM2_DEPOSITS and $PM2_PAYOUTS would be restarted (their code changes)."
+  else note "Workers: restarted only if they are running code older than the files on disk."; fi
   exit 0
 fi
 
@@ -318,13 +369,70 @@ if [ -n "$ADMIN_HOST" ]; then
 fi
 
 # ---------------------------------------------------------------- workers
-if [ "$WORKERS" = 1 ]; then
-  say "Restarting the workers"
-  for p in "$PM2_DEPOSITS" "$PM2_PAYOUTS"; do
-    if pm2c describe "$p" >/dev/null 2>&1; then pm2c restart "$p" >/dev/null && note "restarted $p"; else warn "no PM2 process named '$p', skipped"; fi
+# Restart each worker that runs code older than the files on disk (or every one with --workers), then check it.
+worker_what() { [ "$1" = "$PM2_DEPOSITS" ] && echo "deposits are not credited" || echo "withdrawals are not paid and deposits are not swept"; }
+worker_start() {
+  [ "$1" = "$PM2_DEPOSITS" ] && echo "pm2 start src/workers/deposits.js --name $1 && pm2 save" \
+    || echo "pm2 start src/workers/payouts.js --name $1 --node-args=\"--env-file=.env.payout\" && pm2 save"
+}
+# wait_worker <name> <restart time in ms>: online, started after the restart, and still up (no crash loop) 8 s later.
+wait_worker() {
+  local name="$1" since="$2" st started restarts i r0=""
+  for ((i = 0; i < 20; i++)); do
+    read -r st started restarts < <(proc_state "$name")
+    if [ "$st" = online ] && [ "$started" -ge "$since" ]; then r0="$restarts"; break; fi
+    sleep 1
   done
-elif [ "$NEED_WORKERS" = 1 ]; then
-  advise "code the workers load changed (src/workers, src/lib, db, config or a shared service) but they were not restarted. When convenient run: pm2 restart $PM2_DEPOSITS $PM2_PAYOUTS   (or deploy with --workers)"
+  [ -n "$r0" ] || return 1
+  sleep 8
+  read -r st started restarts < <(proc_state "$name")
+  [ "$st" = online ] && [ "$restarts" = "$r0" ]
+}
+DEPOSITS_RESTARTED_AT=""
+say "Workers"
+for p in "$PM2_DEPOSITS" "$PM2_PAYOUTS"; do
+  read -r w_status w_started _ < <(proc_state "$p")
+  if [ "$w_status" = missing ]; then
+    warn "no PM2 process named '$p': $(worker_what "$p"). Start it once: $(worker_start "$p")"
+    continue
+  fi
+  if [ "$w_status" = unknown ]; then warn "could not read PM2's status for '$p'; restart it by hand if its code changed: pm2 restart $p"; continue; fi
+  stale=0
+  [ "$WORKERS" = always ] && stale=1
+  [ "$w_status" != online ] && stale=1
+  code_newer_than "$w_started" && stale=1
+  if [ "$stale" = 0 ]; then note "$p is up and runs the current code"; continue; fi
+  if [ "$WORKERS" = never ]; then
+    advise "$p runs older code (or is not online) and was not restarted (--no-workers). Restart it soon: pm2 restart $p"
+    continue
+  fi
+  since=$(( $(date +%s) * 1000 ))
+  pm2c restart "$p" >/dev/null || { warn "pm2 could not restart '$p': $(worker_what "$p"). Look at: pm2 logs $p --err --lines 30"; continue; }
+  if wait_worker "$p" "$since"; then
+    note "restarted $p: online and staying up"
+    [ "$p" = "$PM2_DEPOSITS" ] && DEPOSITS_RESTARTED_AT="$since"
+  else
+    pm2c logs "$p" --err --lines 15 --nostream 2>&1 | sed 's/^/    | /' >&2 || true
+    warn "$p did not stay up after the restart: $(worker_what "$p"). Its last errors are above (pm2 logs $p --err --lines 30)."
+  fi
+done
+pm2c save >/dev/null 2>&1 || true
+
+# The deposit watcher writes a report after each check: wait for one, and say what it watches.
+if [ -n "$DEPOSITS_RESTARTED_AT" ]; then
+  report=""
+  for ((i = 0; i < 45; i++)); do report="$(deposit_report_since "$DEPOSITS_RESTARTED_AT")"; [ -n "$report" ] && break; sleep 1; done
+  if [ -z "$report" ]; then
+    warn "$PM2_DEPOSITS has not reported a check within 45 seconds. Look at: pm2 logs $PM2_DEPOSITS --lines 30"
+  else
+    tokens="${report%% | *}"; err="${report#* | }"
+    note "$PM2_DEPOSITS reports: watching $tokens deposits"
+    [ -n "$err" ] && warn "$PM2_DEPOSITS reports an error: $err"
+    alli="$(node --input-type=module -e "import { loadConfig } from './src/config.js'; process.stdout.write(loadConfig().chain.alliAddress || '')" 2>/dev/null || true)"
+    if [ -n "$alli" ] && [[ "$tokens" != *ALLI* ]]; then
+      warn "$PM2_DEPOSITS does not watch ALLI deposits. Check ALLI_ADDRESS in .env, then: pm2 restart $PM2_DEPOSITS"
+    fi
+  fi
 fi
 
 say "Deployed $(git log -1 --format='%h %s')"
@@ -333,3 +441,4 @@ else note "previous version was ${PREV:0:7}. To go back by hand: git reset --har
 [ -n "$BACKUP_FILE" ] && note "database backup: $BACKUP_FILE"
 [ "$WARNINGS" -gt 0 ] && note "finished with $WARNINGS warning(s), see above"
 exit 0
+}
