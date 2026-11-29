@@ -13,6 +13,9 @@ Admin settings are versioned and audited. The treasury address is protected.
 **Specification:** what the platform must do, as numbered requirements, decisions and open questions, is in
 [`docs/project-spec.md`](docs/project-spec.md). This README is how it works and how to run it.
 
+**Running the live site:** every command you type on the server over SSH is in one place,
+[Server commands (SSH cheat sheet)](#server-commands-ssh-cheat-sheet).
+
 ## What works today
 
 | Area | Status |
@@ -617,6 +620,126 @@ and ledger (the report says how much commission they earned from removed members
 It refuses, unless `--force`, while a member to be removed still holds USDT or ALLI, has a withdrawal in flight or a
 deposit never swept, and lists them: removing them strands that money. Deposit addresses come from the user id, which
 is never reused, so a removed member's address is never handed to someone else.
+
+## Server commands (SSH cheat sheet)
+
+Every command you run by hand on the live server. Sign in and go to the app folder first; everything below runs from
+there:
+
+```bash
+ssh root@<server IP>
+cd /home/allirun.allicoin.io/app
+```
+
+Commands that change money or members **show what they would do first and change nothing** until you add `--confirm` or
+`--yes`. Run the preview, read it, then run it again with the flag. `<…>` is a placeholder: replace it, brackets and all.
+
+### Deploying and the three processes
+
+| What | Command |
+|---|---|
+| See what a deploy would bring (changes nothing) | `scripts/deploy.sh --dry-run` |
+| Deploy (backup, pull, install, migrate, restart the web process, check, roll back the code on failure) | `scripts/deploy.sh` |
+| Deploy and also restart the deposit watcher and the treasury worker (needed when their code changed: the deploy says so) | `scripts/deploy.sh --workers` |
+| Is everything running? (`allirun-web`, `allirun-deposits`, `allirun-payouts` should be `online`) | `pm2 list` |
+| Last lines of a process's log (add `--err` for errors only) | `pm2 logs allirun-deposits --lines 30 --nostream` |
+| Restart one process | `pm2 restart allirun-web` (or `allirun-deposits`, `allirun-payouts`) |
+| Remember the process list across reboots (after any start or delete) | `pm2 save` |
+| Apply database migrations by hand (a deploy does this) | `npm run migrate` |
+
+Never `git pull` by hand: `scripts/deploy.sh` does it. If a process is missing from `pm2 list`, start it (once):
+
+```bash
+pm2 start src/server.js --name allirun-web
+```
+```bash
+pm2 start src/workers/deposits.js --name allirun-deposits
+```
+```bash
+pm2 start src/workers/payouts.js --name allirun-payouts --node-args="--env-file=.env.payout"
+```
+```bash
+pm2 save
+```
+
+A process that keeps restarting (`errored`, a high `↺`) says why in `pm2 logs <name> --err --lines 20 --nostream`. The
+usual cause is a missing setting in `.env` (`BSC_RPC_URL`) or `.env.payout` (`PAYOUT_PRIVATE_KEY`).
+
+### Staff, sponsors and members
+
+| What | Command |
+|---|---|
+| Make someone a superadmin (they must have signed in once) | `npm run make-superadmin -- <email>` |
+| Set the default sponsor (sign-ups without an invite link) | `npm run set-default-sponsor -- <username>` |
+| …and place everyone who has no sponsor under them | `npm run set-default-sponsor -- <username> --place-existing` |
+| Who the default sponsor is, and how many have no sponsor | `npm run set-default-sponsor -- --show` |
+| Change one member's sponsor: preview | `npm run set-sponsor -- <member> <new sponsor>` |
+| …do it | `npm run set-sponsor -- <member> <new sponsor> --reason "<why>" --yes` |
+| Correct a past purchase's commission (roll up past a lapsed sponsor): find the purchase | `npm run rollup-purchase -- --buyer <username>` |
+| …preview | `npm run rollup-purchase -- --purchase <id>` |
+| …do it | `npm run rollup-purchase -- --purchase <id> --confirm` |
+
+A member or sponsor is a username (with or without `@`) or an email. See **Changing one member's sponsor**.
+
+### Wallets: the hot wallet and the treasury
+
+| What | Command |
+|---|---|
+| Make the hot wallet (its key goes into `.env.payout`, never shown; prints the address to send BNB to) | `npm run hot-wallet -- new` |
+| The hot wallet's address | `npm run hot-wallet -- address` |
+| Set the treasury the first time (the client's own wallet, address only; or System Wallet & Gas in the back office) | `npm run set-initial-treasury -- <0x address>` |
+
+After `hot-wallet -- new`: back up `.env.payout` offline, send the address about 0.1 BNB, then
+`pm2 restart allirun-payouts`. Later treasury changes are made in the back office (a signature from the new wallet and
+a 24 h wait). To check the settings the workers need, without printing any secret:
+
+```bash
+node --env-file=.env --env-file=.env.payout -e "const e=process.env;console.log('BSC_RPC_URL:',e.BSC_RPC_URL?'set':'MISSING');console.log('PAYOUT_PRIVATE_KEY:',/^0x[0-9a-fA-F]{64}$/.test(e.PAYOUT_PRIVATE_KEY||'')?'a real key':'MISSING or not a key');console.log('DEPOSIT_MNEMONIC:',e.DEPOSIT_MNEMONIC?'set (sweeping on)':'not set (sweeping off)')"
+```
+
+### Deposits a member says did not arrive
+
+| What | Command |
+|---|---|
+| One deposit, by its transaction hash: preview (says whose deposit address it went to, and the token) | `npm run credit-deposit -- <0x transaction hash>` |
+| …credit it | `npm run credit-deposit -- <0x transaction hash> --confirm` |
+| Every ALLI deposit the watcher missed since a block: preview | `npm run backfill-alli -- --from-block <block>` |
+| …credit them | `npm run backfill-alli -- --from-block <block> --confirm` |
+
+The same single-deposit credit is in the back office: **Dashboard → Credit a missed deposit**. Both are safe to run twice
+and while the watcher runs: a deposit is credited once. To turn a date into a block number (replace the date):
+
+```bash
+node --env-file=.env -e "import('ethers').then(async({JsonRpcProvider})=>{const p=new JsonRpcProvider(process.env.BSC_RPC_URL);const t=Date.parse(process.argv[1])/1000;let lo=0,hi=await p.getBlockNumber();while(lo<hi){const m=Math.floor((lo+hi)/2);const b=await p.getBlock(m);if(b.timestamp<t)lo=m+1;else hi=m;}console.log('block',lo)})" 2026-11-24
+```
+
+To make the watcher re-scan everything (USDT and ALLI) from a block, put `DEPOSIT_START_BLOCK=<block>` in `.env`, clear
+its position, and restart it. Nothing is credited twice.
+
+```bash
+node --input-type=module -e "import {loadConfig} from './src/config.js'; import {createPool} from './src/db.js'; const db=createPool(loadConfig().db); await db.query(\"DELETE FROM worker_state WHERE name='deposits.last_block'\"); console.log('scan position cleared'); await db.end();"
+```
+```bash
+pm2 restart allirun-deposits --update-env && pm2 save
+```
+
+### Database backup
+
+`scripts/deploy.sh` backs the database up before every deploy. For one by hand (it asks for the database password from
+`.env`):
+
+```bash
+mysqldump -u <DB_USER> -p --single-transaction <DB_NAME> | gzip > ~/allirun-$(date +%F-%H%M).sql.gz
+```
+
+### Before launch only (deletes members)
+
+| What | Command |
+|---|---|
+| Delete every member account except the ones kept: preview | `npm run reset-for-launch -- --keep <email> --keep <email>` |
+| …do it (back up first) | `npm run reset-for-launch -- --keep <email> --keep <email> --confirm` |
+
+See **Clearing member accounts before launch**. The testnet copy of the site has its own commands: **Testnet dry run**.
 
 ## Deploying on the allicoin.io server (CyberPanel)
 
