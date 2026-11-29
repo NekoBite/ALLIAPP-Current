@@ -22,8 +22,8 @@ Verified 2026-11-29 against the live GitHub API (`gh` 2.96, account `NekoBite`).
 | `NekoBite/alli-app` | Expo/React Native client + reference Postgres backend; source of the web build | `main` |
 
 Both are private, Issues and Projects are enabled.
-Issue numbers are shared with pull requests: at the time of writing the next numbers were
-`#85` (server) and `#74` (client).
+Issue numbers are shared with pull requests; let GitHub allocate the next one.
+The demo issues took `#84` and `#73`, and this guide took `#85`.
 
 ## 2. Creating an issue also puts it on the board
 
@@ -64,10 +64,10 @@ Avoid two untethered copies of the same text; the link is what makes the pair au
 
 ## 5. Oscar's access
 
-- Write invitations for `oscaro-o` were sent to both repos on 2026-11-29 and were pending at the time of writing.
-- Until he accepts, assignment does not stick: `gh issue edit --add-assignee oscaro-o` exits 0 but
-  `assignees` stays empty (tested on #84).
-- After acceptance:
+- Write invitations for `oscaro-o` were sent to both repos on 2026-11-29 and accepted the same day.
+- If an assignment silently fails, the assignee may not have accepted the repo invitation:
+  `gh issue edit --add-assignee oscaro-o` can exit 0 while `assignees` stays empty (observed before acceptance).
+- Assign with:
 
   ```bash
   gh issue edit <n> -R NekoBite/ALLIAPP-Current --add-assignee oscaro-o
