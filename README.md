@@ -16,11 +16,24 @@ Admin settings are versioned and audited. The treasury address is protected.
 **Running the live site:** every command you type on the server over SSH is in one place,
 [Server commands (SSH cheat sheet)](#server-commands-ssh-cheat-sheet).
 
+## Documentation
+
+| For | File |
+|---|---|
+| The owner: what exists, daily checks, what to do when something breaks | [`docs/HANDOVER.md`](docs/HANDOVER.md) |
+| What the system must do, with stable requirement IDs, decisions, open questions and the **change request register** (update it when the client changes a requirement: spec section 15) | [`docs/project-spec.md`](docs/project-spec.md) |
+| A developer taking over: map of the code, invariants, traps | [`docs/handoff/live-site.md`](docs/handoff/live-site.md) |
+| Issues to file in each repository | [`docs/GITHUB-ISSUES.md`](docs/GITHUB-ISSUES.md) |
+
+Documentation is part of the change: a pull request that changes behaviour changes the spec row, the README and the
+handoff in the same pull request. `npm run docs:check` (also run by `npm test`) fails when requirement IDs are duplicated
+or undefined, a link is broken, the migration number is out of date, or a script or setting is not documented.
+
 ## What works today
 
 | Area | Status |
 |---|---|
-| Onboarding and sign-in (design: Figma "01 Onboarding & Sign In"). One email field decides the road: a member with a password goes to the password screen, everyone else is emailed a 6-digit code (six boxes, paste fills all six, "Resend in 0:42" countdown). After a code: choose a password (**Skip** allowed; it is offered again at the next code sign-in, and can be set in Profile), then a username. **No wallet is made at sign-up** (see **No wallet at sign-up**). "Forget Password?" emails a code and then asks for a new password. No password rules and no limit on wrong passwords in this phase. **Continue with Google** (see below). Member profile page (account details, change password) | Done |
+| Onboarding and sign-in (design: Figma "01 Onboarding & Sign In"). One email field decides the road: a member with a password goes to the password screen, everyone else is emailed a 6-digit code (six boxes, paste fills all six, "Resend in 0:42" countdown). After a code: choose a password (**Skip** allowed; it is offered again at the next code sign-in, and can be set in Profile), then a username. **No wallet is made at sign-up** (see **No wallet at sign-up**). "Forget Password?" emails a code and then asks for a new password. Passwords need 8 to 128 characters with a letter and a number, and not a common or repeated one; five wrong passwords lock password sign-in on that account for 15 minutes (the emailed code still works; staff can unlock or reset). **Continue with Google** (see below). Member profile page (account details, change password) | Done |
 | Referral links `/r/<username>`; sponsor set at sign-up. **No invite link: the default sponsor** (Settings → Default sponsor, e.g. Khomsan) | Done |
 | Team tree for members: `GET /api/me/downline` gives each member an opaque `key` and the `parent` key of the member they joined under (`null` = under you), for the app's genealogy chart. No internal ids or emails | Done |
 | Usernames: self-chosen, unique ignoring case, set once | Done |
@@ -45,6 +58,10 @@ Admin settings are versioned and audited. The treasury address is protected.
 | Step rewards: 1 star per 200 steps (per shoe tier), one run cycle per reward, leftover steps saved, auto-stop when cycles or the daily star limit run out (see **Runs and step rewards**) | Done |
 | Alli stars: earned by runs, changed by staff with the `members.stars` permission, swapped for ALLI held in ALLI APP at a staff-set rate (see **Alli stars and the ALLI swap**) | Done |
 | ALLI withdrawals: ALLI held in ALLI APP sent to members' wallets as the ALLI token, after staff review (see **Withdrawals**) | Done |
+| **Deposit check**: every 10 minutes the deposit worker compares each deposit address on the chain with what was credited and credits anything the watcher missed; sweeps move only credited amounts (see **ALLI deposits**) | Done |
+| **Transfers between members** (instant, final, free; off until staff turn it on) | Done, off |
+| Password rules, a 15-minute lock after five wrong passwords, staff unlock and reset; staff can change a member's sponsor | Done |
+| **Documentation kept in step with the code**: `npm run docs:check` (see **Documentation**) | Done |
 | **Buying NFT shoes, Gold position, quests, tournaments, the Garden** | **Not built** |
 | **Old AURA RUN accounts**: archive read from the old admin panel (browser-console script), imported in the back office; members move their own (same email) or ask staff (made-up email); staff talk to them, check who they are and move the old account: shoe, sponsor and team; old ALLI and USDT balances do not move (see **Old AURA RUN accounts**) | Done |
 
@@ -308,6 +325,14 @@ app's Wallet and Wallet › ALLI show one total, with "from stars" and "deposite
   on chain (with a warning when it is more than was credited: a missed deposit); and the ALLI history with each
   transaction. Withdrawals show their currency.
 
+## Transfers between members
+
+Members can send USDT or ALLI to each other by username (`GET /api/me/transfers/lookup`, `POST /api/me/transfers`,
+history in `GET /api/me/transfers`). It is a book entry: instant, final, free, and nothing moves on the chain. It is
+**off** until staff turn on **Settings → Transfers between members** (`transfersEnabled`); decide that with legal advice
+first. A free-tier member's rules and the limits are in the spec (section 4.11, `TRF-1` to `TRF-6`) and the design note
+`docs/design/2026-11-25-internal-transfers.md`.
+
 ## Withdrawals
 
 ```
@@ -517,9 +542,7 @@ The back office runs at **`https://admin.allicoin.io/`**, served by the same app
   Session cookies are per domain, so a member session never carries into the back office.
 - **Sign-in:** staff sign in with an email and a password, or with an emailed 6-digit code (the same screens as
   the member site: email first, then password or code). After a code, staff are offered a password (**Skip** is
-  allowed) and are asked again at the next code sign-in. There is no two-factor step, and in this phase there are
-  **no password rules and no attempt limit**, so **a weak staff password is a way into the back office**: use a long
-  one. Safeguards that do apply: setting or changing a staff password (even the first) needs an emailed code from
+  allowed) and are asked again at the next code sign-in. There is no two-factor step. Staff passwords follow the same rules as members' (8 to 128 characters, a letter and a number, not a common one) and the same 15-minute lock after five wrong tries, but **a weak staff password is still a way into the back office**: use a long one. Safeguards that do apply: setting or changing a staff password (even the first) needs an emailed code from
   the last 15 minutes, so a stolen session cookie cannot add one; every staff sign-in, by code or password, is
   recorded in the audit log (`staff.signin`); and sessions are per domain, so a member-site session never opens the
   back office. The back office sets passwords through `PUT /api/auth/password`, because that host serves only
@@ -568,6 +591,14 @@ Admin API (`/api/admin/*`, cookie session):
 | `GET /members?q=&status=&from=&to=&page=`, `GET /members/:id` | members.view | Member search and detail (ledger, upline, downline) |
 | `POST /members/:id/suspend` `{reason}`, `/restore` | members.manage | Suspend or restore an account |
 | `POST /members/:id/adjust` `{amount, reason}` | superadmin | Manual balance correction through the ledger |
+| `POST /deposits/credit-tx` `{txHash}` | deposits.credit | Credit one missed deposit by transaction hash (preview first) |
+| `POST /members/:id/password-unlock`, `/password-reset` | members.manage | Lift a password lock; make the member sign in with an emailed code and choose a new password |
+| `POST /members/:id/sponsor` `{sponsor, preview, reason}`, `GET /sponsor`, `POST /sponsor/place-unsponsored` | members.view to preview, members.manage to apply, superadmin to place | Change a member's sponsor with their team; overview and placing members who have none |
+| `POST /members/:id/run-cycles`, `/stars`, `/shoe-tier`, `GET /members/:id/team` | members.run_cycles, members.stars, members.manage, members.view | Manual run cycles and stars, shoe tier, team by generation |
+| `POST /run-cycles/bulk` | members.run_cycles | Add run cycles to many members |
+| `POST /sweeps/run` | superadmin | Sweep credited deposits now |
+| `POST /treasury/initial` | superadmin | Set the first treasury address |
+| `GET/POST /legacy/*` (`import`, `archive`, `requests`, `requests/:id/{messages,approve,ask-details,reject}`, `requests/approve-certain`, `preview`, `apply`, `sponsor-repairs`) | legacy permission | Old AURA RUN accounts (see **Old AURA RUN accounts**) |
 | `GET /commissions?generation=&from=&to=&q=` | finance.view | Commission history |
 | `GET/PUT /settings`, `GET /settings/history` | commission.edit / settings.edit | Changing commission keys needs `commission.edit`, others need `settings.edit` |
 | `GET /wallet`, `GET /treasury` | wallet.view | Hot wallet and treasury balances, queue, moves, sweeps, unswept deposits |
@@ -580,6 +611,13 @@ Admin API (`/api/admin/*`, cookie session):
 | `GET /withdrawals?status=pending_review` | withdrawals.process or finance.view | Review queue, with each user's deposit and commission totals |
 | `POST /withdrawals/approve` `{ids}` | withdrawals.process | Approve |
 | `POST /withdrawals/:id/reject` `{reason}` | withdrawals.process | Reject and refund; the user sees the reason |
+
+Member API (`/api/me/*`, cookie session), beyond the ones described in their sections: `PUT /username`, `PUT /password`,
+`POST /membership`, `POST /extra-runs`, `GET /transactions`, `GET /withdrawals`, `POST /withdrawals/:id/cancel`,
+`GET /transfers`, `GET /transfers/lookup`, `POST /transfers` (members to members, see **Transfers between members**),
+`GET /notifications`, `POST /notifications/read`, `PUT /notifications/email`, `GET /legacy`, `POST /legacy/claim`,
+`/legacy/requests`, `/legacy/requests/:id/messages`, `/legacy/dismiss`, `/legacy/read`. Sign-in: `/api/auth/start`,
+`/request-code`, `/verify`, `/login`, `/logout`, `/google`, `/app/exchange`.
 
 Settings shape (`PUT /settings` with `{ "config": …, "note": "…" }`):
 
@@ -601,7 +639,7 @@ Settings shape (`PUT /settings` with `{ "config": …, "note": "…" }`):
   "dailyWithdrawalLimit": "1000",
   "autoApproveBelow": "0",
   "extraRunPrice": "0.8333333",
-  "extraRunMaxPerMonth": 300,
+  "extraRunMaxPerMonth": 30,
   "extraRunCommission": true
 }
 ```
@@ -739,6 +777,12 @@ node --input-type=module -e "import {loadConfig} from './src/config.js'; import 
 ```bash
 pm2 restart allirun-deposits --update-env && pm2 save
 ```
+
+### Documentation
+
+| What | Command |
+|---|---|
+| Check that the docs agree with the code (requirement IDs, links, migration numbers, scripts, settings) | `npm run docs:check` |
 
 ### Database backup
 

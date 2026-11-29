@@ -1,27 +1,30 @@
 # Handoff — the live ALLI APP site (server side), for whoever builds the next feature
 
-_Verified 2026-11-22 on `main` @ `9c300f7`: `npm test` 188 passed (MariaDB), and CI is green. The owner merged
-and deployed everything through #45 (ALLI withdrawals plus a fresh `web/` built from alli-app `d745bfc`).
-Member accounts were cleared for launch with `npm run reset-for-launch`. Google sign-in is configured on the
-server._
+_Verified 2026-11-29 on `main` @ `4e29acf` (the merge of #88): `npm test` 268 passed against MariaDB, CI green, and
+`npm run docs:check` clean. The owner merges and deploys every pull request through #88 with `scripts/deploy.sh`._
 
-_The next assignment is **native app downloads** (Android APK from alliapp.io; iPhone via TestFlight or the App
-Store). Read `alli-app/docs/handoff/native-apps.md` first. The server part, which comes first, is native sessions
-(a bearer token next to the cookie) and a one-time-code handoff for Google sign-in._
+_**What to read first:** this file, then [`docs/project-spec.md`](../project-spec.md) (what the platform must do, with
+numbered requirements and the register of client change requests) and [`docs/HANDOVER.md`](../HANDOVER.md) (running it
+day to day). The README has the SSH cheat sheet._
 
-_**Garden v2** is still designed but not started: `alli-app/docs/handoff/garden.md`, then
-`docs/garden-design.md` here. Its migrations must now start at **023** (018 is ALLI withdrawals, 019 the native app's Google sign-in codes, 020 the unverified same-email setting, 021 ALLI deposits, 022 ALLI sweeps)._
+_**The next assignments** are both waiting on the owner: **native app downloads** (Android APK from alliapp.io, iPhone
+via TestFlight or the store; read `alli-app/docs/handoff/native-apps.md`; native sessions are already built) and
+**Garden v2** (designed, not started: `alli-app/docs/handoff/garden.md`, then `docs/garden-design.md`). The next free
+migration is **027**._
 
-_Updated 2026-11-24: **ALLI deposits** (migration 021). The ALLI token sent to a member's deposit address is credited to
-`users.alli_balance` next to ALLI from stars; README, "ALLI deposits". Then **ALLI sweeping** (migration 022), the
-back office ALLI report (Dashboard, Members, member page), **Credit a missed deposit** (`deposits.credit`), and the
-member's own-wallet ALLI read on chain by the web server (`src/lib/chainReader.js`). Garden v2 migrations start at
-**023**._
+### What changed since the last full verification (22 Nov)
 
-_Updated 2026-11-23 on `main` @ `6ab83f6` (`npm test` 203 passed): deposits run on NodeReal with live WebSocket
-deposits (#49–#52). See "The blockchain connection (RPC)" under Decisions, and the RPC trap._
+- **24 Nov:** ALLI deposits (021), ALLI sweeping (022), the back-office ALLI report, **Credit a missed deposit**
+  (`deposits.credit`), the member's own-wallet ALLI read on chain; commission roll-up (024); `npm run set-sponsor`
+  (023, the `manual` sponsor source).
+- **25 Nov:** transfers between members (025; `transfersEnabled` ships off); the platform is called **ALLI APP**
+  (technical names unchanged); a membership gives Silver's 30 run cycles.
+- **27 Nov:** password rules and a five-guess lock, staff unlock or reset a password, staff change a member's sponsor
+  from the back office.
+- **29 Nov:** **the deposit check**, sweeps that move only credited funds, and deploys that restart stale workers
+  (026). See "Deposits are never left uncredited" under Decisions and the 2026-11-29 incident in the spec.
 
-_This file is about how this repo works._
+_Earlier notes (RPC and live deposits, 23 Nov) are under "Decisions already made"._
 
 ## Orientation
 
@@ -45,6 +48,9 @@ _This file is about how this repo works._
 - Swap stars for ALLI held in-app, and withdraw it as the ALLI token (Settings → Withdrawals, off by default;
   always reviewed).
 - Deposit the ALLI token to their deposit address (the same one as USDT); it joins the same ALLI balance.
+- Send USDT or in-app ALLI to another member instantly (`transfersEnabled`, off until the owner turns it on).
+- Sign in with a password that has rules and a lock (8+ characters, a letter and a number; five wrong guesses lock
+  password sign-in for 15 minutes, the emailed code still works).
 - Sign in with Google (`GOOGLE_CLIENT_ID` and `GOOGLE_CLIENT_SECRET` in `.env`).
 - Old AURA RUN accounts: archive import, moves with sponsor and team (balances never move), a Silver/Gold free
   month on move (`legacyFreeMembershipDays`), and old-team stand-ins in the member's downline (`oldTeam`).
@@ -95,14 +101,25 @@ npm run make-superadmin -- you@example.com
   - It is also the template for planting Cherries and paying Garden commission.
 - **`src/services/ledger.js`:** `post()`, the only way USDT moves. Use bigint units from
   `src/lib/money.js`.
-- **`migrations/`:** numbered SQL files, applied once in order. The next one is **023** (021 is ALLI deposits, 022 ALLI sweeps) (019 is `app_sign_in_codes`, the native app's Google handoff) (014 is old AURA RUN
-  accounts and the default sponsor, 015 is sweeps, 016 the hot wallet, 017 notifications; Garden v2's plan below said
-  014–016, so shift it to 018–020).
+- **`migrations/`:** numbered SQL files, applied once in order. The next one is **027**. Recent ones: 019 the native
+  app's Google sign-in codes, 020 the unverified same-email setting, 021 ALLI deposits, 022 ALLI sweeps, 023 the `manual`
+  sponsor source, 024 commission roll-up, 025 transfers, 026 `worker_state.value` as TEXT. (014 is old AURA RUN accounts
+  and the default sponsor, 015 sweeps, 016 the hot wallet, 017 notifications.) Garden v2's plan below said 014–016, so
+  shift it to 027 and up.
 - **`src/services/sweeps.js` + `src/workers/payouts.js`:** the treasury is the gas tank. The treasury worker pays
   withdrawals and sweeps deposits; it is the only process with the treasury key and the deposit seed. README,
   "The treasury and sweeping".
 - **`src/services/legacy.js` / `src/services/sponsor.js`:** old AURA RUN accounts (archive import, members' requests,
-  moving an old account) and the default sponsor. README, "Old AURA RUN accounts" and "Default sponsor".
+  moving an old account), the default sponsor, and `changeSponsor()` (one member, by hand: the back office and
+  `npm run set-sponsor`). README, "Old AURA RUN accounts" and "Default sponsor".
+- **`src/services/transfers.js`:** member-to-member transfers, one `READ COMMITTED` transaction with both member rows
+  locked. Design: `docs/design/2026-11-25-internal-transfers.md`.
+- **`src/services/reconcile.js` + `src/workers/deposits.js`:** the deposit check (below). `src/services/deposits.js`
+  and `liveDeposits.js` are the watcher and the live feed it backs up.
+- **`src/lib/password.js` + `src/services/auth.js`:** `passwordProblem()` (the rules), scrypt hashing, and the lock
+  (`MAX_PASSWORD_ATTEMPTS`, `PASSWORD_LOCK_MINUTES`).
+- **`scripts/check-docs.js`:** `npm run docs:check`, run by `npm test`. It fails when a setting, permission, migration,
+  npm script or environment variable is in the code but not in the documents.
 - **`public/admin/index.html`:**
   - Plain JS helpers: `api`, `modal`, `toast`, `fail`, `can`, `isSuper`.
   - `PAGES` is the page registry with an `allow` rule per page.
@@ -138,6 +155,12 @@ npm run make-superadmin -- you@example.com
   in the settings history. Never use UPDATE on an old row.
 - **A sponsor changes only through `services/sponsor.js` `moveSponsor`**, which refuses loops and writes a
   `sponsor_changes` row. Members who joined with an invite link (`sponsor_source = 'invite'`) are never moved.
+- **A sweep moves only what was credited** (`creditedUnswept` in `sweeps.js`), never the address's whole balance. An
+  uncredited deposit has to stay at its address until the deposit check finds it.
+- **Transactions that read a balance and then change it under another member's concurrent change run at `READ
+  COMMITTED`** (`withTx(..., { isolation })`), as transfers, stars and run cycles do. Under REPEATABLE READ MariaDB
+  answers the conditional update with `ER_CHECKREAD` and the request fails.
+- **A hot-wallet transaction waits for any other one** (withdrawal, gas transfer, treasury move): they share a nonce.
 - **Staff actions are audited** with `audit()`, with a reason where a balance changes. Staff never
   see a member's password hash, and members never see a staff reason.
 - **The admin host serves only `/admin`, `/api/admin`, auth, health and the `adminAsset` allowlist.**
@@ -175,6 +198,23 @@ npm run make-superadmin -- you@example.com
     `live deposits: connected`. A small test deposit through the live path had not been confirmed yet at the time of
     writing.
 
+- **Deposits are never left uncredited** (29 Nov, #88). The watcher reads only blocks newer than its last scan, so a
+  deposit it skips stays skipped. Three layers now stand behind it:
+  - **The deposit check** (`reconcileDeposits`), run by the watcher every `RECONCILE_POLL_MS` (10 minutes) and by `npm run
+    reconcile-deposits`: every deposit address's USDT and ALLI on the chain against what was credited and not swept
+    (Multicall3, 300 addresses per call, one by one if the chain has none). Where the chain holds more, it reads that
+    address's Transfer history from the member's sign-up and credits what is missing, once per transaction and log.
+    Cost: one batched `eth_call` per token per run while everything adds up; `eth_getLogs` only for an address that
+    does not. What it cannot explain goes on the Dashboard and is e-mailed to superadmins once.
+  - **Sweeps move only credited funds**, so a missed deposit is not carried into the hot wallet unseen.
+  - **`scripts/deploy.sh` restarts a worker whenever it runs code older than the files on disk**, checks it stays up and
+    that the deposit watcher reports watching USDT and ALLI, and warns about a worker missing from PM2. Use
+    `--workers` once to bring the deploy that introduced this up to date: the first run still uses the old script.
+- **Passwords have rules and a lock** (27 Nov, #83). The emailed code always works, so a locked account is never lost.
+  Staff can unlock or reset (`members.manage`, audited) but never see or set a password.
+- **Transfers between members ship off** (25 Nov). They need legal sign-off before the owner switches them on
+  (spec, OPEN-8). The free-tier rule of withdrawals applies to them.
+- **A sponsor set by hand is final** (24 Nov): `manual` is never replaced by the default sponsor or an old-account move.
 - **Stars are integers.** They are earned whole, from runs, and swapped whole. Garden v2 pays its fruit
   in USDT through the ledger, not in stars, so it never touches them.
 - **Membership run cycles come from the member's shoe tier:**
@@ -246,9 +286,15 @@ npm run make-superadmin -- you@example.com
 - **A deploy does not rebuild the member site.** `web/` is committed build output. After any alli-app change, run
   `scripts/build-web.sh ../alli-app` and commit `web/`, or the site keeps the old app. It ran a 20 Nov build until
   #45, and the owner reported "missing" features that were merged but never built. `web/BUILD` names the commit.
-- **Migration numbers:** 018 is ALLI withdrawals, 019 is the native app's Google sign-in codes, 020 the unverified
-  same-email setting, 021 ALLI deposits, 022 ALLI sweeps. `docs/garden-design.md` was written expecting 018–020; Garden
-  v2 must use 023 and up.
+- **Migration numbers:** the next free one is **027** (the list is under "The map"). `docs/garden-design.md` was
+  written expecting 018–020; Garden v2 must use 027 and up. `npm run docs:check` fails when this note is behind.
+- **`npm test` on MariaDB 13** fails the `run-cycles` concurrency test even on unmodified `main`; CI runs MariaDB 10.11
+  and is green. When it fails locally, check which version you have before debugging it.
+- **The first deploy of a change to `scripts/deploy.sh` still runs the OLD script** (the shell had already read it).
+  Run it once more, or pass `--workers` that first time.
+- **Documents are part of the change.** A pull request that changes behaviour edits `docs/project-spec.md` (the
+  requirement, the change log row, the register) in the same pull request; `npm run docs:check` runs in CI and says
+  what it can see is missing. Spec, section 15.
 - **`npm run reset-for-launch` already ran in production** (2026-11-22). It is a dry run without `--confirm`.
   Only staff and the two member accounts the owner named were kept.
 - **The BSC RPC must allow `eth_getLogs` over a useful range, or deposits stop being seen.** What happened on
@@ -277,8 +323,8 @@ npm run make-superadmin -- you@example.com
     ```
   - The worker logs only `scanned A-B, credited N` when a whole catch-up finishes. Progress during a long one is the
     `deposits.last_block` row in `worker_state`.
-  - `scripts/deploy.sh` restarts the workers only with `--workers`, and `.env` changes need
-    `pm2 restart <name> --update-env`.
+  - Since #88 `scripts/deploy.sh` restarts a worker that runs older code by itself (`--workers` forces it); `.env`
+    changes still need `pm2 restart <name> --update-env`.
 - **The owner deploys PRs as merged to `main`.**
   - A draft PR is not deployed. The owner once deployed before merging and saw no change.
   - Say clearly which PR must be merged.
