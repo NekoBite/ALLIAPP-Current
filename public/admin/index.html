@@ -246,6 +246,7 @@ const PAGES = [
   { group: 'Configuration' },
   { id: 'commission-config', label: 'Commission Config', icon: '%', allow: () => true, render: pageCommissionConfig },
   { id: 'quests', label: 'Quests & Rewards', icon: '★', allow: () => true, render: pageQuests },
+  { id: 'garden', label: 'Garden', icon: '❦', allow: () => true, render: pageGarden },
   { id: 'settings', label: 'Settings', icon: '⚙', allow: () => true, render: pageSettings },
   { id: 'wallet', label: 'System Wallet & Gas', icon: '◈', allow: () => can('wallet.view'), render: pageWallet },
   { id: 'staff', label: 'Staff & Roles', icon: '⛨', allow: () => isSuper(), render: pageStaff },
@@ -1037,6 +1038,100 @@ async function pageQuests(el) {
   }), 'Star swap').catch(fail);
   $('#q-save-gold', el).onclick = () => save(() => ({ goldDirectReferrals: Number($('#q-gold', el).value) }), 'Gold rule').catch(fail);
   $('#q-save-steps', el).onclick = () => save(() => ({ maxStepsPerMinute: Number($('#q-spm', el).value) }), 'Step counting').catch(fail);
+}
+
+// ============================== Garden ==============================
+// The Garden's adjustable settings: what share of Run profit becomes rain, how it splits between the Mango (ALLI) and Cherry
+// (USDT) pools, the tree prices, the lock and the Garden referral commission. Money settings need the commission permission,
+// the rest the settings permission. The member Garden reads them once it ships; nothing is paid out by them yet.
+async function pageGarden(el) {
+  const { config: c } = await api('/admin/settings');
+  const money = can('commission.edit');
+  const other = can('settings.edit');
+  const dm = money ? '' : 'disabled';
+  const dOther = other ? '' : 'disabled';
+  let levels = c.gardenCommission.levels.map((l) => ({ ...l }));
+  el.innerHTML = header('Garden', 'Payout share, pool split, tree prices, lock and referral commission') + `
+    <div class="card"><div class="toggle"><div><b>Garden open to members</b><div class="note">Off keeps the "Coming soon" cover. The member Garden is not built yet, so these settings are stored and audited but pay nothing until it ships.</div></div>
+      <label class="switch"><input type="checkbox" id="g-on" ${c.gardenEnabled ? 'checked' : ''} ${dOther}><span></span></label></div></div>
+    <div class="grid g2" style="margin-top:14px">
+      <div class="card"><h3>Payout</h3>
+        <p class="note">A share of each Run sale's profit (price minus the commission paid on that sale) becomes rain for the trees. It is a percentage of profit, so the Garden can never pay out more than a sale earned.</p>
+        <label class="field">Garden share (% of Run profit)<input id="g-share" value="${esc(c.gardenShare)}" inputmode="decimal" ${dm}></label>
+        <div class="grid g2" style="margin-top:12px">
+          <label class="field">Mango pool (%)<input id="g-mango" type="number" min="0" max="100" value="${c.gardenSplit.mango}" ${dm}></label>
+          <label class="field">Cherry pool (%)<input id="g-cherry" type="number" min="0" max="100" value="${c.gardenSplit.cherry}" ${dm}></label>
+        </div>
+        <p class="note" id="g-eg"></p>
+      </div>
+      <div class="card"><h3>Tree prices</h3>
+        <p class="note">Each price is per seed. A change affects trees planted afterwards only; trees already in the ground keep their own terms.</p>
+        <div class="grid g2">
+          <label class="field">Mango (ALLI)<input id="g-pm" value="${esc(c.gardenTreePrices.mango)}" inputmode="decimal" ${dm}></label>
+          <label class="field">Cherry (USDT)<input id="g-pc" value="${esc(c.gardenTreePrices.cherry)}" inputmode="decimal" ${dm}></label>
+        </div>
+        <p class="note" id="g-val"></p>
+        <label class="field" style="margin-top:12px">Lock for new trees (months)<input id="g-lock" type="number" min="1" max="60" value="${c.gardenLockMonths}" ${dOther}></label>
+      </div>
+    </div>
+    <div class="grid g2" style="margin-top:14px">
+      <div class="card"><h3>Pools</h3>
+        <div class="toggle"><div><b>Mango pool open</b><div class="note">Staff-planted for OTC investors.</div></div>
+          <label class="switch"><input type="checkbox" id="g-pool-m" ${c.gardenPools.mango.active ? 'checked' : ''} ${dOther}><span></span></label></div>
+        <div class="toggle" style="margin-top:12px"><div><b>Cherry pool open</b><div class="note">Members plant it themselves.</div></div>
+          <label class="switch"><input type="checkbox" id="g-pool-c" ${c.gardenPools.cherry.active ? 'checked' : ''} ${dOther}><span></span></label></div>
+        <label class="field" style="margin-top:12px">Most Cherry trees per member (0 = no maximum)<input id="g-max" type="number" min="0" value="${c.gardenPools.cherry.maxTreesPerMember}" ${dOther}></label>
+        <div class="toggle" style="margin-top:12px"><div><b>Second approval for staff-planted Mangos</b><div class="note">A second staff member approves before the tree exists.</div></div>
+          <label class="switch"><input type="checkbox" id="g-appr" ${c.gardenPlantApproval ? 'checked' : ''} ${dOther}><span></span></label></div>
+      </div>
+      <div class="card levels"><h3>Garden referral commission</h3>
+        <p class="note">Its own program, separate from the membership commission. Paid when a tree is planted. A fixed amount is per tree.</p>
+        <div id="g-levels"></div><button id="g-add" ${dm}>+ Add generation</button>
+        <div class="toggle" style="margin-top:12px"><div><b>Sponsors must be active members to earn</b></div>
+          <label class="switch"><input type="checkbox" id="g-act" ${c.gardenCommission.requireActiveMembership ? 'checked' : ''} ${dm}><span></span></label></div>
+        <div class="toggle" style="margin-top:12px"><div><b>Staff-planted Mangos pay commission</b></div>
+          <label class="switch"><input type="checkbox" id="g-staff" ${c.gardenCommission.onStaffPlantings ? 'checked' : ''} ${dm}><span></span></label></div>
+      </div>
+    </div>
+    <div class="row" style="margin-top:16px"><input id="g-note" placeholder="Note for the audit log (optional)" style="flex:1"><button class="primary" id="g-save" ${money || other ? '' : 'disabled'}>Save changes</button></div>`;
+  const draw = () => {
+    const m = Number($('#g-mango', el).value) || 0;
+    const ch = Number($('#g-cherry', el).value) || 0;
+    const share = Number($('#g-share', el).value) || 0;
+    $('#g-eg', el).innerHTML = `${m + ch === 100 ? '' : '<span class="error">The split must add up to 100%. </span>'}A 25 USDT sale with 0 commission puts ${usdt((25 * share) / 100)} USDT into the Garden: ${usdt((25 * share * m) / 10000)} to the Mango pool and ${usdt((25 * share * ch) / 10000)} to the Cherry pool.`;
+    const alli = Number(c.alliPriceUsdt) || 0;
+    $('#g-val', el).textContent = alli > 0
+      ? `At the ALLI price of ${num(alli, 6)} USDT, one Mango is worth ${usdt((Number($('#g-pm', el).value) || 0) * alli)} USDT and weighs as ${num(((Number($('#g-pm', el).value) || 0) * alli) / (Number($('#g-pc', el).value) || 1), 1)} Cherries in a shared pool. A Cherry returns ${num((Number($('#g-pc', el).value) || 0) / alli, 2)} ALLI on sale-back.`
+      : 'Set the ALLI price on Quests & Rewards to see the USDT value of a Mango and the ALLI a Cherry returns.';
+    $('#g-levels', el).innerHTML = levels.map((l, i) => `<div class="lvl"><b>Gen ${i + 1}</b>
+      <select data-i="${i}" data-k="type" ${dm}><option value="percent" ${l.type === 'percent' ? 'selected' : ''}>% of price</option><option value="fixed" ${l.type === 'fixed' ? 'selected' : ''}>Fixed per tree</option></select>
+      <input data-i="${i}" data-k="value" value="${esc(l.value)}" inputmode="decimal" ${dm}>
+      <button class="danger" data-del="${i}" title="Remove" ${dm}>✕</button></div>`).join('') || '<p class="note">No commission is paid.</p>';
+  };
+  el.oninput = (e) => { const { i, k } = e.target.dataset; if (i !== undefined) { levels[i][k] = e.target.value; } draw(); if (i !== undefined) $(`[data-i="${i}"][data-k="${k}"]`, el)?.focus(); };
+  $('#g-levels', el).onclick = (e) => { const i = e.target.dataset.del; if (i !== undefined) { levels.splice(Number(i), 1); draw(); } };
+  $('#g-add', el).onclick = () => { levels.push({ type: 'percent', value: '0' }); draw(); };
+  draw();
+  $('#g-save', el).onclick = async () => {
+    const { config: now } = await api('/admin/settings');
+    const next = {};
+    if (money) {
+      next.gardenShare = $('#g-share', el).value.trim();
+      next.gardenSplit = { mango: Number($('#g-mango', el).value), cherry: Number($('#g-cherry', el).value) };
+      next.gardenTreePrices = { mango: $('#g-pm', el).value.trim(), cherry: $('#g-pc', el).value.trim() };
+      next.gardenCommission = { levels: levels.map((l) => ({ type: l.type, value: String(l.value).trim() })), requireActiveMembership: $('#g-act', el).checked, onStaffPlantings: $('#g-staff', el).checked };
+    }
+    if (other) {
+      next.gardenEnabled = $('#g-on', el).checked;
+      next.gardenLockMonths = Number($('#g-lock', el).value);
+      next.gardenPools = { mango: { active: $('#g-pool-m', el).checked }, cherry: { active: $('#g-pool-c', el).checked, maxTreesPerMember: Number($('#g-max', el).value) } };
+      next.gardenPlantApproval = $('#g-appr', el).checked;
+    }
+    await api('/admin/settings', { method: 'PUT', body: { note: $('#g-note', el).value || `Garden settings (was ${now.gardenShare}%)`, config: next } });
+    toast('Garden settings saved. New plantings use them.');
+    pageGarden(el);
+  };
+  $('#g-save', el).onclick = ((fn) => () => fn().catch(fail))($('#g-save', el).onclick);
 }
 
 // ============================== Settings ==============================

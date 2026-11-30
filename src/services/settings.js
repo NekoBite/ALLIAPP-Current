@@ -89,6 +89,17 @@ export const SETTING_DEFAULTS = Object.freeze({
   alliPriceUsdt: '0',
   swapEnabled: false,
   swapMinStars: 1,
+  // Garden (docs/garden-design.md). Staff set these now; the member Garden reads them once it ships.
+  // gardenShare: % of Run profit (price − commission paid) that becomes rain. gardenSplit: % of the rain per pool (adds to 100).
+  // gardenTreePrices: per tree, the Mango in ALLI and the Cherry in USDT. A price change affects new trees only.
+  gardenEnabled: false,
+  gardenShare: '0',
+  gardenSplit: { mango: 60, cherry: 40 },
+  gardenTreePrices: { mango: '1000000', cherry: '100' },
+  gardenLockMonths: 6,
+  gardenPools: { mango: { active: false }, cherry: { active: false, maxTreesPerMember: 0 } },
+  gardenPlantApproval: true,
+  gardenCommission: { levels: [], requireActiveMembership: true, onStaffPlantings: false },
 });
 export const SHOE_TIERS = Object.freeze(['leather', 'silver', 'gold']);
 export const SHOE_TIER_NAMES = Object.freeze({ leather: 'Leather', silver: 'Silver', gold: 'Gold' });
@@ -281,6 +292,7 @@ export function validateSettings(cfg) {
   if (out.swapEnabled && (alliPrice === 0n || starValue === 0n)) {
     throw new ValidationError('Set the ALLI price and the star value before switching the swap on');
   }
+  validateGarden(w, out);
   // Same guard as memberships: percent levels on extra runs must never total more than 100%.
   const percentTotal = out.commissionLevels.filter((l) => l.type === 'percent').reduce((a, l) => a + toUnits(l.value), 0n);
   if (out.extraRunCommission && percentTotal > toUnits('100')) {
@@ -291,6 +303,63 @@ export function validateSettings(cfg) {
     throw new ValidationError('withdrawalFee must be smaller than minWithdrawal, or users could receive nothing');
   }
   return out;
+}
+
+/** The Garden keys, checked and copied onto `out`. */
+function validateGarden(w, out) {
+  out.gardenEnabled = w.gardenEnabled === true;
+  let share;
+  try { share = toUnits(w.gardenShare); } catch { throw new ValidationError('The Garden share must be a number'); }
+  if (share < 0n || share > toUnits('100')) throw new ValidationError('The Garden share must be between 0 and 100 percent');
+  out.gardenShare = fromUnits(share);
+
+  const sp = w.gardenSplit ?? {};
+  if (!Number.isInteger(sp.mango) || !Number.isInteger(sp.cherry) || sp.mango < 0 || sp.cherry < 0 || sp.mango + sp.cherry !== 100) {
+    throw new ValidationError('The Mango and Cherry split must be whole percentages that add up to 100');
+  }
+  out.gardenSplit = { mango: sp.mango, cherry: sp.cherry };
+
+  const prices = {};
+  for (const [tree, unit] of [['mango', 'ALLI'], ['cherry', 'USDT']]) {
+    let v;
+    try { v = toUnits(w.gardenTreePrices?.[tree]); } catch { throw new ValidationError(`The ${tree} price must be a number`); }
+    if (v <= 0n) throw new ValidationError(`The ${tree} price (${unit}) must be more than 0`);
+    prices[tree] = fromUnits(v);
+  }
+  out.gardenTreePrices = prices;
+
+  if (!Number.isInteger(w.gardenLockMonths) || w.gardenLockMonths < 1 || w.gardenLockMonths > 60) {
+    throw new ValidationError('The Garden lock must be a whole number of months from 1 to 60');
+  }
+  out.gardenLockMonths = w.gardenLockMonths;
+
+  const pools = w.gardenPools ?? {};
+  const maxTrees = pools.cherry?.maxTreesPerMember ?? 0;
+  if (!Number.isInteger(maxTrees) || maxTrees < 0 || maxTrees > 1_000_000) {
+    throw new ValidationError('The most Cherry trees per member must be a whole number from 0 to 1000000');
+  }
+  out.gardenPools = { mango: { active: pools.mango?.active === true }, cherry: { active: pools.cherry?.active === true, maxTreesPerMember: maxTrees } };
+  out.gardenPlantApproval = w.gardenPlantApproval !== false;
+
+  const gc = w.gardenCommission ?? {};
+  if (!Array.isArray(gc.levels)) throw new ValidationError('Garden commission levels must be a list');
+  if (gc.levels.length > MAX_LEVELS) throw new ValidationError(`At most ${MAX_LEVELS} Garden commission levels`);
+  let percent = 0n;
+  let fixed = 0n;
+  const levels = gc.levels.map((lvl, i) => {
+    const gen = i + 1;
+    if (!lvl || !['percent', 'fixed'].includes(lvl.type)) throw new ValidationError(`Garden gen ${gen}: type must be "percent" or "fixed"`);
+    let v;
+    try { v = toUnits(lvl.value); } catch { throw new ValidationError(`Garden gen ${gen}: value must be a number`); }
+    if (v < 0n) throw new ValidationError(`Garden gen ${gen}: value cannot be negative`);
+    if (lvl.type === 'percent') { if (v > toUnits('100')) throw new ValidationError(`Garden gen ${gen}: percent cannot exceed 100`); percent += v; } else fixed += v;
+    return { type: lvl.type, value: fromUnits(v) };
+  });
+  if (percent > toUnits('100')) throw new ValidationError('Garden commission percent levels total more than 100%');
+  if (fixed > toUnits(out.gardenTreePrices.cherry)) {
+    throw new ValidationError(`Garden fixed commission (${fromUnits(fixed)}) exceeds the Cherry price (${out.gardenTreePrices.cherry} USDT)`);
+  }
+  out.gardenCommission = { levels, requireActiveMembership: gc.requireActiveMembership !== false, onStaffPlantings: gc.onStaffPlantings === true };
 }
 
 export async function saveSettings(db, { config, actorId, note = null, ip = null }) {

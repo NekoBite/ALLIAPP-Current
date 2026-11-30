@@ -383,6 +383,14 @@ Edited in the back office; versioned and audited (ADM-5). Source: `src/services/
 | `goldDirectReferrals` | 5 | Direct referrals needed for Gold |
 | `maxStepsPerMinute` | 0 | 0 = no limit |
 | `starValue`, `alliPriceUsdt`, `swapEnabled`, `swapMinStars` | 1, 0, off, 1 | Star to ALLI swap (closed until priced) |
+| `gardenEnabled` | off | Member Garden open. The back office page (Garden) stores the settings now; the member Garden is not built yet |
+| `gardenShare` | 0 | % of Run profit (price minus commission paid) that becomes rain. Needs `commission.edit` |
+| `gardenSplit` | 60 / 40 | % of the rain to the Mango and Cherry pools; adds to 100. Needs `commission.edit` |
+| `gardenTreePrices` | 1,000,000 ALLI / 100 USDT | Price per Mango seed (ALLI) and Cherry seed (USDT); new trees only. Needs `commission.edit` |
+| `gardenLockMonths` | 6 | Lock for new trees, in months |
+| `gardenPools` | both closed, no maximum | Each pool's on/off switch, and the most Cherry trees per member (0 = none) |
+| `gardenPlantApproval` | on | A second staff member approves staff-planted Mangos |
+| `gardenCommission` | no levels | Garden referral commission: levels (percent or fixed per tree), who qualifies, and whether staff-planted Mangos pay it. Needs `commission.edit` |
 | `withdrawalsEnabled`, `minWithdrawal`, `withdrawalFee`, `dailyWithdrawalLimit`, `autoApproveBelow` | off, 10, 0, 1000, 0 | USDT withdrawals |
 | `alliWithdrawalsEnabled`, `minAlliWithdrawal`, `alliWithdrawalFee`, `dailyAlliWithdrawalLimit` | off, 1000, 0, 0 (no limit) | ALLI withdrawals, in ALLI |
 | `transfersEnabled`, `minTransferUsdt`, `dailyTransferUsdt`, `minTransferAlli`, `dailyTransferAlli` | off, 1, 500, 100, 5000 | Transfers between members (TRF-2) |

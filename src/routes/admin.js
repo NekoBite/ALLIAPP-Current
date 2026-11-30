@@ -32,6 +32,8 @@ const PAGE_SIZE = 50;
 const COMMISSION_KEYS = [
   'membershipPrice', 'membershipDays', 'runCyclesPerMembership', 'requireActiveMembership', 'rollupCommission', 'commissionLevels',
   'extraRunPrice', 'extraRunMaxPerMonth', 'extraRunCommission', 'signupRunCycles',
+  // Garden money settings: the payout share and split, the tree prices and the Garden referral commission.
+  'gardenShare', 'gardenSplit', 'gardenTreePrices', 'gardenCommission',
 ];
 
 /** ?from=YYYY-MM-DD&to=YYYY-MM-DD (inclusive). Defaults to the last 30 days. */
