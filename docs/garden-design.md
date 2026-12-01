@@ -1,6 +1,6 @@
 # Garden v2 on the live web app (allirun.allicoin.io) and its server
 
-_2026-11-20, updated with the owner's third round of answers. Nothing here is built yet. This is the web-app and server half of the Garden v2 design.
+_2026-11-20, updated with the owner's third and fourth rounds of answers. **The server side is built (1 Dec 2026):** migration 027, `src/services/gardenPool.js` and `garden.js`, the routes below, and the back-office Garden page. The member screens (alli-app) and the dashboard and member-detail lines are not. This is the web-app and server half of the Garden v2 design.
 The product design is in **NekoBite/alli-app `docs/garden-staking-design.md`**: the trees, rain at every
 Run sale, hidden fruit that members pick, selling a tree back, and the play layer. Read it first,
 including the owner's decisions in its section 15. This file says how that design lands here, on the
@@ -105,7 +105,7 @@ What follows from it:
    - picks every fruit, ripe and green
    - pays **ALLI** to `users.alli_balance`, with an `alli_entries` row:
      - **both trees:** `alli_returned_on_sale`, the number fixed at planting.
-       - Mango: the ALLI it holds.
+       - Mango: the ALLI it holds (1,000,000 per tree at the starting price).
        - Cherry: the USDT paid ÷ `alliPriceUsdt` on planting day.
      - Today's ALLI price plays no part.
    - lowers the pool's total value
@@ -137,7 +137,7 @@ from `validateSettings` is silently dropped on the next back-office save.
 gardenEnabled: false,              // the member Garden; off = "Coming soon" stays
 gardenShare: '0',                  // % of Run profit (price − commission paid) that becomes rain; 0–100
 gardenSplit: { mango: 60, cherry: 40 }, // starting values: to ask the client
-gardenTreePrices: { mango: '100', cherry: '100' }, // USDT per tree; a Mango is paid in ALLI at alliPriceUsdt
+gardenTreePrices: { mango: '1000000', cherry: '100' }, // per tree: Mango in ALLI, Cherry in USDT (owner, 30 Nov)
 gardenLockMonths: 6,               // lock for new plantings, both trees; staff may give an OTC Mango its own date
 gardenPools: {
   mango:  { active: false },
@@ -212,7 +212,8 @@ gardenCommission: {
 - **Routes:**
   - `POST /api/admin/garden/plant`, then `POST /api/admin/garden/plant/:id/approve | reject`
     - Planting takes `{ userId, trees, lockUntil, otcRef, reason, note? }`. The ALLI held is worked out
-      from the Mango price and `alliPriceUsdt` when it is **approved**, and shown on both screens.
+      from the Mango price (1,000,000 ALLI per tree) when it is **approved**. Its USDT value, which sets
+      its weight in the pool, is that ALLI × `alliPriceUsdt` on the same day. Both are shown on both screens.
     - It is audited as `garden.plant`, `garden.approve` and `garden.reject`.
     - The approver must not be the staff member who planted.
   - `GET /api/admin/garden/trees`
@@ -243,7 +244,9 @@ gardenCommission: {
   - A share of 0 books nothing. A pool with no trees books nothing.
 - **Sharing:**
   - Groves of 1 and 3 trees (at the same price) receive 25% and 75% of a sale. After a price change, a
-    tree bought at 200 USDT earns twice what a 100 USDT tree earns.
+    tree bought at 200 USDT earns twice what a 100 USDT tree earns. A Mango's weight is its ALLI price
+    × `alliPriceUsdt` on planting day (50,000 USDT at 0.05), so one Mango weighs as 500 Cherries in a
+    shared pool, which is why the two pools stay separate.
   - A tree planted after a sale gets nothing from it.
   - A tree sold back before a sale gets nothing from it.
 - **Fruit:**

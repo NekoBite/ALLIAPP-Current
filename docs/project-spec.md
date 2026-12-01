@@ -5,7 +5,7 @@
 | Repository | NekoBite/ALLIAPP-Current (this repo): the production back end, back office and member-site host |
 | Companion | [NekoBite/alli-app `docs/project-spec.md`](https://github.com/NekoBite/alli-app/blob/main/docs/project-spec.md): the client app and its web build |
 | Version | 1.1, updated 29 November 2026 against `main` at the merge of PR #88. History in section 14; how to change this document in section 15 |
-| Status | The platform is live on alliapp.io. Garden, Market, NFT shoes, the on-chain token wallet and the card are **not built** (section 10) |
+| Status | The platform is live on alliapp.io. Garden (server side built, off until staff switch it on), Market, NFT shoes, the on-chain token wallet and the card are **not built** (section 10) |
 
 This document says **what the platform must do and why**, in numbered requirements that can be tested.
 [`README.md`](../README.md) says how each part works and how to run, deploy and operate it, and goes into detail this
@@ -81,7 +81,7 @@ shoe tier through the old-account move (LEG-1 to LEG-6); old balances and old wa
 | Component | Technology | Source |
 |---|---|---|
 | Web app, API, back office host | Node 22+, Fastify 5, plain JS (ESM) | `src/app.js`, `src/routes/`, `src/services/` |
-| Database | MariaDB through mysql2; migrations `001` to `026` | `migrations/`, `src/migrate.js` |
+| Database | MariaDB through mysql2; migrations `001` to `027` | `migrations/`, `src/migrate.js` |
 | Deposit watcher | Node process: `eth_getLogs` plus live WebSocket, and the deposit check that backs them up | `src/workers/deposits.js`, `src/services/deposits.js`, `liveDeposits.js`, `reconcile.js` |
 | Treasury worker | Node process with the keys | `src/workers/payouts.js`, `src/services/payouts.js`, `sweeps.js`, `hotwallet.js` |
 | Member site | The alli-app Expo web build, committed as `web/app` (and `web/demo`) | `web/`, built by `scripts/build-web.sh` |
@@ -311,7 +311,7 @@ is tracked as GitHub issues in both repositories (`docs/GITHUB-ISSUES.md`).
   open the member site.
 - **ADM-2** Permissions: `members.view`, `members.manage`, `members.run_cycles`, `members.stars`, `members.legacy`,
   `withdrawals.process`, `finance.view`, `commission.edit`, `settings.edit`, `wallet.view`, `deposits.credit`,
-  `notifications.send`, `audit.view`. SUPERADMIN has all of them plus staff management, treasury and balance
+  `notifications.send`, `audit.view`, `garden.view`, `garden.plant`, `garden.approve` (Garden trees and pools; staff plant Mangos, and a second staff member approves). SUPERADMIN has all of them plus staff management, treasury and balance
   adjustment. A superadmin cannot demote or suspend themselves, and the last superadmin cannot be removed.
 - **ADM-3** Staff can adjust a member's USDT balance (superadmin only, reason required, through the ledger), run cycles
   (a number to add or remove, reason required, bounded by `maxRunCycleAdjustment`, optimistic `expected` check; in bulk
@@ -383,6 +383,14 @@ Edited in the back office; versioned and audited (ADM-5). Source: `src/services/
 | `goldDirectReferrals` | 5 | Direct referrals needed for Gold |
 | `maxStepsPerMinute` | 0 | 0 = no limit |
 | `starValue`, `alliPriceUsdt`, `swapEnabled`, `swapMinStars` | 1, 0, off, 1 | Star to ALLI swap (closed until priced) |
+| `gardenEnabled` | off | Member Garden open for planting. Picking and selling stay open whatever it says |
+| `gardenShare` | 0 | % of Run profit (price minus commission paid) that becomes rain. Needs `commission.edit` |
+| `gardenSplit` | 60 / 40 | % of the rain to the Mango and Cherry pools; adds to 100. Needs `commission.edit` |
+| `gardenTreePrices` | 1,000,000 ALLI / 100 USDT | Price per Mango seed (ALLI) and Cherry seed (USDT); new trees only. Needs `commission.edit` |
+| `gardenLockMonths` | 6 | Lock for new trees, in months |
+| `gardenPools` | both closed, no maximum | Each pool's on/off switch, and the most Cherry trees per member (0 = none) |
+| `gardenPlantApproval` | on | A second staff member approves staff-planted Mangos |
+| `gardenCommission` | no levels | Garden referral commission: levels (percent or fixed per tree), who qualifies, and whether staff-planted Mangos pay it. Needs `commission.edit` |
 | `withdrawalsEnabled`, `minWithdrawal`, `withdrawalFee`, `dailyWithdrawalLimit`, `autoApproveBelow` | off, 10, 0, 1000, 0 | USDT withdrawals |
 | `alliWithdrawalsEnabled`, `minAlliWithdrawal`, `alliWithdrawalFee`, `dailyAlliWithdrawalLimit` | off, 1000, 0, 0 (no limit) | ALLI withdrawals, in ALLI |
 | `transfersEnabled`, `minTransferUsdt`, `dailyTransferUsdt`, `minTransferAlli`, `dailyTransferAlli` | off, 1, 500, 100, 5000 | Transfers between members (TRF-2) |
@@ -419,10 +427,11 @@ Migrations are additive and numbered. The ledgers are append-only: a balance is 
 | Sponsors | `sponsor_changes` (014; `manual` since 023), `users.sponsor_source` |
 | Commission roll-up | `commissions.rolled_from_id` (024) |
 | Transfers between members | `transfers` (025) |
+| Garden | `garden_pools`, `garden_stakes`, `garden_inflows`, `garden_picks`, `garden_sales`, `garden_commissions`, `garden_activity_plays` (027) |
 | Sweeps, treasury | `sweeps` (015, 022), `hot_wallet_transfers`, `treasury_challenges`, `treasury_changes` (016) |
 | Notifications | `notifications`, `broadcasts`, `email_outbox` (017) |
 
-Garden v2 migrations start at **027**.
+Garden v2 migrations start at **028** (027 is the first Garden migration and is already in).
 
 ---
 
@@ -536,7 +545,7 @@ history, and the back office showed the address held more ALLI than had been cre
 
 | Item | State |
 |---|---|
-| Garden (staking trees, fruit, Garden referral) | Designed: [`garden-design.md`](garden-design.md) here and `alli-app/docs/garden-staking-design.md`. No code. Migrations start at 023 |
+| Garden (staking trees, fruit, Garden referral) | Designed: [`garden-design.md`](garden-design.md) here and `alli-app/docs/garden-staking-design.md`. Server side built (migration 027, `gardenPool.js`, `garden.js`, member and staff routes, back-office page); member screens are in alli-app and still to come |
 | Market, quests, tournaments, NFT shoes, Gold position purchase | Not built. Shoe tier changes by membership, referrals or staff |
 | On-chain token wallet in the app | Not on the live site (DEC-1). The app's wallet code is a placeholder with signing stubbed; the custody model (custodial, self-custody, MPC or WalletConnect) is undecided |
 | ALLI card | Waitlist only; no issuer chosen |

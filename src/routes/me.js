@@ -17,6 +17,7 @@ import { memberStarHistory } from '../services/stars.js';
 import { startRun, checkpointRun, finishRun, activeRun, starsEarnedToday } from '../services/runs.js';
 import { swapStars, swapInfo, alliHistory, alliSources } from '../services/swap.js';
 import { onChainAlli } from '../services/alliReport.js';
+import { gardenView, picksHistory, plantCherries, pickFruit, pickAll, sellBack, morningDew } from '../services/garden.js';
 import { SHOE_TIER_NAMES, SHOE_TIERS } from '../services/settings.js';
 import { shoeTierOf, shoeTierFrom } from '../services/shoes.js';
 import {
@@ -241,6 +242,22 @@ export default async function meRoutes(app) {
   // Stops the run and pays it ({ steps }): stars for every whole reward, leftover steps saved for the next run.
   app.post('/runs/:id/finish', { config: perMember(30) }, async (req) =>
     finishRun(ctx, req.user.id, Number(req.params.id), { steps: req.body?.steps }));
+
+  // The Garden (src/services/garden.js). The view counts fruit and never shows an unpicked amount. Everything that moves
+  // money needs an Idempotency-Key. Picking and selling stay open even if the Garden is switched off: only planting closes.
+  app.get('/garden', { config: perMember(60) }, async (req) => gardenView(ctx.db, req.user.id));
+  app.get('/garden/picks', { config: perMember(30) }, async (req) => picksHistory(ctx.db, req.user.id, { cursor: req.query?.cursor, limit: req.query?.limit }));
+  app.post('/garden/cherry', { config: perMember(10) }, async (req) => plantCherries(ctx, req.user.id, {
+    trees: req.body?.trees, idempotencyKey: req.headers['idempotency-key'], ip: req.ip,
+  }));
+  app.post('/garden/trees/:id/pick', { config: perMember(60) }, async (req) => pickFruit(ctx, req.user.id, Number(req.params.id), {
+    idempotencyKey: req.headers['idempotency-key'],
+  }));
+  app.post('/garden/pick-all', { config: perMember(10) }, async (req) => pickAll(ctx, req.user.id, { idempotencyKey: req.headers['idempotency-key'] }));
+  app.post('/garden/trees/:id/sell', { config: perMember(10) }, async (req) => sellBack(ctx, req.user.id, Number(req.params.id), {
+    idempotencyKey: req.headers['idempotency-key'], ip: req.ip,
+  }));
+  app.post('/garden/activities/morning-dew', { config: perMember(30) }, async (req) => morningDew(ctx, req.user.id));
 
   // Swaps stars for ALLI ({ stars }). Idempotency-Key header required.
   app.post('/stars/swap', { config: perMember(10) }, async (req) => swapStars(ctx, req.user.id, {

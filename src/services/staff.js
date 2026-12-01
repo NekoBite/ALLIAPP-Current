@@ -17,6 +17,9 @@ export const PERMISSIONS = Object.freeze({
   'settings.edit': 'Edit system settings (withdrawal limits, maintenance, sign-up rules)',
   'wallet.view': 'View the hot wallet and the treasury',
   'notifications.send': 'Send announcements to members (in the app and by email)',
+  'garden.view': 'View Garden trees, pools and what is owed to members',
+  'garden.plant': 'Plant Mango trees for members (OTC)',
+  'garden.approve': 'Approve or reject staff-planted Mango trees (a second staff member)',
   'audit.view': 'View audit logs',
 });
 
