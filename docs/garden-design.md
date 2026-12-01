@@ -1,6 +1,6 @@
 # Garden v2 on the live web app (allirun.allicoin.io) and its server
 
-_2026-11-20, updated with the owner's third round of answers. Nothing here is built yet. This is the web-app and server half of the Garden v2 design.
+_2026-11-20, updated with the owner's third and fourth rounds of answers. **The server side is built (1 Dec 2026):** migration 027, `src/services/gardenPool.js` and `garden.js`, the routes below, and the back-office Garden page. The member screens (alli-app) and the dashboard and member-detail lines are not. This is the web-app and server half of the Garden v2 design.
 The product design is in **NekoBite/alli-app `docs/garden-staking-design.md`**: the trees, rain at every
 Run sale, hidden fruit that members pick, selling a tree back, and the play layer. Read it first,
 including the owner's decisions in its section 15. This file says how that design lands here, on the

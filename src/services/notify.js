@@ -25,6 +25,8 @@ export const KINDS = Object.freeze({
   transfer_out: { optional: true },
   legacy: { optional: false },
   announcement: { optional: true },
+  // A Garden planting, sell-back or staff planting: it is about the member's own money, so it always goes.
+  garden: { optional: false },
 });
 
 const clip = (s, n) => String(s ?? '').trim().slice(0, n);

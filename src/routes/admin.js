@@ -23,6 +23,7 @@ import {
 import { sponsorOverview, placeUnsponsored, teamByGeneration, changeSponsorById } from '../services/sponsor.js';
 import { findUserByUsername } from '../services/users.js';
 import { shoeTierOf } from '../services/shoes.js';
+import { plantMango, approvePlant, rejectPlant, adminTrees, adminPools, dryRun } from '../services/garden.js';
 import { toUnits, fromUnits } from '../lib/money.js';
 import {
   PERMISSIONS, STAFF_ROLES, permissionsOf, can, listStaff, addStaff, updateStaff, setSuspended,
@@ -490,6 +491,29 @@ export default async function adminRoutes(app) {
   app.post('/withdrawals/:id/reject', need('withdrawals.process'), async (req) => rejectWithdrawal(ctx, req.user, {
     id: Number(req.params.id), reason: req.body?.reason, ip: req.ip,
   }));
+
+  // ======================= Garden =======================
+  // A planting names its member by id, or by email or username (what staff have in front of them).
+  const memberIdOf = async (conn, body) => {
+    if (body?.userId) return Number(body.userId);
+    const who = String(body?.member ?? '').trim().replace(/^@/, '');
+    if (!who) throw new ValidationError('Enter the member (email or username)');
+    const [[u]] = await conn.query('SELECT id FROM users WHERE email = ? OR username = ? LIMIT 1', [who.toLowerCase(), who]);
+    if (!u) throw new ValidationError(`No member found for ${who}`);
+    return Number(u.id);
+  };
+  // The settings (share, split, prices, lock, commission) are saved through /settings. These are the trees and the pools.
+  app.get('/garden/trees', need('garden.view'), async (req) => adminTrees(db, {
+    status: req.query.status || null, tree: req.query.tree || null, q: req.query.q || null, page: page(req.query), pageSize: PAGE_SIZE,
+  }));
+  app.get('/garden/pools', need('garden.view'), async () => adminPools(db));
+  app.post('/garden/dry-run', need('garden.view'), async (req) => dryRun(db, { price: req.body?.price, commission: req.body?.commission ?? '0' }));
+  app.post('/garden/plant', need('garden.plant'), async (req) => plantMango(ctx, req.user, {
+    userId: await memberIdOf(db, req.body), trees: req.body?.trees, lockUntil: req.body?.lockUntil || null, otcRef: req.body?.otcRef,
+    reason: req.body?.reason, note: req.body?.note, ip: req.ip,
+  }));
+  app.post('/garden/plant/:id/approve', need('garden.approve'), async (req) => approvePlant(ctx, req.user, Number(req.params.id), { ip: req.ip }));
+  app.post('/garden/plant/:id/reject', need('garden.approve'), async (req) => rejectPlant(ctx, req.user, Number(req.params.id), { reason: req.body?.reason, ip: req.ip }));
 
   // ======================= Settings =======================
   app.get('/settings', need(null), async () => ({ ...(await currentSettings(db)), alliEnabled: !!cfg.chain.alliAddress }));

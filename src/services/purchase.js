@@ -5,8 +5,10 @@ import { post } from './ledger.js';
 import { isActiveMember } from './users.js';
 import { shoeTierOf } from './shoes.js';
 import { notify } from './notify.js';
+import { addRain } from './gardenPool.js';
 
 const usd = (v) => Number(fromUnits(v)).toLocaleString('en-US', { maximumFractionDigits: 6 });
+const commissionSum = (paid) => paid.reduce((t, c) => t + toUnits(c.amount), 0n);
 const who = (u) => (u.username ? `@${u.username}` : 'A member of your team');
 
 /** Returns the earlier purchase for this idempotency key, if any. */
@@ -140,6 +142,7 @@ export async function buyMembership(db, { userId, idempotencyKey = null, now = n
     );
 
     const commissions = await payCommissions(conn, { buyer, purchaseId, price, cfg, now });
+    await addRain(conn, { purchaseId, price, commissionPaid: commissionSum(commissions), cfg, settingsId: settings.id });
     const until = expires.toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric', timeZone: 'UTC' });
     await notify(conn, userId, {
       kind: 'membership', title: `Membership active until ${until}`,
@@ -204,6 +207,7 @@ export async function buyExtraRuns(db, { userId, quantity, idempotencyKey = null
     const commissions = cfg.extraRunCommission
       ? await payCommissions(conn, { buyer, purchaseId, price, cfg, now, percentOnly: true, what: `${qty} extra run${qty === 1 ? '' : 's'}` })
       : [];
+    await addRain(conn, { purchaseId, price, commissionPaid: commissionSum(commissions), cfg, settingsId: settings.id });
     return { purchaseId, price: fromUnits(price), runCyclesAdded: qty, commissions };
   });
 }

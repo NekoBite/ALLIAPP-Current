@@ -221,7 +221,7 @@ function pager(p, onGo) {
 function pill(status) {
   const map = {
     active: 'p-green', sent: 'p-green', applied: 'p-green', inactive: 'p-grey', cancelled: 'p-grey',
-    pending_review: 'p-amber', approved: 'p-amber', sending: 'p-amber', pending: 'p-amber',
+    pending_review: 'p-amber', pending_approval: 'p-amber', sold: 'p-grey', approved: 'p-amber', sending: 'p-amber', pending: 'p-amber',
     rejected: 'p-red', failed: 'p-red', suspended: 'p-red', superadmin: 'p-accent', admin: 'p-grey',
   };
   return `<span class="pill ${map[status] || 'p-grey'}">${esc(String(status).replace('_', ' '))}</span>`;
@@ -238,6 +238,7 @@ const PAGES = [
   { id: 'dashboard', label: 'Dashboard', icon: '◧', allow: () => can('finance.view'), render: pageDashboard },
   { group: 'Operations' },
   { id: 'members', label: 'Members', icon: '◉', allow: () => can('members.view'), render: pageMembers },
+  { id: 'garden-trees', label: 'Garden trees', icon: '❦', allow: () => can('garden.view'), render: pageGardenTrees },
   { id: 'withdrawals', label: 'Withdrawals', icon: '⇪', allow: () => can('withdrawals.process') || can('finance.view'), render: pageWithdrawals },
   { id: 'commissions', label: 'Commissions', icon: '⑂', allow: () => can('finance.view'), render: pageCommissions },
   { id: 'legacy', label: 'Old accounts', icon: '⟲', allow: () => can('members.legacy'), render: pageLegacy },
@@ -1038,6 +1039,71 @@ async function pageQuests(el) {
   }), 'Star swap').catch(fail);
   $('#q-save-gold', el).onclick = () => save(() => ({ goldDirectReferrals: Number($('#q-gold', el).value) }), 'Gold rule').catch(fail);
   $('#q-save-steps', el).onclick = () => save(() => ({ maxStepsPerMinute: Number($('#q-spm', el).value) }), 'Step counting').catch(fail);
+}
+
+// ============================== Garden trees and pools ==============================
+// Who owns which grove, the plantings waiting for a second staff member, what each pool holds and owes, and a dry run of a
+// sale. Settings are on the Garden page under Configuration.
+async function pageGardenTrees(el) {
+  const f = { status: '', tree: '', q: '', page: 1 };
+  el.innerHTML = header('Garden trees', 'Groves, plantings waiting for approval, and what each pool holds and owes', can('garden.plant') ? '<button class="primary" id="gt-plant">Plant Mangos for a member</button>' : '') + `
+    <div id="gt-pools"></div>
+    <div class="card" style="margin-top:14px"><h3>Dry run</h3>
+      <form id="gt-dry" class="row"><input name="price" placeholder="Sale price (USDT)" value="25" style="max-width:160px"><input name="commission" placeholder="Commission paid (USDT)" value="0" style="max-width:200px"><button>What would it add?</button></form>
+      <div id="gt-dry-out" class="note" style="margin-top:8px"></div></div>
+    <div class="filters" style="margin-top:14px"><div class="seg" id="gt-tabs">${[['', 'All'], ['pending_approval', 'Waiting for approval'], ['active', 'Active'], ['sold', 'Sold'], ['rejected', 'Rejected']].map(([k, l]) => `<button data-s="${k}">${l}</button>`).join('')}</div>
+      <form id="gt-f" class="row"><input name="q" placeholder="email, username or OTC reference" style="min-width:260px"><button>Search</button></form></div>
+    <div id="gt-list"></div>`;
+  const pools = async () => {
+    const rows = await api('/admin/garden/pools');
+    $('#gt-pools', el).innerHTML = `<div class="grid g2">${rows.map((p) => `<div class="card"><h3>${p.pool === 'mango' ? 'Mango pool' : 'Cherry pool'}</h3>
+      <dl class="kv big"><dt>Trees (groves)</dt><dd>${num(p.trees, 0)} (${num(p.groves, 0)})</dd><dt>Staked value</dt><dd>${usdt(p.totalValue)} USDT</dd>
+      <dt>Rain today</dt><dd>${usdt(p.rainToday)} USDT</dd><dt>Rain booked, all time</dt><dd>${usdt(p.rainTotal)} USDT</dd><dt>Picked by members</dt><dd>${usdt(p.pickedTotal)} USDT</dd>
+      <dt>Unpicked fruit owed to members</dt><dd><b style="color:var(--amber)">${usdt(p.unpickedOwed)} USDT</b></dd><dt>Rounding dust</dt><dd>${esc(p.dust)}</dd></dl></div>`).join('')}</div>`;
+  };
+  const list = async () => {
+    el.querySelectorAll('#gt-tabs button').forEach((b) => b.classList.toggle('on', b.dataset.s === f.status));
+    const r = await api(`/admin/garden/trees?${new URLSearchParams(f)}`);
+    const wrap = $('#gt-list', el);
+    wrap.innerHTML = `<div class="table-wrap"><table><thead><tr><th>Planted</th><th>Member</th><th>Tree</th><th class="num">Trees</th><th class="num">Holds / paid</th><th class="num">Weight (USDT)</th><th>Locked until</th><th>OTC ref</th><th>Status</th><th></th></tr></thead><tbody>
+      ${r.rows.map((s) => `<tr><td>${dt(s.planted_at || s.created_at)}</td><td><button class="link" data-member="${s.user_id}">${esc(s.username || s.email)}</button><div class="note mono">${esc(s.email)}</div></td>
+        <td>${s.tree === 'mango' ? 'Mango' : 'Cherry'}</td><td class="num">${num(s.trees, 0)}</td>
+        <td class="num">${s.tree === 'mango' ? (s.alli_paid ? `${num(s.alli_paid, 0)} ALLI` : `${num(Number(s.trees) * Number((s.price_per_tree) || 0), 0)} ALLI`) : `${usdt(s.usdt_paid)} USDT`}</td>
+        <td class="num">${s.value ? usdt(s.value) : '–'}</td><td>${s.lock_until ? dt(s.lock_until) : '–'}</td>
+        <td>${esc(s.otc_ref || '')}${s.reason ? `<div class="note">${esc(s.reason)}</div>` : ''}</td>
+        <td>${pill(s.status)}${s.planted_by_email && s.source === 'staff_otc' ? `<div class="note">planted by ${esc(s.planted_by_email)}</div>` : ''}${s.approved_by_email ? `<div class="note">${s.status === 'rejected' ? 'rejected' : 'approved'} by ${esc(s.approved_by_email)}</div>` : ''}</td>
+        <td>${s.status === 'pending_approval' && can('garden.approve') ? `<button class="primary" data-ok="${s.id}">Approve</button> <button class="danger" data-no="${s.id}">Reject</button>` : ''}</td></tr>`).join('') || '<tr><td colspan="10" class="empty">No trees</td></tr>'}
+    </tbody></table></div>`;
+    wrap.appendChild(pager(r, (p) => { f.page = p; list().catch(fail); }));
+    wrap.querySelectorAll('[data-member]').forEach((b) => b.onclick = () => memberDrawer(Number(b.dataset.member)));
+    wrap.querySelectorAll('[data-ok]').forEach((b) => b.onclick = async () => {
+      const v = await modal({ title: 'Approve planting', text: 'The Mango goes live and shares every Run sale from now on. Its weight is fixed at today\'s ALLI price.', confirm: 'Approve' });
+      if (v) api(`/admin/garden/plant/${b.dataset.ok}/approve`, { method: 'POST' }).then(() => { toast('Approved'); pools(); list(); }).catch(fail);
+    });
+    wrap.querySelectorAll('[data-no]').forEach((b) => b.onclick = async () => {
+      const v = await modal({ title: 'Reject planting', fields: [{ name: 'reason', label: 'Reason', type: 'textarea' }], confirm: 'Reject' });
+      if (v) api(`/admin/garden/plant/${b.dataset.no}/reject`, { method: 'POST', body: v }).then(() => { toast('Rejected'); list(); }).catch(fail);
+    });
+  };
+  $('#gt-tabs', el).onclick = (e) => { if (e.target.dataset.s !== undefined) { f.status = e.target.dataset.s; f.page = 1; list().catch(fail); } };
+  $('#gt-f', el).onsubmit = (e) => { e.preventDefault(); f.q = new FormData(e.target).get('q'); f.page = 1; list().catch(fail); };
+  $('#gt-dry', el).onsubmit = (e) => {
+    e.preventDefault();
+    const d = Object.fromEntries(new FormData(e.target));
+    api('/admin/garden/dry-run', { method: 'POST', body: d }).then((r) => {
+      $('#gt-dry-out', el).innerHTML = `Profit ${usdt(r.profit)} USDT × ${esc(r.gardenShare)}% = <b>${usdt(r.rain)} USDT</b> of rain. Mango pool: ${usdt(r.pools.mango.rain)} USDT${r.pools.mango.booked ? '' : ' (no trees: stays with the platform)'}. Cherry pool: ${usdt(r.pools.cherry.rain)} USDT${r.pools.cherry.booked ? '' : ' (no trees: stays with the platform)'}.`;
+    }).catch(fail);
+  };
+  const plant = $('#gt-plant', el);
+  if (plant) plant.onclick = async () => {
+    const v = await modal({ title: 'Plant Mangos for a member', text: 'For ALLI bought OTC outside the app. Each tree holds 1,000,000 ALLI at the starting price. A second staff member approves before the trees exist.',
+      fields: [{ name: 'member', label: 'Member (email or username)' }, { name: 'trees', label: 'Number of trees', type: 'number' }, { name: 'otcRef', label: 'OTC reference (deal or payment reference)' },
+        { name: 'lockUntil', label: 'Lock end date (blank = the default lock from today)', type: 'date' }, { name: 'reason', label: 'Reason (staff only)', type: 'textarea' }, { name: 'note', label: 'Note the member sees (optional)' }], confirm: 'Submit for approval' });
+    if (!v) return;
+    api('/admin/garden/plant', { method: 'POST', body: { ...v, trees: Number(v.trees), lockUntil: v.lockUntil || null } }).then(() => { toast('Planting submitted'); pools(); list(); }).catch(fail);
+  };
+  await pools();
+  await list();
 }
 
 // ============================== Garden ==============================
