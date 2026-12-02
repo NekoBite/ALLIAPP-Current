@@ -141,6 +141,10 @@ What follows from it:
 
 ## 3. Server: the money layer
 
+> **Superseded by section 0** (2 Dec 2026): the rain accumulator, hidden fruit paid on pick, the Mango and Cherry pools and
+> the six-month lock below are the earlier design. What is built pays stakers straight into their wallets at each sale.
+> The routes, tests and back-office notes further down are mostly still right in shape; where they disagree, section 0 wins.
+
 ### How "instant" and "hidden until picked" work together
 
 1. **At each Run sale:**
