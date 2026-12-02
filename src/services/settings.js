@@ -92,17 +92,21 @@ export const SETTING_DEFAULTS = Object.freeze({
   // Garden staking (docs/garden-design.md). Five pools, one tree each. Every sale pays each pool `pctOfSale` % of its price,
   // shared by the seeds staked in it: a staker's share is their seeds ÷ `capSeeds` (1,000 seeds of 1,000,000 ALLI =
   // 1,000,000,000 ALLI), and the part of a pool nobody has staked stays with the platform. Paid straight to the wallet.
-  // members: current members stake ALLI (needs an active membership); public: anyone stakes ALLI (bought on an exchange);
-  // investors and owner: planted by staff; usdt: anyone buys seeds with USDT (off at launch).
+  // Who stakes: `memberStaking` lets members stake themselves (otherwise only staff give seeds); `whitelistOnly` limits
+  // that to the pool's whitelist (garden_whitelist); `requireMembership` to members with an active ALLI RUN membership.
+  // members (pool 1): the client's OTC stakers, whitelist only; public (pool 2): ALLI RUN members; investors and owner:
+  // given by staff; usdt: anyone buys seeds with USDT (off at launch). Staff can give seeds in any pool.
   gardenEnabled: false,
   gardenPools: {
-    members: { active: false, pctOfSale: '4', seedSize: '1000000', capSeeds: 1000 },
-    public: { active: false, pctOfSale: '4', seedSize: '1000000', capSeeds: 1000 },
-    investors: { active: false, pctOfSale: '4', seedSize: '1000000', capSeeds: 1000 },
-    owner: { active: false, pctOfSale: '12', seedSize: '1000000', capSeeds: 1000 },
-    usdt: { active: false, pctOfSale: '0', seedSize: '100', capSeeds: 1000 },
+    members: { active: false, pctOfSale: '4', seedSize: '1000000', capSeeds: 1000, memberStaking: true, whitelistOnly: true, requireMembership: false },
+    public: { active: false, pctOfSale: '4', seedSize: '1000000', capSeeds: 1000, memberStaking: true, whitelistOnly: false, requireMembership: true },
+    investors: { active: false, pctOfSale: '4', seedSize: '1000000', capSeeds: 1000, memberStaking: false, whitelistOnly: false, requireMembership: false },
+    owner: { active: false, pctOfSale: '12', seedSize: '1000000', capSeeds: 1000, memberStaking: false, whitelistOnly: false, requireMembership: false },
+    usdt: { active: false, pctOfSale: '0', seedSize: '100', capSeeds: 1000, memberStaking: true, whitelistOnly: false, requireMembership: false },
   },
   // Recorded for every sale while the Garden is on (the back office reports them; nothing is sent on-chain yet).
+  // ALLI charged each time a member collects the fruit of more than one tree in one tap. 0 = free. One tree at a time is free.
+  gardenCollectAllFeeAlli: '0',
   gardenBuybackPct: '20',
   gardenTeamPct: '6',
   gardenLockMonths: 3,
@@ -315,7 +319,7 @@ export function validateSettings(cfg) {
 
 export const GARDEN_POOLS = Object.freeze(['members', 'public', 'investors', 'owner', 'usdt']);
 export const GARDEN_POOL_NAMES = Object.freeze({
-  members: 'Current members (Apple)', public: 'General public (Orange)', investors: 'Investors (Mango)', owner: 'Owner (Pineapple)', usdt: 'USDT tree (Cherry)',
+  members: 'OTC stakers (Apple)', public: 'ALLI RUN members (Orange)', investors: 'Investors (Mango)', owner: 'Owner (Pineapple)', usdt: 'USDT tree (Cherry)',
 });
 
 /**
@@ -351,8 +355,15 @@ function validateGarden(w, out) {
     if (!Number.isInteger(p.capSeeds) || p.capSeeds < 1 || p.capSeeds > 1_000_000_000) {
       throw new ValidationError(`${name}: the pool size must be a whole number of seeds from 1 to 1,000,000,000`);
     }
-    out.gardenPools[key] = { active: p.active === true, pctOfSale: pct(p.pctOfSale, `${name}: the share of each sale`), seedSize: fromUnits(seed), capSeeds: p.capSeeds };
+    out.gardenPools[key] = {
+      active: p.active === true, pctOfSale: pct(p.pctOfSale, `${name}: the share of each sale`), seedSize: fromUnits(seed), capSeeds: p.capSeeds,
+      memberStaking: p.memberStaking === true, whitelistOnly: p.whitelistOnly === true, requireMembership: p.requireMembership === true,
+    };
   }
+  let fee;
+  try { fee = toUnits(w.gardenCollectAllFeeAlli ?? '0'); } catch { throw new ValidationError('The collect-all fee must be a number of ALLI'); }
+  if (fee < 0n || fee > toUnits('1000000000')) throw new ValidationError('The collect-all fee must be between 0 and 1,000,000,000 ALLI');
+  out.gardenCollectAllFeeAlli = fromUnits(fee);
   out.gardenBuybackPct = pct(w.gardenBuybackPct, 'The buyback share');
   out.gardenTeamPct = pct(w.gardenTeamPct, 'The team share');
   if (total > toUnits('100')) throw new ValidationError('The Garden pools, buyback and team add up to more than 100% of a sale');

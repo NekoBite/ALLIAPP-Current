@@ -16,8 +16,8 @@ the Google Sheet "ALLI Garden Staking Model" (Split and Pools tabs).
 
 | Bucket | % | USD | Tree |
 |---|---|---|---|
-| Pool 1: current members | 4 | 1.00 | Apple |
-| Pool 2: general public (ALLI bought on an exchange) | 4 | 1.00 | Orange |
+| Pool 1: the client's OTC stakers (whitelist only) | 4 | 1.00 | Apple |
+| Pool 2: public, ALLI RUN members only (ALLI bought on an exchange) | 4 | 1.00 | Orange |
 | Pool 3: investors (OTC, staff-planted) | 4 | 1.00 | Mango |
 | Pool 4: owner (staff-planted) | 12 | 3.00 | Pineapple |
 | Pool 5: USDT tree (switch, off at launch) | 0 | 0.00 | Cherry |
@@ -36,12 +36,24 @@ the Google Sheet "ALLI Garden Staking Model" (Split and Pools tabs).
   (`GET /api/me/garden/dividends?pool=owner`: seeds and share, what one membership pays, totals for today, 7 and 30 days
   and all time, a day-by-day series and the latest payments). Each staker's ledger row points at its inflow
   (`ref_type = 'garden_inflow'`), which is what lets any pool be reported this way.
+- **A member can hold many trees, of one kind or several** (each staking or each tree given is its own stake, with its
+  own lock). A tree is 1,000,000 ALLI.
+- **Trees given for an OTC deal** can carry the ALLI amount the admin agreed (`alliAmount` when giving them): that is what
+  the member takes out when they unstake, all or in part, whatever the seeds are worth.
+- **Collect all.** One tap picks up the fruit of every tree. When that is more than one tree it costs
+  `gardenCollectAllFeeAlli` ALLI (0 at launch), from the in-app ALLI balance (`alli_entries` kind `garden_collect_fee`,
+  migration 030). Picking up one tree at a time is always free.
 - **Picking up the fruit** moves no money: the app shows the shares already paid since the last pick-up, in a popup.
   The member is notified once ("Your fruit is ready") when fruit appears on a bare tree.
-- **Who stakes where:** pool 1 needs an active membership; pool 2 is open to anyone; both stake ALLI from the in-app
-  balance (members buy ALLI on an exchange and deposit it). Pools 3 and 4 are planted by staff, with a second staff
-  member approving. Pool 5 buys seeds with USDT (the ALLI it returns is fixed at that day's price) and is off until staff
-  switch it on and give it a share.
+- **Who stakes where (owner, 2 Dec 2026):** pool 1 is for the client's OTC stakers: only members on its **whitelist**
+  stake there themselves. Pool 2 is public, but a member needs an **active ALLI RUN membership** to stake. Both stake
+  ALLI from the in-app balance. Investors and owner are given by staff only; the USDT tree (off at launch) is open to
+  anyone. Each rule is a per-pool setting (`memberStaking`, `whitelistOnly`, `requireMembership`), so staff can put a
+  whitelist on any pool. Taking a member off a whitelist leaves the seeds they hold.
+- **Staff give seeds ("give a tree") in any pool**, whitelisted or not: nothing is taken from the member's balance, a
+  second staff member approves, and the seeds count from approval. A USDT-tree seed given this way holds the ALLI its
+  USDT price buys that day. Whitelists: `garden_whitelist` (migration 029), managed on the Garden trees page under
+  `garden.whitelist`.
 - **Locked for 3 months** (`gardenLockMonths`). After that a staker takes out any number of seeds: the ALLI comes back to
   the in-app balance, the share falls with it, and the room opens for anyone else. A full pool refuses new seeds.
 - **Buyback and team** are recorded per sale in `garden_allocations` and reported on the Garden trees page. Nothing is sent

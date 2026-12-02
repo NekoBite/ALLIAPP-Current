@@ -18,8 +18,9 @@ export const PERMISSIONS = Object.freeze({
   'wallet.view': 'View the hot wallet and the treasury',
   'notifications.send': 'Send announcements to members (in the app and by email)',
   'garden.view': 'View Garden trees, pools and what is owed to members',
-  'garden.plant': 'Plant Mango trees for members (OTC)',
-  'garden.approve': 'Approve or reject staff-planted Mango trees (a second staff member)',
+  'garden.plant': 'Give members seeds in any Garden pool (OTC and manual stakes)',
+  'garden.approve': 'Approve or reject seeds given by staff (a second staff member)',
+  'garden.whitelist': 'Add members to and remove them from each Garden pool\'s whitelist',
   'audit.view': 'View audit logs',
 });
 
