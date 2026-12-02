@@ -23,7 +23,7 @@ import {
 import { sponsorOverview, placeUnsponsored, teamByGeneration, changeSponsorById } from '../services/sponsor.js';
 import { findUserByUsername } from '../services/users.js';
 import { shoeTierOf } from '../services/shoes.js';
-import { plantMango, approvePlant, rejectPlant, adminTrees, adminPools, dryRun } from '../services/garden.js';
+import { plantForMember, approvePlant, rejectPlant, adminTrees, adminPools, dryRun } from '../services/garden.js';
 import { toUnits, fromUnits } from '../lib/money.js';
 import {
   PERMISSIONS, STAFF_ROLES, permissionsOf, can, listStaff, addStaff, updateStaff, setSuspended,
@@ -34,7 +34,7 @@ const COMMISSION_KEYS = [
   'membershipPrice', 'membershipDays', 'runCyclesPerMembership', 'requireActiveMembership', 'rollupCommission', 'commissionLevels',
   'extraRunPrice', 'extraRunMaxPerMonth', 'extraRunCommission', 'signupRunCycles',
   // Garden money settings: the payout share and split, the tree prices and the Garden referral commission.
-  'gardenShare', 'gardenSplit', 'gardenTreePrices', 'gardenCommission',
+  'gardenPools', 'gardenBuybackPct', 'gardenTeamPct', 'gardenCommission',
 ];
 
 /** ?from=YYYY-MM-DD&to=YYYY-MM-DD (inclusive). Defaults to the last 30 days. */
@@ -508,8 +508,8 @@ export default async function adminRoutes(app) {
   }));
   app.get('/garden/pools', need('garden.view'), async () => adminPools(db));
   app.post('/garden/dry-run', need('garden.view'), async (req) => dryRun(db, { price: req.body?.price, commission: req.body?.commission ?? '0' }));
-  app.post('/garden/plant', need('garden.plant'), async (req) => plantMango(ctx, req.user, {
-    userId: await memberIdOf(db, req.body), trees: req.body?.trees, lockUntil: req.body?.lockUntil || null, otcRef: req.body?.otcRef,
+  app.post('/garden/plant', need('garden.plant'), async (req) => plantForMember(ctx, req.user, {
+    pool: req.body?.pool, userId: await memberIdOf(db, req.body), seeds: req.body?.seeds, lockUntil: req.body?.lockUntil || null, otcRef: req.body?.otcRef,
     reason: req.body?.reason, note: req.body?.note, ip: req.ip,
   }));
   app.post('/garden/plant/:id/approve', need('garden.approve'), async (req) => approvePlant(ctx, req.user, Number(req.params.id), { ip: req.ip }));

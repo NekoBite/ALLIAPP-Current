@@ -1,29 +1,33 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { validateSettings, SETTING_DEFAULTS } from '../src/services/settings.js';
+import { validateSettings, gardenPoolsOf } from '../src/services/settings.js';
 
 const base = { membershipPrice: '25', membershipDays: 30, runCyclesPerMembership: 1, commissionLevels: [] };
 
-test('Garden settings default to the owner\'s starting prices and are kept by validateSettings', () => {
+test('the Garden starts with the client\'s split: 4 / 4 / 4 / 12 % to the pools, 20 % buyback, 6 % team, a 3-month lock', () => {
   const out = validateSettings(base);
-  assert.equal(out.gardenTreePrices.mango, '1000000');
-  assert.equal(out.gardenTreePrices.cherry, '100');
+  assert.deepEqual(Object.fromEntries(Object.entries(out.gardenPools).map(([k, p]) => [k, p.pctOfSale])), { members: '4', public: '4', investors: '4', owner: '12', usdt: '0' });
+  assert.equal(out.gardenPools.members.seedSize, '1000000');
+  assert.equal(out.gardenPools.members.capSeeds, 1000); // 1,000 seeds of 1,000,000 ALLI = 1,000,000,000 ALLI
+  assert.equal(out.gardenBuybackPct, '20');
+  assert.equal(out.gardenTeamPct, '6');
+  assert.equal(out.gardenLockMonths, 3);
   assert.equal(out.gardenEnabled, false);
-  assert.deepEqual(out.gardenSplit, SETTING_DEFAULTS.gardenSplit);
+});
+
+test('saved settings from the two-tree Garden are ignored, and each pool keeps its own defaults', () => {
+  const pools = gardenPoolsOf({ gardenPools: { mango: { active: true }, cherry: { active: true }, owner: { pctOfSale: '10' } } });
+  assert.deepEqual(Object.keys(pools), ['members', 'public', 'investors', 'owner', 'usdt']);
+  assert.equal(pools.owner.pctOfSale, '10');
+  assert.equal(pools.owner.capSeeds, 1000);
 });
 
 test('Garden settings that make no sense are refused', () => {
-  assert.throws(() => validateSettings({ ...base, gardenShare: '101' }), /between 0 and 100/);
-  assert.throws(() => validateSettings({ ...base, gardenSplit: { mango: 50, cherry: 40 } }), /add up to 100/);
-  assert.throws(() => validateSettings({ ...base, gardenTreePrices: { mango: '0', cherry: '100' } }), /more than 0/);
+  const pools = (patch) => ({ ...base, gardenPools: { owner: { pctOfSale: '12', seedSize: '1000000', capSeeds: 1000, ...patch } } });
+  assert.throws(() => validateSettings(pools({ pctOfSale: '101' })), /between 0 and 100/);
+  assert.throws(() => validateSettings(pools({ seedSize: '0' })), /seed size must be more than 0/);
+  assert.throws(() => validateSettings(pools({ capSeeds: 0 })), /pool size/);
+  assert.throws(() => validateSettings({ ...base, gardenBuybackPct: '80' }), /more than 100%/);
   assert.throws(() => validateSettings({ ...base, gardenLockMonths: 0 }), /months/);
-  assert.throws(() => validateSettings({ ...base, gardenCommission: { levels: [{ type: 'percent', value: '60' }, { type: 'percent', value: '41' }] } }), /more than 100/);
-  assert.throws(() => validateSettings({ ...base, gardenCommission: { levels: [{ type: 'fixed', value: '101' }] } }), /exceeds the Cherry price/);
-});
-
-test('A saved Garden setting survives validation', () => {
-  const out = validateSettings({ ...base, gardenShare: '12.5', gardenSplit: { mango: 70, cherry: 30 }, gardenTreePrices: { mango: '2000000', cherry: '150' } });
-  assert.equal(out.gardenShare, '12.5');
-  assert.deepEqual(out.gardenSplit, { mango: 70, cherry: 30 });
-  assert.equal(out.gardenTreePrices.mango, '2000000');
+  assert.throws(() => validateSettings({ ...base, gardenCommission: { levels: [{ type: 'fixed', value: '101' }] } }), /seed price/);
 });

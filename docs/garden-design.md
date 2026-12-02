@@ -6,6 +6,51 @@ Run sale, hidden fruit that members pick, selling a tree back, and the play laye
 including the owner's decisions in its section 15. This file says how that design lands here, on the
 live site and in the back office._
 
+## 0. Five pools (owner and client, 2 Dec 2026): what is built now
+
+**This section supersedes the money model in section 3** (rain shared by tree value, hidden fruit picked to be paid,
+Mango and Cherry pools, a 6-month lock). The web and back-office notes elsewhere still hold. The client's numbers are in
+the Google Sheet "ALLI Garden Staking Model" (Split and Pools tabs).
+
+**Every sale is split by percentage of its price.** At a 25 USD membership:
+
+| Bucket | % | USD | Tree |
+|---|---|---|---|
+| Pool 1: current members | 4 | 1.00 | Longan |
+| Pool 2: general public (ALLI bought on an exchange) | 4 | 1.00 | Lychee |
+| Pool 3: investors (OTC, staff-planted) | 4 | 1.00 | Mango |
+| Pool 4: owner (staff-planted) | 12 | 3.00 | Banyan |
+| Pool 5: USDT tree (switch, off at launch) | 0 | 0.00 | Cherry |
+| Referral commission (at most) | 50 | 12.50 | the existing levels |
+| Buyback | 20 | 5.00 | recorded |
+| Team (app development + marketing) | 6 | 1.50 | recorded |
+
+- **A pool is shared by seed.** A seed is 1,000,000 ALLI (pool 5: 100 USDT); a pool holds 1,000 seeds (1,000,000,000
+  ALLI). A staker's share is their seeds ÷ 1,000: 10,000,000 ALLI is 1 % of the pool, so 0.01 USD of each 1.00 USD.
+- **The part nobody has staked stays with the platform** (`kept_total`).
+- **Paid straight into the USDT wallet at every sale**, in the sale's transaction (`payStakers` in
+  `src/services/gardenPool.js`), with a `garden_reward` ledger row per staker. Set-based SQL: a few statements per pool
+  whatever the number of stakers. The pools never take more than the sale has left after the commission it paid.
+- **Picking up the fruit** moves no money: the app shows the shares already paid since the last pick-up, in a popup.
+  The member is notified once ("Your fruit is ready") when fruit appears on a bare tree.
+- **Who stakes where:** pool 1 needs an active membership; pool 2 is open to anyone; both stake ALLI from the in-app
+  balance (members buy ALLI on an exchange and deposit it). Pools 3 and 4 are planted by staff, with a second staff
+  member approving. Pool 5 buys seeds with USDT (the ALLI it returns is fixed at that day's price) and is off until staff
+  switch it on and give it a share.
+- **Locked for 3 months** (`gardenLockMonths`). After that a staker takes out any number of seeds: the ALLI comes back to
+  the in-app balance, the share falls with it, and the room opens for anyone else. A full pool refuses new seeds.
+- **Buyback and team** are recorded per sale in `garden_allocations` and reported on the Garden trees page. Nothing is sent
+  on-chain.
+- **Lock order** (`lockPools`): pool rows, then member rows, then balances. A sale locks every pool and every staker's
+  row before its buyer, so crediting stakers never waits on a staker waiting on the sale.
+- **Migration 028** reshapes 027's tables: a Mango becomes an investors' stake and a Cherry a USDT-tree stake, one seed
+  per tree. Earlier inflows and picks are cleared (the Garden was off, so none moved money).
+- **Routes:** `GET /api/me/garden` (the portfolio: every pool, the member's seeds and share, what one membership pays
+  them), `POST /api/me/garden/stake` `{ pool, seeds }`, `POST /api/me/garden/usdt` `{ seeds }`,
+  `POST /api/me/garden/stakes/:id/unstake` `{ seeds? }` (all with an Idempotency-Key), `POST /api/me/garden/pick-up`
+  `{ stakeId? }`, `GET /api/me/garden/picks`. Staff: `POST /api/admin/garden/plant` `{ pool, member, seeds, ... }`, approve,
+  reject, trees, pools (with buyback and team totals), dry run.
+
 ## 1. One design, two surfaces, and the web goes first
 
 - **The owner's rule is "anything in the app is also on the web".** The member site is the app's web

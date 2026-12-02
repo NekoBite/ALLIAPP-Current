@@ -89,15 +89,23 @@ export const SETTING_DEFAULTS = Object.freeze({
   alliPriceUsdt: '0',
   swapEnabled: false,
   swapMinStars: 1,
-  // Garden (docs/garden-design.md). Staff set these now; the member Garden reads them once it ships.
-  // gardenShare: % of Run profit (price − commission paid) that becomes rain. gardenSplit: % of the rain per pool (adds to 100).
-  // gardenTreePrices: per tree, the Mango in ALLI and the Cherry in USDT. A price change affects new trees only.
+  // Garden staking (docs/garden-design.md). Five pools, one tree each. Every sale pays each pool `pctOfSale` % of its price,
+  // shared by the seeds staked in it: a staker's share is their seeds ÷ `capSeeds` (1,000 seeds of 1,000,000 ALLI =
+  // 1,000,000,000 ALLI), and the part of a pool nobody has staked stays with the platform. Paid straight to the wallet.
+  // members: current members stake ALLI (needs an active membership); public: anyone stakes ALLI (bought on an exchange);
+  // investors and owner: planted by staff; usdt: anyone buys seeds with USDT (off at launch).
   gardenEnabled: false,
-  gardenShare: '0',
-  gardenSplit: { mango: 60, cherry: 40 },
-  gardenTreePrices: { mango: '1000000', cherry: '100' },
-  gardenLockMonths: 6,
-  gardenPools: { mango: { active: false }, cherry: { active: false, maxTreesPerMember: 0 } },
+  gardenPools: {
+    members: { active: false, pctOfSale: '4', seedSize: '1000000', capSeeds: 1000 },
+    public: { active: false, pctOfSale: '4', seedSize: '1000000', capSeeds: 1000 },
+    investors: { active: false, pctOfSale: '4', seedSize: '1000000', capSeeds: 1000 },
+    owner: { active: false, pctOfSale: '12', seedSize: '1000000', capSeeds: 1000 },
+    usdt: { active: false, pctOfSale: '0', seedSize: '100', capSeeds: 1000 },
+  },
+  // Recorded for every sale while the Garden is on (the back office reports them; nothing is sent on-chain yet).
+  gardenBuybackPct: '20',
+  gardenTeamPct: '6',
+  gardenLockMonths: 3,
   gardenPlantApproval: true,
   gardenCommission: { levels: [], requireActiveMembership: true, onStaffPlantings: false },
 });
@@ -305,40 +313,54 @@ export function validateSettings(cfg) {
   return out;
 }
 
+export const GARDEN_POOLS = Object.freeze(['members', 'public', 'investors', 'owner', 'usdt']);
+export const GARDEN_POOL_NAMES = Object.freeze({
+  members: 'Current members (Longan)', public: 'General public (Lychee)', investors: 'Investors (Mango)', owner: 'Owner (Banyan)', usdt: 'USDT tree (Cherry)',
+});
+
+/**
+ * The five pools, each filled from the defaults where the saved settings have nothing (or the earlier two-tree shape,
+ * which is ignored).
+ */
+export function gardenPoolsOf(cfg) {
+  const saved = cfg?.gardenPools ?? {};
+  const out = {};
+  for (const key of GARDEN_POOLS) out[key] = { ...SETTING_DEFAULTS.gardenPools[key], ...(saved[key] ?? {}) };
+  return out;
+}
+
 /** The Garden keys, checked and copied onto `out`. */
 function validateGarden(w, out) {
   out.gardenEnabled = w.gardenEnabled === true;
-  let share;
-  try { share = toUnits(w.gardenShare); } catch { throw new ValidationError('The Garden share must be a number'); }
-  if (share < 0n || share > toUnits('100')) throw new ValidationError('The Garden share must be between 0 and 100 percent');
-  out.gardenShare = fromUnits(share);
-
-  const sp = w.gardenSplit ?? {};
-  if (!Number.isInteger(sp.mango) || !Number.isInteger(sp.cherry) || sp.mango < 0 || sp.cherry < 0 || sp.mango + sp.cherry !== 100) {
-    throw new ValidationError('The Mango and Cherry split must be whole percentages that add up to 100');
+  const pools = gardenPoolsOf(w);
+  let total = 0n;
+  const pct = (v, what) => {
+    let u;
+    try { u = toUnits(v); } catch { throw new ValidationError(`${what} must be a number`); }
+    if (u < 0n || u > toUnits('100')) throw new ValidationError(`${what} must be between 0 and 100 percent`);
+    total += u;
+    return fromUnits(u);
+  };
+  out.gardenPools = {};
+  for (const key of GARDEN_POOLS) {
+    const p = pools[key];
+    const name = GARDEN_POOL_NAMES[key];
+    let seed;
+    try { seed = toUnits(p.seedSize); } catch { throw new ValidationError(`${name}: the seed size must be a number`); }
+    if (seed <= 0n) throw new ValidationError(`${name}: the seed size must be more than 0`);
+    if (!Number.isInteger(p.capSeeds) || p.capSeeds < 1 || p.capSeeds > 1_000_000_000) {
+      throw new ValidationError(`${name}: the pool size must be a whole number of seeds from 1 to 1,000,000,000`);
+    }
+    out.gardenPools[key] = { active: p.active === true, pctOfSale: pct(p.pctOfSale, `${name}: the share of each sale`), seedSize: fromUnits(seed), capSeeds: p.capSeeds };
   }
-  out.gardenSplit = { mango: sp.mango, cherry: sp.cherry };
-
-  const prices = {};
-  for (const [tree, unit] of [['mango', 'ALLI'], ['cherry', 'USDT']]) {
-    let v;
-    try { v = toUnits(w.gardenTreePrices?.[tree]); } catch { throw new ValidationError(`The ${tree} price must be a number`); }
-    if (v <= 0n) throw new ValidationError(`The ${tree} price (${unit}) must be more than 0`);
-    prices[tree] = fromUnits(v);
-  }
-  out.gardenTreePrices = prices;
+  out.gardenBuybackPct = pct(w.gardenBuybackPct, 'The buyback share');
+  out.gardenTeamPct = pct(w.gardenTeamPct, 'The team share');
+  if (total > toUnits('100')) throw new ValidationError('The Garden pools, buyback and team add up to more than 100% of a sale');
 
   if (!Number.isInteger(w.gardenLockMonths) || w.gardenLockMonths < 1 || w.gardenLockMonths > 60) {
     throw new ValidationError('The Garden lock must be a whole number of months from 1 to 60');
   }
   out.gardenLockMonths = w.gardenLockMonths;
-
-  const pools = w.gardenPools ?? {};
-  const maxTrees = pools.cherry?.maxTreesPerMember ?? 0;
-  if (!Number.isInteger(maxTrees) || maxTrees < 0 || maxTrees > 1_000_000) {
-    throw new ValidationError('The most Cherry trees per member must be a whole number from 0 to 1000000');
-  }
-  out.gardenPools = { mango: { active: pools.mango?.active === true }, cherry: { active: pools.cherry?.active === true, maxTreesPerMember: maxTrees } };
   out.gardenPlantApproval = w.gardenPlantApproval !== false;
 
   const gc = w.gardenCommission ?? {};
@@ -356,8 +378,8 @@ function validateGarden(w, out) {
     return { type: lvl.type, value: fromUnits(v) };
   });
   if (percent > toUnits('100')) throw new ValidationError('Garden commission percent levels total more than 100%');
-  if (fixed > toUnits(out.gardenTreePrices.cherry)) {
-    throw new ValidationError(`Garden fixed commission (${fromUnits(fixed)}) exceeds the Cherry price (${out.gardenTreePrices.cherry} USDT)`);
+  if (fixed > toUnits(out.gardenPools.usdt.seedSize)) {
+    throw new ValidationError(`Garden fixed commission (${fromUnits(fixed)}) exceeds the USDT tree's seed price (${out.gardenPools.usdt.seedSize} USDT)`);
   }
   out.gardenCommission = { levels, requireActiveMembership: gc.requireActiveMembership !== false, onStaffPlantings: gc.onStaffPlantings === true };
 }
