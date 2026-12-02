@@ -1,19 +1,31 @@
 # Handoff — the live ALLI APP site (server side), for whoever builds the next feature
 
-_Verified 2026-11-29 on `main` @ `4e29acf` (the merge of #88): `npm test` 268 passed against MariaDB, CI green, and
-`npm run docs:check` clean. The owner merges and deploys every pull request through #88 with `scripts/deploy.sh`._
+_Verified 2026-12-02 on `main` @ `d3c3b0e` (the merge of #95): `npm test` 296 passed against MariaDB 10.11, CI green, and
+`npm run docs:check` clean. The Garden (#91 to #95) is **merged and built end to end but not yet deployed or switched on**:
+the owner deploys with `scripts/deploy.sh` (migrations 027 to 030 run during it), then follows the switch-on order in
+`docs/HANDOVER.md`, section 6A._
 
 _**What to read first:** this file, then [`docs/project-spec.md`](../project-spec.md) (what the platform must do, with
 numbered requirements and the register of client change requests) and [`docs/HANDOVER.md`](../HANDOVER.md) (running it
 day to day). The README has the SSH cheat sheet._
 
-_**The next assignments** are both waiting on the owner: **native app downloads** (Android APK from alliapp.io, iPhone
-via TestFlight or the store; read `alli-app/docs/handoff/native-apps.md`; native sessions are already built) and
-**Garden v2** (designed, not started: `alli-app/docs/handoff/garden.md`, then `docs/garden-design.md`). The next free
-migration is **027**._
+_**The next assignments:** **deploy and switch on the Garden** (owner; `docs/HANDOVER.md` 6A), then its open points (spec
+OPEN-10 to OPEN-14: the starting split, where the OTC ALLI is held, the Garden commission levels, the legal review, the
+art) and **Phase 2** (more daily activities, the Journal, cosmetics, the Today-tab Garden card; `alli-app/docs/handoff/garden.md`).
+Also waiting on the owner: **native app downloads** (read `alli-app/docs/handoff/native-apps.md`; native sessions are
+already built). The next free migration is **031**._
 
 ### What changed since the last full verification (22 Nov)
 
+- **30 Nov to 2 Dec: the Garden and the back-office regroup** (#91 to #95; alli-app #78 to #81).
+  - **Garden:** ALLI staking in **five pools** (OTC stakers / Apple, ALLI RUN members / Orange, investors / Mango, owner /
+    Pineapple, USDT tree / Cherry). Every sale pays each pool a % of its price straight into stakers' wallets in the
+    sale's transaction (`gardenPool.payStakers`, called from `purchase.js`). Whitelists (029), staff give trees with a
+    second approval and an admin-set ALLI amount, unstake after a 3-month lock, collect all fruit for an ALLI fee (030),
+    an owner dividend report, the morning dew. Spec section 4.12; design `docs/garden-design.md` section 0.
+  - **Back office:** the menu is grouped (RUN, Garden, Members, Finance, System); a RUN, a Garden and a Finance report
+    (`src/services/reports.js`); Members shows shoe tiers, ALLI in the app and staked, and sorts by any column (ADM-8, ADM-9).
+  - Migrations 027 to 030; new permissions `garden.view`, `garden.plant`, `garden.approve`, `garden.whitelist`.
 - **24 Nov:** ALLI deposits (021), ALLI sweeping (022), the back-office ALLI report, **Credit a missed deposit**
   (`deposits.credit`), the member's own-wallet ALLI read on chain; commission roll-up (024); `npm run set-sponsor`
   (023, the `manual` sponsor source).
@@ -96,16 +108,24 @@ npm run make-superadmin -- you@example.com
   changes and the histories.
 - **`src/services/purchase.js`:**
   - Memberships and extra runs, each one transaction with the purchase and commission.
-  - **Garden v2 hooks in here.** The Garden's share of each sale's profit (its "rain") is booked
-    inside this transaction, after the commission (`gardenPool.addRain`, in the design).
-  - It is also the template for planting Cherries and paying Garden commission.
+  - **The Garden hooks in here.** `lockPools()` runs first (before the buyer's row), and after the commission
+    `gardenPool.payStakers()` pays every pool's stakers inside this same transaction (memberships and extra runs).
+  - It is also the template `garden.js` follows for the USDT tree and the Garden commission.
+- **`src/services/gardenPool.js`:** the sale split (`saleSplit`), `lockPools` (the lock order, below) and `payStakers`:
+  for each pool, one `garden_inflows` row, then set-based SQL that inserts one `garden_reward` ledger row per staker,
+  raises their balances and counts their unpicked fruit. The owner pool is `NO_FRUIT`.
+- **`src/services/garden.js`:** staking ALLI, the USDT tree, staff giving trees (`plantForMember`, `approvePlant`,
+  `rejectPlant`), `unstake`, `pickUp` (and the collect-all fee), the morning dew, `gardenView`, `dividendReport`, the staff
+  views, and the whitelist.
+- **`src/services/reports.js`:** the RUN, Garden and Finance reports and `membersByTier`, plus the SQL that works out
+  a member's shoe tier (`TIER_RANK_SQL`, the rule in `shoes.js` in SQL) so the Members list can filter and sort on it.
 - **`src/services/ledger.js`:** `post()`, the only way USDT moves. Use bigint units from
   `src/lib/money.js`.
-- **`migrations/`:** numbered SQL files, applied once in order. The next one is **031**. 027 to 030 are the Garden. Recent ones: 019 the native
+- **`migrations/`:** numbered SQL files, applied once in order. The next one is **031**. 027 to 030 are the Garden (027 the
+  first two-tree tables, 028 reshaped for five pools, 029 whitelists, 030 the collect-all fee). Recent ones: 019 the native
   app's Google sign-in codes, 020 the unverified same-email setting, 021 ALLI deposits, 022 ALLI sweeps, 023 the `manual`
   sponsor source, 024 commission roll-up, 025 transfers, 026 `worker_state.value` as TEXT. (014 is old AURA RUN accounts
-  and the default sponsor, 015 sweeps, 016 the hot wallet, 017 notifications.) Garden v2's plan below said 014–016, so
-  shift it to 027 and up.
+  and the default sponsor, 015 sweeps, 016 the hot wallet, 017 notifications.)
 - **`src/services/sweeps.js` + `src/workers/payouts.js`:** the treasury is the gas tank. The treasury worker pays
   withdrawals and sweeps deposits; it is the only process with the treasury key and the deposit seed. README,
   "The treasury and sweeping".
@@ -123,11 +143,14 @@ npm run make-superadmin -- you@example.com
 - **`public/admin/index.html`:**
   - Plain JS helpers: `api`, `modal`, `toast`, `fail`, `can`, `isSuper`.
   - `PAGES` is the page registry with an `allow` rule per page.
-  - `pageQuests` (Quests & Rewards) is the newest example of a settings page with per-card Save.
+  - `pageQuests` (Quests & Rewards) is an example of a settings page with per-card Save. `pageGarden` is the Garden
+    settings, `pageGardenTrees`, `pageGardenWhitelist` the Garden pages, and `pageRunReport`, `pageGardenReport`,
+    `pageFinanceReport` the executive reports. `PAGES` is grouped with `{ group }` rows: RUN, Garden, Members, Finance, System.
 - **`scripts/build-web.sh ../alli-app`:** rebuilds `web/app` and `web/demo` from a sibling alli-app
   checkout, then runs **`scripts/precompress.mjs`**. That writes `.br` and `.gz` copies of every script,
   wasm module and font.
-- **`docs/garden-design.md`:** Garden v2 on this server. Nothing in it is built yet.
+- **`docs/garden-design.md`:** the Garden on this server. **Section 0 is what is built** (five pools, paid at each sale);
+  the rest is the earlier design, kept for the web notes, the back office and the tests, and **section 3 is superseded**.
 
 ## Invariants
 
@@ -215,8 +238,17 @@ npm run make-superadmin -- you@example.com
 - **Transfers between members ship off** (25 Nov). They need legal sign-off before the owner switches them on
   (spec, OPEN-8). The free-tier rule of withdrawals applies to them.
 - **A sponsor set by hand is final** (24 Nov): `manual` is never replaced by the default sponsor or an old-account move.
-- **Stars are integers.** They are earned whole, from runs, and swapped whole. Garden v2 pays its fruit
-  in USDT through the ledger, not in stars, so it never touches them.
+- **Stars are integers.** They are earned whole, from runs, and swapped whole. The Garden pays in USDT through the
+  ledger, not in stars, so it never touches them.
+- **The Garden's lock order is pools, then members, then balances.** `lockPools()` locks every pool row in a fixed order
+  and takes the stakers' member rows shared; a sale calls it **before** it locks its buyer. Anything that stakes or
+  unstakes locks its pool before the member. Break the order and a sale paying a staker can deadlock with a staker
+  waiting on the sale (the race test in `test/garden.test.js` catches it). It also means all sales queue briefly on the
+  Garden's pool rows.
+- **Garden money.** USDT moves through `ledger.post` or the set-based `INSERT … SELECT` in `payStakers` (each staker still
+  gets a ledger row); ALLI moves only with an `alli_entries` row (`garden_stake`, `garden_unstake`, `garden_collect_fee`,
+  and the commission kinds). For every pool, `paid_total + kept_total = rain_total`. Fruit (`garden_stakes.unpicked`) is
+  already in the wallet: picking it up moves no money.
 - **Membership run cycles come from the member's shoe tier:**
   - `shoeTiers.*.runsPerRenewal`: Leather 1, Silver 30, Gold 30.
   - `runCyclesPerMembership` is kept in settings, but **nothing reads it any more**.
@@ -240,10 +272,12 @@ npm run make-superadmin -- you@example.com
 
 ## Deliberately not built
 
-- **The Garden, the Market, NFT shoe purchases, quests and the card.** Their app screens are behind
-  "Coming soon".
-  - The Garden v2 design is complete apart from the open questions in alli-app's handoff.
-  - `/demo/garden` shows the old v1 tree scene.
+- **The Market, NFT shoe purchases, quests and the card.** Their app screens are behind "Coming soon".
+- **Parts of the Garden:** the other daily activities (only the morning dew), the Journal, cosmetics, commissioned art
+  (the scenes are a code placeholder), a yield cap, sending staked ALLI on chain, executing the buyback (it is only
+  recorded in `garden_allocations`), and the Garden card on the Today tab (still the old preview). A staff tool to take
+  ALLI out of a stake for a member does not exist.
+- **The Garden is built but off.** `gardenEnabled` ships false; the Garden tab shows "Garden is almost ready".
 - **Long-term caching for `/demo/` assets.** Repeat visits revalidate (304), which is acceptable for a
   pitch demo.
 - ~~Native app sessions.~~ Built: a bearer token next to the cookie, and a one-time-code Google handoff. README,
@@ -286,8 +320,19 @@ npm run make-superadmin -- you@example.com
 - **A deploy does not rebuild the member site.** `web/` is committed build output. After any alli-app change, run
   `scripts/build-web.sh ../alli-app` and commit `web/`, or the site keeps the old app. It ran a 20 Nov build until
   #45, and the owner reported "missing" features that were merged but never built. `web/BUILD` names the commit.
-- **Migration numbers:** the next free one is **027** (the list is under "The map"). `docs/garden-design.md` was
-  written expecting 018–020; Garden v2 must use 027 and up. `npm run docs:check` fails when this note is behind.
+- **Migration numbers:** the next free one is **031** (the list is under "The map"). `npm run docs:check` fails when this
+  note is behind.
+- **Garden settings:** `gardenPools` has five keys (`members`, `public`, `investors`, `owner`, `usdt`) and each carries
+  `memberStaking`, `whitelistOnly` and `requireMembership`. The earlier two-tree keys (`gardenShare`, `gardenSplit`,
+  `gardenTreePrices`) are gone; settings saved with them are ignored. A new Garden setting needs a `SETTING_DEFAULTS`
+  entry, a line in `validateSettings`, a row in the spec's section 5, and (if it moves money) a place in
+  `COMMISSION_KEYS` in `routes/admin.js`.
+- **Pool names in code and in the app differ.** The `tree` column and the API use pool keys (`members` is pool 1, Apple,
+  OTC stakers; `public` is pool 2, Orange). The app maps them to trees in `src/features/garden/orchard/rules.ts`.
+- **Garden notifications:** `notify()` kind `garden` is not optional (it is about the member's own money). The "Your fruit
+  is ready" notice is inserted in bulk SQL inside `payStakers`, not through `notify()`.
+- **Test database for the Garden:** `npm test` needs MariaDB; `test/garden.test.js` and `test/reports.test.js` build their
+  own pools and stakers, and `garden.test.js` clears the Garden tables before each test.
 - **`npm test` on MariaDB 13** fails the `run-cycles` concurrency test even on unmodified `main`; CI runs MariaDB 10.11
   and is green. When it fails locally, check which version you have before debugging it.
 - **The first deploy of a change to `scripts/deploy.sh` still runs the OLD script** (the shell had already read it).
@@ -329,18 +374,16 @@ npm run make-superadmin -- you@example.com
   - A draft PR is not deployed. The owner once deployed before merging and saw no change.
   - Say clearly which PR must be merged.
 
-## Where Garden v2 plugs in
+## Where the Garden is
 
-`docs/garden-design.md` is the plan. It replaces the earlier sketch in this file, which was for the v1
-star-paying game. In short:
-- **Migrations:**
-  - **018:** pools, groves, inflows, picks, sales, commissions.
-  - **019:** the settings row.
-  - **020:** Morning dew plays.
-- **`gardenPool.addRain`** is called inside `purchase.js`'s transaction.
-- **`garden.js`:** plant, pick, sell back, and grow seeds.
-- **Routes** in `me.js` and `admin.js`, plus a back-office Garden page.
-- **No worker:** rain is shared at the moment of each sale, using an accumulator, so nothing runs at
-  night.
-- **No v1 engine port:** the v1 TypeScript engine (`care.ts`) is not ported. Garden v2's rules are
-  simple enough to live in this repo's JS services.
+Built: `docs/garden-design.md` section 0 and spec section 4.12 say what it does. The code:
+- **Migrations:** 027 (tables, two trees), 028 (five pools, inflows with `per_seed`, `garden_unstakes`,
+  `garden_allocations`), 029 (`garden_whitelist`), 030 (`garden_picks.fee_alli`, the `garden_collect_fee` kind).
+- **`purchase.js`** calls `lockPools()` and `gardenPool.payStakers()`; **`garden.js`** is everything else a member or staff
+  does; **`reports.js`** reads it for the executives.
+- **Routes:** `src/routes/me.js` (`/api/me/garden/*`) and `src/routes/admin.js` (`/api/admin/garden/*`,
+  `/api/admin/reports/*`); the pages are in `public/admin/index.html`.
+- **The app** (alli-app): `app/(tabs)/garden.tsx`, `app/garden/*`, `src/features/garden/orchard/`,
+  `src/services/api/orchard.ts` (live adapter and demo mock). Rebuild `web/` after any alli-app change.
+- **No worker:** stakers are paid inside the sale's transaction, so nothing runs at night.
+- **Switching on:** `docs/HANDOVER.md`, section 6A.

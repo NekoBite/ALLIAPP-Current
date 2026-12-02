@@ -5,15 +5,16 @@ check, and what to do when something goes wrong. Commands are in the README's
 [Server commands (SSH cheat sheet)](../README.md#server-commands-ssh-cheat-sheet); what the system must do is in
 [`project-spec.md`](project-spec.md); what a developer needs is in [`handoff/live-site.md`](handoff/live-site.md).
 
-_Written 29 Nov 2026 against `main` at the merge of #88. Keep it current the same way as the spec (spec, section 15):
-when a procedure changes, change it here in the same pull request._
+_Written 29 Nov 2026; brought up to date on 2 Dec 2026 against `main` at the merge of #95 (the Garden, the grouped back
+office and its reports). Keep it current the same way as the spec (spec, section 15): when a procedure changes, change
+it here in the same pull request._
 
 ## 1. What you have
 
 | Part | Where | What it is |
 |---|---|---|
-| Member site | `https://alliapp.io` (also `allirun.allicoin.io`) | The ALLI app in a browser: sign-up, wallet, runs, team, notices |
-| Back office | `https://admin.allicoin.io/admin/` | Staff only. Members, withdrawals, wallets, settings, announcements. It answers on that domain and no other |
+| Member site | `https://alliapp.io` (also `allirun.allicoin.io`) | The ALLI app in a browser: sign-up, wallet, runs, team, notices, and the **Garden** (ALLI staking) |
+| Back office | `https://admin.allicoin.io/admin/` | Staff only, in five groups: **RUN**, **Garden**, **Members**, **Finance** and **System**, each with a report page for executives. It answers on that domain and no other |
 | Server | One VPS, run with CyberPanel | MariaDB (the ledger: what every member is owed) and three PM2 processes |
 | `allirun-web` | PM2 | The website, the API and the back office |
 | `allirun-deposits` | PM2 | Watches BNB Smart Chain and credits deposits; checks every 10 minutes that none was missed |
@@ -59,7 +60,10 @@ phone apps are released.
 ## 4. Staff
 
 Staff are members with a role. A **superadmin** can do everything, including staff, the treasury, moving funds and
-balance corrections; an **admin** sees only the areas granted to them (**Staff & Roles**). Staff sign in to the back
+balance corrections; an **admin** sees only the areas granted to them (**Staff & Roles**). The Garden has its own
+permissions so you can split the work: **view** (the Garden pages and report), **give trees** (stake for a member),
+**approve** (the second person who approves given trees) and **whitelist**. Changing the Garden's split, prices or fees
+needs the commission permission. Staff sign in to the back
 office with an emailed code or a password. Add or remove staff there, never by editing the database. Every staff action
 is in **Admin Logs**. Make the first superadmin on the server with `npm run make-superadmin -- <email>`.
 
@@ -70,8 +74,15 @@ is in **Admin Logs**. Make the first superadmin on the server with `npm run make
   addresses holding more than was credited means the deposit check found something it cannot explain: look the
   transfer up on BscScan and credit it (section 6a).
 - **Withdrawals.** Approve or reject what is waiting. Members see your rejection reason.
+- **Finance report.** What members could withdraw against what the system holds, in USDT and in ALLI. A red **Short by**
+  means the wallets hold less than members are owed: top up before approving the withdrawals. The ALLI figure comes in
+  two parts: what can be withdrawn now, and that plus every Garden stake that can be taken out (including the ones
+  unlocking later). It counts only the hot wallet, the treasury and deposits not yet swept: ALLI the client holds for
+  OTC trees elsewhere is not in it.
 - **System Wallet & Gas.** The hot wallet's BNB (the page turns red below the alert level), its USDT against the
   approved withdrawals, and the worker's last message. Top it up from your own wallet.
+- **Garden** (once it is on). The **Garden report** for what the pools paid and what is unlocking, and **Garden trees**
+  for plantings waiting for a second person's approval.
 - `pm2 list` on the server: all three processes `online`, few restarts.
 
 **Every week**
@@ -80,6 +91,8 @@ is in **Admin Logs**. Make the first superadmin on the server with `npm run make
   a daily one as well (cheat sheet, "Database backup") and copy it off the server.
 - NodeReal's dashboard: daily compute use under about 300,000 units keeps the free plan enough.
 - Move surplus from the hot wallet to the treasury.
+- Look at the **RUN report** (revenue, memberships, runs) and **Members**, which now shows each member's shoe tier and the
+  ALLI each tier holds (click a column title to sort).
 
 ## 6. When something goes wrong
 
@@ -116,6 +129,43 @@ made. Look at `pm2 logs allirun-web --err --lines 30 --nostream`. The database i
 installs, migrates, restarts what is out of date, and checks the result. Read its WARNING lines. Never `git pull` by
 hand, and deploy only what has been merged to `main`. If a change touched `scripts/deploy.sh` itself, run it twice.
 
+## 6A. The Garden (ALLI staking)
+
+Members stake ALLI in trees; every ALLI APP sale pays each pool a share of its price, straight into the stakers'
+USDT wallets at that moment. It **ships switched off**, so members see "Garden is almost ready". Pools, trees and the
+rules are in the spec, section 4.12.
+
+| Pool | Tree | Who stakes | Share of each 25 USDT sale |
+|---|---|---|---|
+| 1 | Apple | Your OTC stakers: members on the pool's **whitelist** | 1.00 USDT (4 %) |
+| 2 | Orange | The public, but only ALLI RUN members (an active membership) | 1.00 USDT (4 %) |
+| 3 | Mango | Investors: given by staff | 1.00 USDT (4 %) |
+| 4 | Pineapple | The owner: given by staff. Shown as a **dividend report**, not a tree | 3.00 USDT (12 %) |
+| 5 | Cherry | Anyone, paying USDT. **Off** until you give it a share | 0 |
+
+The rest of a sale: referral commission (up to 12.50), **buyback** 5.00 and **team** 1.50. Buyback and team are only
+**recorded** (the Garden report totals them); nothing is bought or sent on chain. A tree is 1,000,000 ALLI (a Cherry is
+100 USDT); a pool holds 1,000 trees. A pool nobody has filled pays only the staked part, and **the rest stays with the
+platform**. Stakes are **locked for 3 months**; after that a member takes any number of trees out as ALLI.
+
+**Switching it on, in this order** (back office; every step is audited):
+1. **Garden → Whitelist.** Add your OTC stakers to pool 1.
+2. **Garden → Garden trees → Give seeds to a member** (a seed is a tree). For each OTC deal: the pool, the member (email or username), the
+   number of trees, **the ALLI they get back when they unstake** (blank means 1,000,000 per tree), the OTC reference and
+   a reason. **A second staff member approves** it on the same page; the trees count from then. Nothing is taken from the
+   member's balance.
+3. **Garden → Garden settings.** Check each pool's share, seed size and pool size, buyback, team, the lock, and the
+   **collect-all fee** (ALLI a member pays to collect every tree's fruit in one tap; 0 means free). Open the pools.
+4. Use the **dry run** on Garden trees ("what would a 25 USDT sale pay?"), then switch **Garden on**.
+5. The **Cherry** (USDT tree) stays closed until you set its share and open it.
+
+Switching the Garden **off** stops every payout and new stake, but members can still take their ALLI out after the lock
+and pick up fruit they were already paid, so it never traps money. **Fruit** is only a way of showing members what they
+were paid: it is already in their wallet, and picking it up moves no money.
+
+Before the first real stakes, answer the open points in the spec (section 11, OPEN-10 to OPEN-14): the starting split, where
+the OTC ALLI is held, the Garden commission levels (none are set), the legal review, and the art.
+
 ## 7. Switches you control
 
 All in the back office (versioned and audited; **Admin Logs** shows who changed what).
@@ -128,14 +178,18 @@ All in the back office (versioned and audited; **Admin Logs** shows who changed 
 | Star to ALLI swap | Quests & Rewards | Closed until `alliPriceUsdt` is set above 0 and the switch is on |
 | Maintenance mode, invite-only sign-up, default sponsor | Settings | Close the site; require an invite; where sign-ups without a link go |
 | Old AURA RUN auto-move, free membership days | Settings | What the old-account move does |
+| Garden on/off, each pool's switch, share, seed size, pool size, and who may stake | Garden → Garden settings | **Off** until you switch it on (section 6A). Money settings need the commission permission |
+| Buyback, team, the lock, the collect-all fee, the Garden referral commission | Garden → Garden settings | Buyback and team are recorded only; the fee is charged in ALLI; the commission has no levels yet |
+| Who is on a pool's whitelist | Garden → Whitelist | Only whitelisted members stake in a whitelist-only pool; removing someone leaves their trees |
 
 ## 8. Waiting on you
 
 The spec's section 11 lists the open decisions with their IDs; the ones that need you now:
 **commission rates** if not yet set on the live site, **the ALLI price** (so stars can be swapped), **transfers**
 (OPEN-8), whether the member from 29 Nov has been credited (OPEN-9), and the questions about stars and run cycles
-(OPEN-6). Not built: Garden, Market, quests, NFT shoes, the card, and the phone apps in the stores (waiting on the DUNS
-number); see section 10 of the spec.
+(OPEN-6). **For the Garden:** the starting split, where the OTC ALLI is held, the Garden commission levels, the legal
+review and the art (OPEN-10 to OPEN-14). Not built: Market, quests, NFT shoes, the card, the Garden's other activities,
+journal and cosmetics, and the phone apps in the stores (waiting on the DUNS number); see section 10 of the spec.
 
 ## 9. Asking for a change
 

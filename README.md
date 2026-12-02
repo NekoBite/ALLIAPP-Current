@@ -62,7 +62,8 @@ or undefined, a link is broken, the migration number is out of date, or a script
 | **Transfers between members** (instant, final, free; off until staff turn it on) | Done, off |
 | Password rules, a 15-minute lock after five wrong passwords, staff unlock and reset; staff can change a member's sponsor | Done |
 | **Documentation kept in step with the code**: `npm run docs:check` (see **Documentation**) | Done |
-| **Buying NFT shoes, Gold position, quests, tournaments, the Garden** | **Not built** |
+| **The Garden**: ALLI staking in five pools, paid straight into stakers' wallets at every sale; whitelists, trees given by staff, collect all fruit, an owner dividend report; the back office grouped into RUN, Garden, Members, Finance and System with executive reports (see `docs/garden-design.md`, section 0, and the spec, section 4.12) | Done, **off until staff switch it on** |
+| **Buying NFT shoes, Gold position, quests, tournaments** | **Not built** |
 | **Old AURA RUN accounts**: archive read from the old admin panel (browser-console script), imported in the back office; members move their own (same email) or ask staff (made-up email); staff talk to them, check who they are and move the old account: shoe, sponsor and team; old ALLI and USDT balances do not move (see **Old AURA RUN accounts**) | Done |
 
 ## How the money works
@@ -470,7 +471,7 @@ designed app screens in the browser and every screen the app gains reaches the s
   commission, and **runs that pay a star per 200 steps** with the live star counter, plus the
   star → ALLI swap and the ALLI balance (see **Runs and step rewards**). Steps are counted in the
   browser from the phone's motion sensor.
-- **Coming soon in the app:** Garden, Market, quests, NFT shoes, the card. (The on-chain token
+- **Coming soon in the app:** Market, quests, NFT shoes, the card. The **Garden** is built but off until staff switch it on (it shows "Garden is almost ready"). (The on-chain token
   wallet is not on the live site at all: see **No wallet at sign-up**.) Their screens are shown blurred behind a "Coming soon" cover, with nothing tappable.
 - **Updating it:** `web/` is build output, committed so the server never needs the app's toolchain.
   On a development machine, with alli-app checked out next to this repo:
@@ -588,7 +589,13 @@ Admin API (`/api/admin/*`, cookie session):
 |---|---|---|
 | `GET /me` | any staff | Session info |
 | `GET /dashboard?from=&to=` | finance.view | Totals, period financials, daily revenue, payout wallet |
-| `GET /members?q=&status=&from=&to=&page=`, `GET /members/:id` | members.view | Member search and detail (ledger, upline, downline) |
+| `GET /reports/run`, `/reports/finance` | finance.view | The executive reports: RUN, and what members are owed against what the system holds |
+| `GET /reports/garden` | garden.view | The Garden report: pools, ALLI staked and unlocking, buyback and team |
+| `GET /members?q=&status=&from=&to=&tier=&sort=&page=`, `GET /members/tiers`, `GET /members/:id` | members.view | Member search and detail (ledger, upline, downline); shoe tier, ALLI in the app and staked; filter by tier and sort by any column; the summary by tier |
+| `GET /garden/trees`, `/garden/pools`, `POST /garden/dry-run` | garden.view | Every stake, each pool's totals, and what a sale would pay now |
+| `POST /garden/plant` `{pool, member, seeds, alliAmount?, lockUntil?, otcRef, reason, note?}` | garden.plant | Give a member trees in any pool (waits for a second staff member) |
+| `POST /garden/plant/:id/approve`, `/reject` | garden.approve | Approve or reject trees given by staff (not by the person who gave them) |
+| `GET /garden/whitelist?pool=`, `POST /garden/whitelist`, `DELETE /garden/whitelist/:pool/:userId` | garden.view, garden.whitelist | Who may stake in a whitelist-only pool |
 | `POST /members/:id/suspend` `{reason}`, `/restore` | members.manage | Suspend or restore an account |
 | `POST /members/:id/adjust` `{amount, reason}` | superadmin | Manual balance correction through the ledger |
 | `POST /deposits/credit-tx` `{txHash}` | deposits.credit | Credit one missed deposit by transaction hash (preview first) |
@@ -615,6 +622,7 @@ Admin API (`/api/admin/*`, cookie session):
 Member API (`/api/me/*`, cookie session), beyond the ones described in their sections: `PUT /username`, `PUT /password`,
 `POST /membership`, `POST /extra-runs`, `GET /transactions`, `GET /withdrawals`, `POST /withdrawals/:id/cancel`,
 `GET /transfers`, `GET /transfers/lookup`, `POST /transfers` (members to members, see **Transfers between members**),
+`GET /garden`, `GET /garden/picks`, `GET /garden/dividends`, `POST /garden/stake`, `/garden/usdt`, `/garden/stakes/:id/unstake`, `/garden/pick-up` (the Garden, see the spec, section 4.12),
 `GET /notifications`, `POST /notifications/read`, `PUT /notifications/email`, `GET /legacy`, `POST /legacy/claim`,
 `/legacy/requests`, `/legacy/requests/:id/messages`, `/legacy/dismiss`, `/legacy/read`. Sign-in: `/api/auth/start`,
 `/request-code`, `/verify`, `/login`, `/logout`, `/google`, `/app/exchange`.
