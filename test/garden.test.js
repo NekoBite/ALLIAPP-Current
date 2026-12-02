@@ -1,48 +1,45 @@
 import { test, before, after, beforeEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { setup, makeUser, login, staffLogin, balance } from './helpers.js';
-import { currentSettings, saveSettings } from '../src/services/settings.js';
-import { buyMembership } from '../src/services/purchase.js';
+import { currentSettings, saveSettings, SETTING_DEFAULTS } from '../src/services/settings.js';
+import { buyMembership, buyExtraRuns } from '../src/services/purchase.js';
 import {
-  plantCherries, plantMango, approvePlant, rejectPlant, pickFruit, pickAll, sellBack, morningDew, gardenView, adminPools, dryRun,
+  dividendReport, stakeAlli, buyUsdtSeeds, plantForMember, approvePlant, rejectPlant, unstake, pickUp, morningDew, gardenView, adminPools, dryRun,
 } from '../src/services/garden.js';
 import { toUnits } from '../src/lib/money.js';
+import { withTx } from '../src/db.js';
 
 let t;
 let n = 0;
-const HOUR = 3_600_000;
-const later = (hours = 2) => new Date(Date.now() + hours * HOUR);
+const DAY = 86_400_000;
+const later = (days) => new Date(Date.now() + days * DAY);
 const key = () => `k${Date.now()}-${++n}`;
+const M = 1_000_000n * 10n ** 18n; // one seed: 1,000,000 ALLI, in base units
 
 async function settings(patch) {
   const { config } = await currentSettings(t.db);
   await saveSettings(t.db, { actorId: null, config: { ...config, ...patch } });
 }
+const pools = (over = {}) => {
+  const p = structuredClone(SETTING_DEFAULTS.gardenPools);
+  for (const k of Object.keys(p)) p[k].active = true;
+  for (const [k, v] of Object.entries(over)) Object.assign(p[k], v);
+  return p;
+};
 const user = (opts = {}) => makeUser(t, { email: `g${++n}@x.com`, username: `g_user${n}`, balance: '1000', ...opts });
 const usdt = async (id) => toUnits(await balance(t, id));
 const alli = async (id) => toUnits((await t.db.query('SELECT alli_balance FROM users WHERE id = ?', [id]))[0][0].alli_balance);
-const count = async (table) => Number((await t.db.query(`SELECT COUNT(*) AS n FROM ${table}`))[0][0].n);
-
-/** Staff plant a Mango for `member` and a second staff member approves it. */
-async function mango(member, trees = 1, planter = staffA, approver = staffB) {
-  const p = await plantMango(t.ctx, { id: planter }, { userId: member, trees, otcRef: `OTC-${++n}`, reason: 'test deal' });
-  await approvePlant(t.ctx, { id: approver }, p.id);
-  return p.id;
-}
-const cherry = (member, trees = 1) => plantCherries(t.ctx, member, { trees, idempotencyKey: key() });
-const sale = (buyer) => buyMembership(t.db, { userId: buyer, idempotencyKey: key() });
-
-async function reset() {
-  for (const tbl of ['garden_commissions', 'garden_sales', 'garden_picks', 'garden_inflows', 'garden_activity_plays', 'garden_stakes']) await t.db.query(`DELETE FROM ${tbl}`);
-  await t.db.query("UPDATE garden_pools SET total_value = 0, acc_per_unit = 0, rain_total = 0, picked_total = 0");
-  await settings({
-    membershipPrice: '25', commissionLevels: [], requireActiveMembership: true, alliPriceUsdt: '0.05',
-    gardenEnabled: true, gardenShare: '10', gardenSplit: { mango: 60, cherry: 40 },
-    gardenTreePrices: { mango: '1000000', cherry: '100' }, gardenLockMonths: 6,
-    gardenPools: { mango: { active: true }, cherry: { active: true, maxTreesPerMember: 0 } }, gardenPlantApproval: true,
-    gardenCommission: { levels: [], requireActiveMembership: true, onStaffPlantings: false },
+const count = async (table, where = '1=1') => Number((await t.db.query(`SELECT COUNT(*) AS n FROM ${table} WHERE ${where}`))[0][0].n);
+async function giveAlli(id, seeds) {
+  await withTx(t.db, async (conn) => {
+    const after = (await alli(id)) + M * BigInt(seeds);
+    const s = (after / 10n ** 18n).toString();
+    await conn.query('UPDATE users SET alli_balance = ? WHERE id = ?', [s, id]);
+    await conn.query("INSERT INTO alli_entries (user_id, kind, amount, balance_after) VALUES (?, 'deposit', ?, ?)", [id, (M * BigInt(seeds) / 10n ** 18n).toString(), s]);
   });
 }
+const sale = (buyer) => buyMembership(t.db, { userId: buyer, idempotencyKey: key() });
+const stake = (id, pool, seeds) => stakeAlli(t.ctx, id, { pool, seeds, idempotencyKey: key() });
 
 let staffA; let staffB;
 before(async () => {
@@ -51,322 +48,301 @@ before(async () => {
   staffB = await user({ balance: '0' });
 });
 after(async () => { await t.close(); });
-beforeEach(reset);
+beforeEach(async () => {
+  for (const tbl of ['garden_commissions', 'garden_unstakes', 'garden_sales', 'garden_picks', 'garden_inflows', 'garden_allocations', 'garden_activity_plays', 'garden_stakes']) await t.db.query(`DELETE FROM ${tbl}`);
+  await t.db.query("DELETE FROM notifications WHERE kind = 'garden'");
+  await t.db.query('UPDATE garden_pools SET seeds_staked = 0, rain_total = 0, paid_total = 0, kept_total = 0');
+  await settings({
+    membershipPrice: '25', commissionLevels: [], requireActiveMembership: true, alliPriceUsdt: '0.0001',
+    gardenEnabled: true, gardenPools: pools(), gardenBuybackPct: '20', gardenTeamPct: '6', gardenLockMonths: 3, gardenPlantApproval: true,
+    gardenCommission: { levels: [], requireActiveMembership: true, onStaffPlantings: false },
+  });
+});
 
-/** Every member's balance equals their ledger sum, and for every pool rain booked = picked + owed + dust, dust >= 0. */
+/** Balances equal the ledger; every pool's money is either paid to stakers or kept by the platform. */
 async function assertBooksBalance() {
   const [rows] = await t.db.query(
     `SELECT u.id FROM users u JOIN balances b ON b.user_id = u.id LEFT JOIN ledger_entries le ON le.user_id = u.id
       GROUP BY u.id, b.available HAVING COALESCE(SUM(le.amount), 0) <> b.available`,
   );
   assert.deepEqual(rows, [], 'balances must equal the ledger sum');
-  for (const p of await adminPools(t.db)) {
-    const dust = toUnits(p.dust);
-    assert.ok(dust >= 0n, `${p.pool}: dust must not be negative (${p.dust})`);
-    assert.equal(toUnits(p.rainTotal), toUnits(p.pickedTotal) + toUnits(p.unpickedOwed) + dust);
-    assert.ok(dust < toUnits('0.000001'), `${p.pool}: dust is only rounding (${p.dust})`);
+  const [alliRows] = await t.db.query(
+    `SELECT u.id FROM users u LEFT JOIN alli_entries e ON e.user_id = u.id GROUP BY u.id, u.alli_balance HAVING COALESCE(SUM(e.amount), 0) <> u.alli_balance`,
+  );
+  assert.deepEqual(alliRows, [], 'ALLI balances must equal their history');
+  const [p] = await t.db.query('SELECT pool, rain_total, paid_total, kept_total, seeds_staked FROM garden_pools');
+  for (const r of p) {
+    assert.equal(toUnits(r.rain_total), toUnits(r.paid_total) + toUnits(r.kept_total), `${r.pool}: paid + kept = pool money`);
+    const [[s]] = await t.db.query("SELECT COALESCE(SUM(trees), 0) AS n FROM garden_stakes WHERE tree = ? AND status = 'active'", [r.pool]);
+    assert.equal(Number(r.seeds_staked), Number(s.n), `${r.pool}: seeds staked match the stakes`);
   }
 }
 
-test('rain is shared by value: a Mango and Cherries of 1 and 3 trees, and a sale pays each its part', async () => {
-  const a = await user(); const b = await user(); const c = await user(); const buyer = await user();
-  await mango(a);
-  await cherry(b, 1);
-  await cherry(c, 3);
-  await sale(buyer); // 25 USDT, no commission: profit 25, rain 2.5 = 1.5 Mango + 1.0 Cherry
-  const before = [await usdt(a), await usdt(b), await usdt(c)];
-  const ra = await pickFruit(t.ctx, a, (await gardenView(t.db, a)).groves[0].id, { idempotencyKey: key(), now: later() });
-  const rb = await pickFruit(t.ctx, b, (await gardenView(t.db, b)).groves[0].id, { idempotencyKey: key(), now: later() });
-  const rc = await pickFruit(t.ctx, c, (await gardenView(t.db, c)).groves[0].id, { idempotencyKey: key(), now: later() });
-  assert.equal(ra.amount, '1.5');
-  assert.equal(rb.amount, '0.25');
-  assert.equal(rc.amount, '0.75');
-  assert.equal(await usdt(a), before[0] + toUnits('1.5'));
-  assert.equal(await usdt(b), before[1] + toUnits('0.25'));
-  await assertBooksBalance();
-});
-
-test('a Mango weighs by its ALLI price: 1,000,000 ALLI at 0.05 is 50,000 USDT, as 500 Cherries', async () => {
-  const a = await user(); await mango(a);
-  const [[s]] = await t.db.query('SELECT * FROM garden_stakes WHERE user_id = ?', [a]);
-  assert.equal(toUnits(s.value), toUnits('50000'));
-  assert.equal(toUnits(s.alli_paid), toUnits('1000000'));
-  assert.equal(toUnits(s.alli_returned_on_sale), toUnits('1000000'));
-});
-
-test('a failed purchase books no rain, and a share of 0 or a pool with no trees books nothing', async () => {
-  const a = await user(); await mango(a);
-  const broke = await user({ balance: '1' });
-  await assert.rejects(() => sale(broke), /Insufficient/);
-  assert.equal(await count('garden_inflows'), 0);
-  await settings({ gardenShare: '0' });
+test('a 25 USD sale pays 1, 1, 1 and 3 USD to the pools, and records 5 USD buyback and 1.50 USD team', async () => {
+  const a = await user({ activeDays: 30 }); await giveAlli(a, 2000);
+  for (const pool of ['members', 'public']) await stake(a, pool, 1000); // fill both pools completely
   await sale(await user());
-  assert.equal(await count('garden_inflows'), 0);
-  await settings({ gardenShare: '10' });
-  await sale(await user()); // the Cherry pool has no trees: only the Mango pool books
-  const [rows] = await t.db.query('SELECT pool FROM garden_inflows');
-  assert.deepEqual(rows.map((r) => r.pool), ['mango']);
-});
-
-test('profit is the price minus the commission actually paid: a lapsed sponsor\'s skipped share counts as profit', async () => {
-  const a = await user(); await mango(a);
-  await settings({ commissionLevels: [{ type: 'percent', value: '20' }], gardenSplit: { mango: 100, cherry: 0 } });
-  const lapsed = await user({ activeDays: null });
-  const paying = await user({ activeDays: 30 });
-  const b1 = await user({ sponsorId: lapsed });
-  const b2 = await user({ sponsorId: paying });
-  await sale(b1); // sponsor lapsed: nothing paid, profit 25, rain 2.5
-  await sale(b2); // sponsor paid 5: profit 20, rain 2.0
-  const [rows] = await t.db.query('SELECT profit, rain FROM garden_inflows ORDER BY id');
-  assert.deepEqual(rows.map((r) => [toUnits(r.profit), toUnits(r.rain)]), [[toUnits('25'), toUnits('2.5')], [toUnits('20'), toUnits('2')]]);
-});
-
-test('a tree planted after a sale, or sold back before one, gets nothing from it', async () => {
-  const early = await user(); const late = await user(); const buyer = await user();
-  await cherry(early, 1);
-  await sale(buyer);
-  await cherry(late, 1);
-  const lateId = (await gardenView(t.db, late)).groves[0].id;
-  await assert.rejects(() => pickFruit(t.ctx, late, lateId, { idempotencyKey: key(), now: later() }), /No fruit is ripe/);
-  const earlyId = (await gardenView(t.db, early)).groves[0].id;
-  await sellBack(t.ctx, early, earlyId, { idempotencyKey: key(), now: later(24 * 190) });
-  await sale(buyer);
-  assert.equal(await count('garden_inflows'), 2);
+  const [rows] = await t.db.query('SELECT pool, rain, paid, kept FROM garden_inflows ORDER BY pool');
+  const by = Object.fromEntries(rows.map((r) => [r.pool, [toUnits(r.rain), toUnits(r.paid), toUnits(r.kept)]]));
+  assert.deepEqual(by.members, [toUnits('1'), toUnits('1'), 0n]);
+  assert.deepEqual(by.public, [toUnits('1'), toUnits('1'), 0n]);
+  assert.deepEqual(by.investors, [toUnits('1'), 0n, toUnits('1')]); // nobody staked: all of it stays with the platform
+  assert.deepEqual(by.owner, [toUnits('3'), 0n, toUnits('3')]);
+  assert.equal(by.usdt, undefined); // 0 % of a sale: nothing booked
+  const [alloc] = await t.db.query('SELECT bucket, amount FROM garden_allocations ORDER BY bucket');
+  assert.deepEqual(alloc.map((r) => [r.bucket, toUnits(r.amount)]), [['buyback', toUnits('5')], ['team', toUnits('1.5')]]);
   await assertBooksBalance();
 });
 
-test('the member\'s view counts fruit and never contains an unpicked amount', async () => {
-  const b = await user(); await cherry(b, 2);
+test('a share is seeds ÷ the pool size: 10,000,000 ALLI of 1,000,000,000 is 1 %, so 0.01 USD of each 1 USD, straight into the wallet', async () => {
+  const a = await user({ activeDays: 30, balance: '0' }); await giveAlli(a, 10);
+  await stake(a, 'members', 10);
+  assert.equal(await alli(a), 0n);
   await sale(await user());
-  const res = await t.app.inject({ method: 'GET', url: '/api/me/garden', headers: { cookie: (await login(t, `g${n}@x.com`)).cookie } });
-  assert.equal(res.statusCode, 200);
-  const view = await gardenView(t.db, b);
-  assert.deepEqual(view.groves[0].fruit, { ripe: 0, green: 1 });
-  const text = JSON.stringify(view);
-  assert.ok(!/unpicked|owed/i.test(text));
-  assert.ok(!text.includes('0.4'), 'the unpicked amount (0.4 USDT) must not appear anywhere in the view');
-  assert.equal(view.groves[0].stage, 'seed');
-});
-
-test('picks: the amount equals the sales taken, a repeated key credits once, nothing ripe is a 409 that moves no money', async () => {
-  const b = await user(); await cherry(b, 1);
-  await sale(await user()); await sale(await user());
-  const id = (await gardenView(t.db, b)).groves[0].id;
-  const start = await usdt(b);
-  await assert.rejects(() => pickFruit(t.ctx, b, id, { idempotencyKey: key(), now: new Date() }), /No fruit is ripe/);
-  assert.equal(await usdt(b), start);
-  const k = key();
-  const first = await pickFruit(t.ctx, b, id, { idempotencyKey: k, now: later() });
-  const again = await pickFruit(t.ctx, b, id, { idempotencyKey: k, now: later() });
-  assert.equal(first.amount, '2'); // two sales of 25: 10% × 40% × 25 = 1 each, and one Cherry holds the whole pool
-  assert.equal(again.repeated, true);
-  assert.equal(await usdt(b), start + toUnits('2'));
-  await assertBooksBalance();
-});
-
-test('picking in any order totals the same, and ten parallel picks of one grove credit it once', async () => {
-  const b = await user(); await cherry(b, 1);
-  await sale(await user()); await sale(await user()); await sale(await user());
-  const id = (await gardenView(t.db, b)).groves[0].id;
-  const start = await usdt(b);
-  const results = await Promise.allSettled(Array.from({ length: 10 }, () => pickFruit(t.ctx, b, id, { idempotencyKey: key(), now: later() })));
-  const ok = results.filter((r) => r.status === 'fulfilled');
-  assert.equal(ok.length, 1, 'only one request finds ripe fruit');
-  assert.equal(await usdt(b), start + toUnits('3'));
-  await assertBooksBalance();
-});
-
-test('pick all takes every ripe grove in one go and is safe to repeat', async () => {
-  const b = await user(); await cherry(b, 1); await cherry(b, 2);
   await sale(await user());
-  const k = key();
-  const start = await usdt(b);
-  const r1 = await pickAll(t.ctx, b, { idempotencyKey: k, now: later() });
-  const r2 = await pickAll(t.ctx, b, { idempotencyKey: k, now: later() });
-  // 1 USDT of rain over groves of 1 and 3... 1 and 2 trees: each floors, so up to a few wei stay behind as dust.
-  assert.ok(toUnits(r1.amount) <= toUnits('1') && toUnits(r1.amount) > toUnits('0.999999999999'));
-  assert.equal(r2.repeated, true);
-  assert.equal(await usdt(b), start + toUnits(r1.amount));
+  assert.equal(await usdt(a), toUnits('0.02'));
+  const [[p]] = await t.db.query("SELECT paid_total, kept_total FROM garden_pools WHERE pool = 'members'");
+  assert.equal(toUnits(p.paid_total), toUnits('0.02'));
+  assert.equal(toUnits(p.kept_total), toUnits('1.98')); // the 99 % nobody staked stays with the platform
   await assertBooksBalance();
 });
 
-test('selling back: refused before the lock, then it picks all fruit, pays the ALLI fixed at planting and stops the rain', async () => {
-  const b = await user(); await cherry(b, 1);
-  await sale(await user());
-  const id = (await gardenView(t.db, b)).groves[0].id;
-  await assert.rejects(() => sellBack(t.ctx, b, id, { idempotencyKey: key() }), /locked until/);
-  await settings({ alliPriceUsdt: '0.5' }); // the price moves: the sell-back must not care
-  const startUsdt = await usdt(b); const startAlli = await alli(b);
-  const k = key();
-  const out = await sellBack(t.ctx, b, id, { idempotencyKey: k, now: later(24 * 190) });
-  assert.equal(out.alliReturned, '2000'); // 100 USDT at 0.05 on planting day
-  assert.equal(out.fruitPicked, '1'); // the green fruit too
-  assert.equal(await alli(b), startAlli + toUnits('2000'));
-  assert.equal(await usdt(b), startUsdt + toUnits('1'));
-  assert.equal((await sellBack(t.ctx, b, id, { idempotencyKey: k, now: later(24 * 190) })).repeated, true);
-  assert.equal(await alli(b), startAlli + toUnits('2000'));
-  const pools = await adminPools(t.db);
-  assert.equal(pools.find((p) => p.pool === 'cherry').totalValue, '0');
-  await sale(await user());
-  assert.equal(await count('garden_inflows'), 1, 'a sold tree shares no more rain');
-  await assertBooksBalance();
+test('the members\' pool needs an active membership; the public pool is open to anyone; staff pools are not for members', async () => {
+  const lapsed = await user(); await giveAlli(lapsed, 5);
+  await assert.rejects(() => stake(lapsed, 'members', 1), /active membership/);
+  await stake(lapsed, 'public', 1);
+  await assert.rejects(() => stake(lapsed, 'owner', 1), /members' or the public pool/);
+  await assert.rejects(() => stake(lapsed, 'public', 10), /You need/);
+  await settings({ gardenPools: pools({ public: { active: false } }) });
+  await assert.rejects(() => stake(lapsed, 'public', 1), /not open/);
 });
 
-test('a Mango sells back exactly the ALLI it holds', async () => {
-  const a = await user(); await mango(a, 2);
+test('a full pool refuses more seeds until someone takes ALLI out, and the room opens for anyone', async () => {
+  await settings({ gardenPools: pools({ public: { capSeeds: 3 } }) });
+  const a = await user(); const b = await user();
+  await giveAlli(a, 3); await giveAlli(b, 1);
+  await stake(a, 'public', 3);
+  await assert.rejects(() => stake(b, 'public', 1), /full/);
   const id = (await gardenView(t.db, a)).groves[0].id;
-  const start = await alli(a);
-  const out = await sellBack(t.ctx, a, id, { idempotencyKey: key(), now: later(24 * 190) });
-  assert.equal(out.alliReturned, '2000000');
-  assert.equal(await alli(a), start + toUnits('2000000'));
+  await unstake(t.ctx, a, id, { seeds: 1, idempotencyKey: key(), now: later(100) });
+  await stake(b, 'public', 1);
+  await assertBooksBalance();
 });
 
-test('staff plantings: a second staff member must approve, rejects leave no tree, and the weight is fixed on approval', async () => {
-  const a = await user();
-  const p = await plantMango(t.ctx, { id: staffA }, { userId: a, trees: 1, otcRef: 'OTC-1', reason: 'deal' });
-  assert.equal(p.status, 'pending_approval');
+test('ALLI is locked for 3 months; then part can come out, the share falls with it, and the rest keeps earning', async () => {
+  const a = await user({ balance: '0' }); await giveAlli(a, 10);
+  await stake(a, 'public', 10);
+  const id = (await gardenView(t.db, a)).groves[0].id;
+  await assert.rejects(() => unstake(t.ctx, a, id, { seeds: 4, idempotencyKey: key(), now: later(80) }), /locked until/);
+  const k = key();
+  const out = await unstake(t.ctx, a, id, { seeds: 4, idempotencyKey: k, now: later(95) });
+  assert.equal(out.alliReturned, '4000000');
+  assert.equal(out.seedsLeft, 6);
+  assert.equal((await unstake(t.ctx, a, id, { seeds: 4, idempotencyKey: k, now: later(95) })).repeated, true);
+  assert.equal(await alli(a), 4n * M);
+  await sale(await user());
+  assert.equal(await usdt(a), toUnits('0.006')); // 6 seeds of 1,000: 0.6 % of 1 USD
+  await unstake(t.ctx, a, id, { idempotencyKey: key(), now: later(95) }); // the rest
+  assert.equal(await alli(a), 10n * M);
+  assert.equal((await gardenView(t.db, a)).groves[0].status, 'sold');
+  await assertBooksBalance();
+});
+
+test('picking up shows what was already paid, moves no money, and the member hears once that fruit is ready', async () => {
+  const a = await user({ balance: '0' }); await giveAlli(a, 20);
+  await stake(a, 'public', 20);
+  await sale(await user()); await sale(await user()); await sale(await user());
+  assert.equal(await count('notifications', `user_id = ${a} AND kind = 'garden' AND title = 'Your fruit is ready'`), 1);
+  const view = await gardenView(t.db, a);
+  assert.equal(view.groves[0].fruit, 3);
+  assert.ok(!JSON.stringify(view.groves).includes('0.06'), 'the waiting amount is shown only when it is picked up');
+  const before = await usdt(a);
+  const r = await pickUp(t.ctx, a);
+  assert.equal(r.amount, '0.06');
+  assert.equal(r.sales, 3);
+  assert.equal(await usdt(a), before, 'picking up moves no money: it was paid at each sale');
+  await assert.rejects(() => pickUp(t.ctx, a), /No fruit/);
+  await sale(await user());
+  assert.equal(await count('notifications', `user_id = ${a} AND kind = 'garden' AND title = 'Your fruit is ready'`), 2);
+});
+
+test('nothing is paid while the Garden is switched off, and taking ALLI out still works', async () => {
+  const a = await user({ balance: '0' }); await giveAlli(a, 10);
+  await stake(a, 'public', 10);
+  await settings({ gardenEnabled: false });
+  await sale(await user());
+  assert.equal(await usdt(a), 0n);
+  assert.equal(await count('garden_inflows'), 0);
+  const id = (await gardenView(t.db, a)).groves[0].id;
+  await unstake(t.ctx, a, id, { idempotencyKey: key(), now: later(95) });
+  assert.equal(await alli(a), 10n * M);
+});
+
+test('the pools never take more than a sale has left after its commission', async () => {
+  await settings({ commissionLevels: [{ type: 'percent', value: '80' }], gardenPools: pools({ owner: { pctOfSale: '12' } }) });
+  const sponsor = await user({ activeDays: 30 });
+  const r = await (async () => { const b = await user({ sponsorId: sponsor }); return sale(b); })();
+  assert.ok(r.purchaseId);
+  const [[s]] = await t.db.query('SELECT COALESCE(SUM(rain), 0) AS pools FROM garden_inflows');
+  const [[a]] = await t.db.query('SELECT COALESCE(SUM(amount), 0) AS rest FROM garden_allocations');
+  assert.ok(toUnits(s.pools) + toUnits(a.rest) <= toUnits('5'), 'commission 20 of 25: at most 5 USD left for the Garden');
+  await assertBooksBalance();
+});
+
+test('extra-run purchases pay the pools by the same percentages', async () => {
+  await settings({ extraRunPrice: '1' });
+  const a = await user({ balance: '0' }); await giveAlli(a, 100);
+  await stake(a, 'public', 100);
+  const b = await user({ activeDays: 30 });
+  await buyExtraRuns(t.db, { userId: b, quantity: 10, idempotencyKey: key() }); // 10 USD: 4 % = 0.40 to the public pool
+  assert.equal(await usdt(a), toUnits('0.04')); // 10 % of it
+});
+
+test('staff plant the investors\' and owner\'s pools, a second staff member approves, and only then do they earn', async () => {
+  const inv = await user({ balance: '0' }); const owner = await user({ balance: '0' });
+  const p = await plantForMember(t.ctx, { id: staffA }, { pool: 'investors', userId: inv, seeds: 500, otcRef: 'OTC-1', reason: 'deal' });
   await assert.rejects(() => approvePlant(t.ctx, { id: staffA }, p.id), /second staff member/);
   await sale(await user());
-  assert.equal(await count('garden_inflows'), 0, 'a pending Mango shares nothing');
-  await settings({ alliPriceUsdt: '0.1' });
-  const ok = await approvePlant(t.ctx, { id: staffB }, p.id);
-  assert.equal(ok.usdtValue, '100000');
-  const q = await plantMango(t.ctx, { id: staffA }, { userId: a, trees: 1, otcRef: 'OTC-2', reason: 'deal' });
-  await rejectPlant(t.ctx, { id: staffB }, q.id, { reason: 'wrong member' });
-  await assert.rejects(() => approvePlant(t.ctx, { id: staffB }, q.id), /not waiting/);
-  assert.equal((await gardenView(t.db, a)).groves.filter((g) => g.status === 'active').length, 1);
-});
-
-test('Cherry planting needs the Garden open, an ALLI price and the money; a repeated key plants once', async () => {
-  const b = await user({ balance: '250' });
-  await settings({ gardenEnabled: false });
-  await assert.rejects(() => cherry(b), /not open/);
-  await settings({ gardenEnabled: true, alliPriceUsdt: '0' });
-  await assert.rejects(() => cherry(b), /ALLI price/);
-  await settings({ alliPriceUsdt: '0.05' });
-  const k = key();
-  await plantCherries(t.ctx, b, { trees: 2, idempotencyKey: k });
-  const again = await plantCherries(t.ctx, b, { trees: 2, idempotencyKey: k });
-  assert.equal(again.repeated, true);
-  assert.equal(await usdt(b), toUnits('50'));
-  await assert.rejects(() => cherry(b), /Insufficient/);
-  await settings({ gardenPools: { mango: { active: true }, cherry: { active: true, maxTreesPerMember: 2 } } });
-  await assert.rejects(() => cherry(b), /hold up to 2/);
-  await assertBooksBalance();
-});
-
-test('Garden commission: paid in the planting to the configured depth, lapsed sponsors skipped, Run\'s levels never apply', async () => {
-  await settings({
-    commissionLevels: [{ type: 'percent', value: '50' }],
-    gardenCommission: { levels: [{ type: 'percent', value: '10' }, { type: 'fixed', value: '2' }, { type: 'percent', value: '1' }], requireActiveMembership: true, onStaffPlantings: false },
-  });
-  const g3 = await user({ activeDays: 30, balance: '0' });
-  const g2 = await user({ activeDays: null, balance: '0', sponsorId: g3 }); // lapsed
-  const g1 = await user({ activeDays: 30, balance: '0', sponsorId: g2 });
-  const planter = await user({ sponsorId: g1, balance: '500' });
-  await plantCherries(t.ctx, planter, { trees: 3, idempotencyKey: key() });
-  assert.equal(await usdt(g1), toUnits('30')); // 10% of 300 USDT
-  assert.equal(await usdt(g2), 0n); // lapsed: skipped, nothing paid
-  assert.equal(await usdt(g3), toUnits('3')); // gen 3 at its own position: 1% of 300
-  const [rows] = await t.db.query('SELECT generation, rule FROM garden_commissions ORDER BY generation');
-  assert.deepEqual(rows.map((r) => [r.generation, r.rule]), [[1, 'percent:10'], [3, 'percent:1']]);
-  await assertBooksBalance();
-});
-
-test('a staff-planted Mango pays ALLI commission only when the setting is on, and only percent levels', async () => {
-  await settings({ gardenCommission: { levels: [{ type: 'percent', value: '1' }, { type: 'fixed', value: '5' }], requireActiveMembership: false, onStaffPlantings: true } });
-  const sponsor = await user({ balance: '0' });
-  const a = await user({ sponsorId: sponsor });
-  await mango(a, 1);
-  assert.equal(await alli(sponsor), toUnits('10000')); // 1% of 1,000,000 ALLI
-  assert.equal(await usdt(sponsor), 0n);
-});
-
-test('the morning dew grows every seed once and changes no money table', async () => {
-  const b = await user(); await cherry(b, 1); await cherry(b, 1);
+  assert.equal(await usdt(inv), 0n);
+  await approvePlant(t.ctx, { id: staffB }, p.id);
+  const q = await plantForMember(t.ctx, { id: staffA }, { pool: 'owner', userId: owner, seeds: 1000, otcRef: 'OWN', reason: 'owner' });
+  await approvePlant(t.ctx, { id: staffB }, q.id);
   await sale(await user());
-  const snapshot = async () => JSON.stringify([await Promise.all(['ledger_entries', 'alli_entries', 'garden_inflows', 'garden_picks'].map(count)), String(await usdt(b)), String(await alli(b)), (await adminPools(t.db)).map((p) => [p.totalValue, p.rainTotal, p.pickedTotal])]);
-  const before = await snapshot();
-  const r = await morningDew(t.ctx, b);
-  assert.equal(r.grown, 2);
-  assert.equal((await gardenView(t.db, b)).groves.every((g) => g.stage === 'tree'), true);
-  assert.equal(await snapshot(), before);
-  assert.equal((await morningDew(t.ctx, b)).playedToday, true);
+  assert.equal(await usdt(inv), toUnits('0.5')); // half the investors' pool
+  assert.equal(await usdt(owner), toUnits('3')); // the whole owner's pool
+  const r = await plantForMember(t.ctx, { id: staffA }, { pool: 'owner', userId: owner, seeds: 1, otcRef: 'X', reason: 'too many' });
+  await assert.rejects(() => approvePlant(t.ctx, { id: staffB }, r.id), /room for 0/);
+  await rejectPlant(t.ctx, { id: staffB }, r.id, { reason: 'full' });
+  await assert.rejects(() => plantForMember(t.ctx, { id: staffA }, { pool: 'public', userId: owner, seeds: 1, otcRef: 'X', reason: 'x' }), /investors' or the owner's/);
+  await assertBooksBalance();
 });
 
-test('the dry run shows what a sale would add to each pool', async () => {
-  const a = await user(); await mango(a);
-  const r = await dryRun(t.db, { price: '25', commission: '5' });
-  assert.equal(r.rain, '2'); // (25 - 5) × 10%
-  assert.equal(r.pools.mango.rain, '1.2');
-  assert.equal(r.pools.mango.booked, true);
-  assert.equal(r.pools.cherry.booked, false);
+test('the USDT tree is off until staff switch it on; then seeds cost USDT, pay commission, and come out as ALLI fixed on the day', async () => {
+  await settings({ gardenPools: pools({ usdt: { active: false } }) });
+  const a = await user({ balance: '500' });
+  await assert.rejects(() => buyUsdtSeeds(t.ctx, a, { seeds: 1, idempotencyKey: key() }), /not open/);
+  const sponsor = await user({ activeDays: 30, balance: '0' });
+  const b = await user({ balance: '500', sponsorId: sponsor });
+  await settings({ gardenPools: pools({ usdt: { pctOfSale: '2' } }), gardenCommission: { levels: [{ type: 'percent', value: '10' }], requireActiveMembership: true, onStaffPlantings: false } });
+  const k = key();
+  const r = await buyUsdtSeeds(t.ctx, b, { seeds: 2, idempotencyKey: k });
+  assert.equal((await buyUsdtSeeds(t.ctx, b, { seeds: 2, idempotencyKey: k })).repeated, true);
+  assert.equal(r.usdtPaid, '200');
+  assert.equal(r.alliReturnedOnSale, '2000000'); // 200 USDT at 0.0001 USDT per ALLI
+  assert.equal(await usdt(b), toUnits('300'));
+  assert.equal(await usdt(sponsor), toUnits('20'));
+  await settings({ alliPriceUsdt: '0.001' });
+  const id = (await gardenView(t.db, b)).groves[0].id;
+  const out = await unstake(t.ctx, b, id, { idempotencyKey: key(), now: later(95) });
+  assert.equal(out.alliReturned, '2000000', 'the ALLI was fixed on planting day');
+  await assertBooksBalance();
 });
 
-test('over HTTP: planting, the view, pick and sell are wired, take an Idempotency-Key, and refuse when too early', async () => {
+test('the member\'s portfolio shows every pool, their share and what one membership sale pays them', async () => {
+  const a = await user({ activeDays: 30 }); await giveAlli(a, 30);
+  await stake(a, 'members', 10); await stake(a, 'public', 20);
+  const v = await gardenView(t.db, a);
+  assert.equal(v.pools.length, 5);
+  const m = v.pools.find((p) => p.pool === 'members');
+  assert.equal(m.myShare, 0.01);
+  assert.equal(m.perMembership, '1');
+  assert.equal(m.myPerMembership, '0.01');
+  assert.equal(v.pools.find((p) => p.pool === 'owner').canStake, false);
+  assert.equal(v.portfolio.seeds, 30);
+  assert.equal(v.portfolio.alliStaked, '30000000');
+  assert.equal(v.portfolio.perMembership, '0.03');
+});
+
+test('the morning dew grows seeds and changes no money table', async () => {
+  const a = await user(); await giveAlli(a, 2);
+  await stake(a, 'public', 1); await stake(a, 'public', 1);
+  const before = JSON.stringify([await count('ledger_entries'), await count('alli_entries'), String(await usdt(a)), String(await alli(a))]);
+  assert.equal((await morningDew(t.ctx, a)).grown, 2);
+  assert.equal(JSON.stringify([await count('ledger_entries'), await count('alli_entries'), String(await usdt(a)), String(await alli(a))]), before);
+});
+
+test('the dry run shows what a sale would pay each pool and what the platform keeps', async () => {
+  const a = await user(); await giveAlli(a, 250);
+  await stake(a, 'public', 250);
+  const r = await dryRun(t.db, { price: '25' });
+  assert.deepEqual(r.pools.public, { amount: '1', perSeed: '0.001', paid: '0.25', kept: '0.75' });
+  assert.equal(r.buyback, '5');
+  assert.equal(r.team, '1.5');
+});
+
+test('races: sales paying stakers while members stake and take out keep the books exact', async () => {
+  const stakers = await Promise.all(Array.from({ length: 4 }, () => user({ balance: '0' })));
+  for (const s of stakers) await giveAlli(s, 10);
+  await Promise.all(stakers.map((s) => stake(s, 'public', 5)));
+  const buyers = await Promise.all(Array.from({ length: 6 }, () => user()));
+  await Promise.all([...buyers.map((b) => sale(b)), ...stakers.map((s) => stake(s, 'public', 5))]);
+  await assertBooksBalance();
+  const k = key();
+  const a = await user({ balance: '0' }); await giveAlli(a, 3);
+  const res = await Promise.allSettled(Array.from({ length: 5 }, () => stakeAlli(t.ctx, a, { pool: 'public', seeds: 3, idempotencyKey: k })));
+  assert.equal(res.filter((r) => r.status === 'fulfilled' && !r.value.repeated).length, 1);
+  assert.equal(await alli(a), 0n);
+  await assertBooksBalance();
+});
+
+test('over HTTP: the view, staking, picking up and taking out are wired and take an Idempotency-Key', async () => {
   const email = `http${++n}@x.com`;
-  const id = await makeUser(t, { email, username: `http_user${n}`, balance: '500' });
+  const id = await makeUser(t, { email, username: `http_user${n}`, balance: '0' });
+  await giveAlli(id, 5);
   const { cookie } = await login(t, email);
-  const call = (method, url, payload, k = key()) => t.app.inject({ method, url, payload, headers: { cookie, 'idempotency-key': k } });
-  assert.equal((await t.app.inject({ method: 'POST', url: '/api/me/garden/cherry', payload: { trees: 1 }, headers: { cookie } })).statusCode, 400);
-  const planted = await call('POST', '/api/me/garden/cherry', { trees: 1 });
-  assert.equal(planted.statusCode, 200);
+  const call = (url, payload, k = key()) => t.app.inject({ method: 'POST', url, payload, headers: { cookie, 'idempotency-key': k } });
+  assert.equal((await t.app.inject({ method: 'POST', url: '/api/me/garden/stake', payload: { pool: 'public', seeds: 1 }, headers: { cookie } })).statusCode, 400);
+  assert.equal((await call('/api/me/garden/stake', { pool: 'public', seeds: 2 })).statusCode, 200);
   const view = (await t.app.inject({ method: 'GET', url: '/api/me/garden', headers: { cookie } })).json();
-  assert.equal(view.groves.length, 1);
-  const gid = view.groves[0].id;
-  assert.equal((await call('POST', `/api/me/garden/trees/${gid}/pick`)).statusCode, 409);
-  assert.equal((await call('POST', `/api/me/garden/trees/${gid}/sell`)).statusCode, 409);
-  assert.equal((await call('POST', '/api/me/garden/activities/morning-dew')).json().grown, 1);
-  assert.equal((await t.app.inject({ method: 'GET', url: '/api/me/garden/picks', headers: { cookie } })).json().items.length, 0);
-  assert.equal(await usdt(id), toUnits('400'));
+  assert.equal(view.pools.find((p) => p.pool === 'public').mySeeds, 2);
+  assert.equal((await call('/api/me/garden/pick-up', {})).statusCode, 409);
+  await sale(await user());
+  const picked = (await call('/api/me/garden/pick-up', {})).json();
+  assert.equal(picked.amount, '0.002');
+  assert.equal((await call(`/api/me/garden/stakes/${view.groves[0].id}/unstake`, { seeds: 1 })).statusCode, 409);
+  assert.equal((await call('/api/me/garden/usdt', { seeds: 1 })).statusCode, 402); // open, but this member has no USDT
 });
 
-test('staff routes: planting needs garden.plant, approval garden.approve by someone else', async () => {
+test('staff routes: planting needs garden.plant, approval garden.approve by someone else, and the pools page reports', async () => {
   const target = await user();
-  const planterEmail = `sp${++n}@x.com`; const approverEmail = `sa${n}@x.com`; const viewerEmail = `sv${n}@x.com`;
-  await makeUser(t, { email: planterEmail }); await makeUser(t, { email: approverEmail }); await makeUser(t, { email: viewerEmail });
-  const planter = await staffLogin(t, planterEmail, { permissions: ['garden.plant', 'garden.view'] });
-  const approver = await staffLogin(t, approverEmail, { permissions: ['garden.approve', 'garden.view'] });
-  const viewer = await staffLogin(t, viewerEmail, { permissions: ['garden.view'] });
-  const body = { userId: target, trees: 2, otcRef: 'OTC-HTTP', reason: 'deal' };
+  const pe = `sp${++n}@x.com`; const ae = `sa${n}@x.com`; const ve = `sv${n}@x.com`;
+  await makeUser(t, { email: pe }); await makeUser(t, { email: ae }); await makeUser(t, { email: ve });
+  const planter = await staffLogin(t, pe, { permissions: ['garden.plant', 'garden.view'] });
+  const approver = await staffLogin(t, ae, { permissions: ['garden.approve', 'garden.view'] });
+  const viewer = await staffLogin(t, ve, { permissions: ['garden.view'] });
+  const [[u]] = await t.db.query('SELECT email FROM users WHERE id = ?', [target]);
+  const body = { pool: 'investors', member: u.email, seeds: 2, otcRef: 'OTC-HTTP', reason: 'deal' };
   assert.equal((await t.app.inject({ method: 'POST', url: '/api/admin/garden/plant', payload: body, headers: { cookie: viewer.cookie } })).statusCode, 403);
   const made = await t.app.inject({ method: 'POST', url: '/api/admin/garden/plant', payload: body, headers: { cookie: planter.cookie } });
   assert.equal(made.statusCode, 200);
   const pid = made.json().id;
   assert.equal((await t.app.inject({ method: 'POST', url: `/api/admin/garden/plant/${pid}/approve`, headers: { cookie: planter.cookie } })).statusCode, 403);
   assert.equal((await t.app.inject({ method: 'POST', url: `/api/admin/garden/plant/${pid}/approve`, headers: { cookie: approver.cookie } })).statusCode, 200);
-  const trees = (await t.app.inject({ method: 'GET', url: '/api/admin/garden/trees', headers: { cookie: viewer.cookie } })).json();
-  assert.ok(trees.rows.some((r) => Number(r.id) === pid && r.status === 'active'));
-  const pools = (await t.app.inject({ method: 'GET', url: '/api/admin/garden/pools', headers: { cookie: viewer.cookie } })).json();
-  assert.equal(pools.find((p) => p.pool === 'mango').trees, 2);
+  const report = (await t.app.inject({ method: 'GET', url: '/api/admin/garden/pools', headers: { cookie: viewer.cookie } })).json();
+  assert.equal(report.pools.find((p) => p.pool === 'investors').seedsStaked, 2);
+  const pools = await adminPools(t.db);
+  assert.equal(pools.pools.length, 5);
 });
 
-test('races: a membership sale booking rain while the owner picks, and two Cherry plantings with the same key', async () => {
-  const b = await user({ balance: '1000' }); await cherry(b, 1);
-  await sale(await user());
-  const id = (await gardenView(t.db, b)).groves[0].id;
-  const buyers = await Promise.all(Array.from({ length: 5 }, () => user()));
-  await Promise.all([
-    pickFruit(t.ctx, b, id, { idempotencyKey: key(), now: later() }),
-    ...buyers.map((x) => sale(x)),
-  ]);
+test('the owner\'s pool is a plain dividend: paid to the wallet, no fruit to pick up, reported on its own dashboard', async () => {
+  const owner = await user({ balance: '0' });
+  const p = await plantForMember(t.ctx, { id: staffA }, { pool: 'owner', userId: owner, seeds: 1000, otcRef: 'OWN', reason: 'owner' });
+  await approvePlant(t.ctx, { id: staffB }, p.id);
+  await sale(await user()); await sale(await user());
+  assert.equal(await usdt(owner), toUnits('6'));
+  assert.equal(await count('notifications', `user_id = ${owner} AND kind = 'garden' AND title = 'Your fruit is ready'`), 0);
+  assert.equal((await gardenView(t.db, owner)).groves[0].fruit, 0);
+  await assert.rejects(() => pickUp(t.ctx, owner), /No fruit/);
+  const r = await dividendReport(t.db, owner, { pool: 'owner' });
+  assert.equal(r.share, 1);
+  assert.equal(r.myPerMembership, '3');
+  assert.deepEqual([r.totals.today, r.totals.last7Days, r.totals.allTime, r.totals.sales, r.totals.averagePerSale], ['6', '6', '6', 2, '3']);
+  assert.equal(r.series.length, 30);
+  assert.equal(r.series.at(-1).amount, '6');
+  assert.equal(r.latest.length, 2);
+  const email = (await t.db.query('SELECT email FROM users WHERE id = ?', [owner]))[0][0].email;
+  const { cookie } = await login(t, email);
+  const res = await t.app.inject({ method: 'GET', url: '/api/me/garden/dividends?pool=owner', headers: { cookie } });
+  assert.equal(res.json().totals.allTime, '6');
   await assertBooksBalance();
-  const k = key();
-  const c = await user({ balance: '1000' });
-  const plantings = await Promise.allSettled(Array.from({ length: 5 }, () => plantCherries(t.ctx, c, { trees: 1, idempotencyKey: k })));
-  assert.equal(plantings.filter((p) => p.status === 'fulfilled' && !p.value.repeated).length, 1);
-  assert.equal(await usdt(c), toUnits('900'));
-  await assertBooksBalance();
-});
-
-test('staff can name the member by email or username when planting', async () => {
-  const target = await user();
-  const [[u]] = await t.db.query('SELECT email, username FROM users WHERE id = ?', [target]);
-  const email = `sx${++n}@x.com`;
-  await makeUser(t, { email });
-  const s = await staffLogin(t, email, { permissions: ['garden.plant', 'garden.view'] });
-  const go = (member) => t.app.inject({ method: 'POST', url: '/api/admin/garden/plant', payload: { member, trees: 1, otcRef: 'OTC-M', reason: 'deal' }, headers: { cookie: s.cookie } });
-  assert.equal((await go(u.email)).statusCode, 200);
-  assert.equal((await go(`@${u.username}`)).statusCode, 200);
-  assert.equal((await go('nobody@nowhere.com')).statusCode, 400);
 });

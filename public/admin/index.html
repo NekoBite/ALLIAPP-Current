@@ -1042,42 +1042,45 @@ async function pageQuests(el) {
 }
 
 // ============================== Garden trees and pools ==============================
-// Who owns which grove, the plantings waiting for a second staff member, what each pool holds and owes, and a dry run of a
-// sale. Settings are on the Garden page under Configuration.
+// The five staking pools: how full each is, what was paid to stakers and kept, buyback and team totals, a dry run of a
+// sale, every stake, and the staff plantings waiting for a second staff member. Settings are on the Garden page.
+const GARDEN_POOL_LABEL = { members: 'Current members · Apple', public: 'General public · Orange', investors: 'Investors · Mango', owner: 'Owner · Pineapple', usdt: 'USDT tree · Cherry' };
 async function pageGardenTrees(el) {
   const f = { status: '', tree: '', q: '', page: 1 };
-  el.innerHTML = header('Garden trees', 'Groves, plantings waiting for approval, and what each pool holds and owes', can('garden.plant') ? '<button class="primary" id="gt-plant">Plant Mangos for a member</button>' : '') + `
+  el.innerHTML = header('Garden trees', 'The five staking pools, every stake, and plantings waiting for approval', can('garden.plant') ? '<button class="primary" id="gt-plant">Plant for a member</button>' : '') + `
     <div id="gt-pools"></div>
     <div class="card" style="margin-top:14px"><h3>Dry run</h3>
-      <form id="gt-dry" class="row"><input name="price" placeholder="Sale price (USDT)" value="25" style="max-width:160px"><input name="commission" placeholder="Commission paid (USDT)" value="0" style="max-width:200px"><button>What would it add?</button></form>
+      <form id="gt-dry" class="row"><input name="price" placeholder="Sale price (USDT)" value="25" style="max-width:160px"><input name="commission" placeholder="Commission paid (USDT)" value="0" style="max-width:200px"><button>What would it pay?</button></form>
       <div id="gt-dry-out" class="note" style="margin-top:8px"></div></div>
-    <div class="filters" style="margin-top:14px"><div class="seg" id="gt-tabs">${[['', 'All'], ['pending_approval', 'Waiting for approval'], ['active', 'Active'], ['sold', 'Sold'], ['rejected', 'Rejected']].map(([k, l]) => `<button data-s="${k}">${l}</button>`).join('')}</div>
+    <div class="filters" style="margin-top:14px"><div class="seg" id="gt-tabs">${[['', 'All'], ['pending_approval', 'Waiting for approval'], ['active', 'Active'], ['sold', 'Taken out'], ['rejected', 'Rejected']].map(([k, l]) => `<button data-s="${k}">${l}</button>`).join('')}</div>
       <form id="gt-f" class="row"><input name="q" placeholder="email, username or OTC reference" style="min-width:260px"><button>Search</button></form></div>
     <div id="gt-list"></div>`;
   const pools = async () => {
-    const rows = await api('/admin/garden/pools');
-    $('#gt-pools', el).innerHTML = `<div class="grid g2">${rows.map((p) => `<div class="card"><h3>${p.pool === 'mango' ? 'Mango pool' : 'Cherry pool'}</h3>
-      <dl class="kv big"><dt>Trees (groves)</dt><dd>${num(p.trees, 0)} (${num(p.groves, 0)})</dd><dt>Staked value</dt><dd>${usdt(p.totalValue)} USDT</dd>
-      <dt>Rain today</dt><dd>${usdt(p.rainToday)} USDT</dd><dt>Rain booked, all time</dt><dd>${usdt(p.rainTotal)} USDT</dd><dt>Picked by members</dt><dd>${usdt(p.pickedTotal)} USDT</dd>
-      <dt>Unpicked fruit owed to members</dt><dd><b style="color:var(--amber)">${usdt(p.unpickedOwed)} USDT</b></dd><dt>Rounding dust</dt><dd>${esc(p.dust)}</dd></dl></div>`).join('')}</div>`;
+    const r = await api('/admin/garden/pools');
+    $('#gt-pools', el).innerHTML = `<div class="table-wrap"><table><thead><tr><th>Pool</th><th class="num">Seeds staked</th><th class="num">Filled</th><th class="num">Stakers</th>
+      <th class="num">Paid to stakers, all time</th><th class="num">Kept by platform, all time</th><th class="num">Paid today</th><th class="num">Not yet picked up</th></tr></thead><tbody>
+      ${r.pools.map((p) => `<tr><td><b>${esc(GARDEN_POOL_LABEL[p.pool] || p.pool)}</b> ${p.active ? '' : '<span class="note">(closed)</span>'}</td>
+        <td class="num">${num(p.seedsStaked, 0)} / ${num(p.capSeeds, 0)}</td><td class="num">${num(p.filled * 100, 2)}%</td><td class="num">${num(p.stakers, 0)}</td>
+        <td class="num">${usdt(p.paidTotal)}</td><td class="num">${usdt(p.keptTotal)}</td><td class="num">${usdt(p.paidToday)}</td><td class="num note">${usdt(p.notPickedUp)}</td></tr>`).join('')}
+    </tbody></table></div>
+    <p class="note">Recorded from every sale while the Garden is on: buyback <b>${usdt(r.allocations.buyback)} USDT</b>, team <b>${usdt(r.allocations.team)} USDT</b>. "Not yet picked up" is already in members' wallets.</p>`;
   };
   const list = async () => {
     el.querySelectorAll('#gt-tabs button').forEach((b) => b.classList.toggle('on', b.dataset.s === f.status));
     const r = await api(`/admin/garden/trees?${new URLSearchParams(f)}`);
     const wrap = $('#gt-list', el);
-    wrap.innerHTML = `<div class="table-wrap"><table><thead><tr><th>Planted</th><th>Member</th><th>Tree</th><th class="num">Trees</th><th class="num">Holds / paid</th><th class="num">Weight (USDT)</th><th>Locked until</th><th>OTC ref</th><th>Status</th><th></th></tr></thead><tbody>
+    wrap.innerHTML = `<div class="table-wrap"><table><thead><tr><th>Planted</th><th>Member</th><th>Pool</th><th class="num">Seeds</th><th class="num">Returns</th><th class="num">Earned (USDT)</th><th>Locked until</th><th>OTC ref</th><th>Status</th><th></th></tr></thead><tbody>
       ${r.rows.map((s) => `<tr><td>${dt(s.planted_at || s.created_at)}</td><td><button class="link" data-member="${s.user_id}">${esc(s.username || s.email)}</button><div class="note mono">${esc(s.email)}</div></td>
-        <td>${s.tree === 'mango' ? 'Mango' : 'Cherry'}</td><td class="num">${num(s.trees, 0)}</td>
-        <td class="num">${s.tree === 'mango' ? (s.alli_paid ? `${num(s.alli_paid, 0)} ALLI` : `${num(Number(s.trees) * Number((s.price_per_tree) || 0), 0)} ALLI`) : `${usdt(s.usdt_paid)} USDT`}</td>
-        <td class="num">${s.value ? usdt(s.value) : '–'}</td><td>${s.lock_until ? dt(s.lock_until) : '–'}</td>
-        <td>${esc(s.otc_ref || '')}${s.reason ? `<div class="note">${esc(s.reason)}</div>` : ''}</td>
+        <td>${esc(GARDEN_POOL_LABEL[s.tree] || s.tree)}</td><td class="num">${num(s.trees, 0)}</td>
+        <td class="num">${s.alli_returned_on_sale ? `${num(s.alli_returned_on_sale, 0)} ALLI` : '–'}</td><td class="num">${usdt(s.earned_total || 0)}</td>
+        <td>${s.lock_until ? dt(s.lock_until) : '–'}</td><td>${esc(s.otc_ref || '')}${s.reason ? `<div class="note">${esc(s.reason)}</div>` : ''}</td>
         <td>${pill(s.status)}${s.planted_by_email && s.source === 'staff_otc' ? `<div class="note">planted by ${esc(s.planted_by_email)}</div>` : ''}${s.approved_by_email ? `<div class="note">${s.status === 'rejected' ? 'rejected' : 'approved'} by ${esc(s.approved_by_email)}</div>` : ''}</td>
-        <td>${s.status === 'pending_approval' && can('garden.approve') ? `<button class="primary" data-ok="${s.id}">Approve</button> <button class="danger" data-no="${s.id}">Reject</button>` : ''}</td></tr>`).join('') || '<tr><td colspan="10" class="empty">No trees</td></tr>'}
+        <td>${s.status === 'pending_approval' && can('garden.approve') ? `<button class="primary" data-ok="${s.id}">Approve</button> <button class="danger" data-no="${s.id}">Reject</button>` : ''}</td></tr>`).join('') || '<tr><td colspan="10" class="empty">No stakes</td></tr>'}
     </tbody></table></div>`;
     wrap.appendChild(pager(r, (p) => { f.page = p; list().catch(fail); }));
     wrap.querySelectorAll('[data-member]').forEach((b) => b.onclick = () => memberDrawer(Number(b.dataset.member)));
     wrap.querySelectorAll('[data-ok]').forEach((b) => b.onclick = async () => {
-      const v = await modal({ title: 'Approve planting', text: 'The Mango goes live and shares every Run sale from now on. Its weight is fixed at today\'s ALLI price.', confirm: 'Approve' });
+      const v = await modal({ title: 'Approve planting', text: 'The seeds go into the pool now and share in every sale from here on.', confirm: 'Approve' });
       if (v) api(`/admin/garden/plant/${b.dataset.ok}/approve`, { method: 'POST' }).then(() => { toast('Approved'); pools(); list(); }).catch(fail);
     });
     wrap.querySelectorAll('[data-no]').forEach((b) => b.onclick = async () => {
@@ -1089,88 +1092,85 @@ async function pageGardenTrees(el) {
   $('#gt-f', el).onsubmit = (e) => { e.preventDefault(); f.q = new FormData(e.target).get('q'); f.page = 1; list().catch(fail); };
   $('#gt-dry', el).onsubmit = (e) => {
     e.preventDefault();
-    const d = Object.fromEntries(new FormData(e.target));
-    api('/admin/garden/dry-run', { method: 'POST', body: d }).then((r) => {
-      $('#gt-dry-out', el).innerHTML = `Profit ${usdt(r.profit)} USDT × ${esc(r.gardenShare)}% = <b>${usdt(r.rain)} USDT</b> of rain. Mango pool: ${usdt(r.pools.mango.rain)} USDT${r.pools.mango.booked ? '' : ' (no trees: stays with the platform)'}. Cherry pool: ${usdt(r.pools.cherry.rain)} USDT${r.pools.cherry.booked ? '' : ' (no trees: stays with the platform)'}.`;
+    api('/admin/garden/dry-run', { method: 'POST', body: Object.fromEntries(new FormData(e.target)) }).then((r) => {
+      $('#gt-dry-out', el).innerHTML = `${r.enabled ? '' : '<b>The Garden is off: no sale pays anything until it is switched on.</b><br>'}`
+        + Object.entries(r.pools).map(([k, p]) => `${esc(GARDEN_POOL_LABEL[k] || k)}: ${usdt(p.amount)} USDT (stakers ${usdt(p.paid)}, platform keeps ${usdt(p.kept)})`).join('<br>')
+        + `<br>Buyback ${usdt(r.buyback)} USDT · Team ${usdt(r.team)} USDT`;
     }).catch(fail);
   };
   const plant = $('#gt-plant', el);
   if (plant) plant.onclick = async () => {
-    const v = await modal({ title: 'Plant Mangos for a member', text: 'For ALLI bought OTC outside the app. Each tree holds 1,000,000 ALLI at the starting price. A second staff member approves before the trees exist.',
-      fields: [{ name: 'member', label: 'Member (email or username)' }, { name: 'trees', label: 'Number of trees', type: 'number' }, { name: 'otcRef', label: 'OTC reference (deal or payment reference)' },
-        { name: 'lockUntil', label: 'Lock end date (blank = the default lock from today)', type: 'date' }, { name: 'reason', label: 'Reason (staff only)', type: 'textarea' }, { name: 'note', label: 'Note the member sees (optional)' }], confirm: 'Submit for approval' });
+    const v = await modal({ title: 'Plant for a member', text: 'The investors\' or the owner\'s pool, for ALLI held outside the app. Each seed is the pool\'s seed size (1,000,000 ALLI at the start). A second staff member approves before the seeds count.',
+      fields: [{ name: 'pool', label: 'Pool', type: 'select', options: [['investors', 'Investors · Mango'], ['owner', 'Owner · Pineapple']] }, { name: 'member', label: 'Member (email or username)' },
+        { name: 'seeds', label: 'Seeds', type: 'number' }, { name: 'otcRef', label: 'OTC reference (deal or payment reference)' },
+        { name: 'lockUntil', label: 'Lock end date (blank = the default lock from approval)', type: 'date' }, { name: 'reason', label: 'Reason (staff only)', type: 'textarea' }, { name: 'note', label: 'Note the member sees (optional)' }], confirm: 'Submit for approval' });
     if (!v) return;
-    api('/admin/garden/plant', { method: 'POST', body: { ...v, trees: Number(v.trees), lockUntil: v.lockUntil || null } }).then(() => { toast('Planting submitted'); pools(); list(); }).catch(fail);
+    api('/admin/garden/plant', { method: 'POST', body: { ...v, seeds: Number(v.seeds), lockUntil: v.lockUntil || null } }).then(() => { toast('Planting submitted'); pools(); list(); }).catch(fail);
   };
   await pools();
   await list();
 }
 
 // ============================== Garden ==============================
-// The Garden's adjustable settings: what share of Run profit becomes rain, how it splits between the Mango (ALLI) and Cherry
-// (USDT) pools, the tree prices, the lock and the Garden referral commission. Money settings need the commission permission,
-// the rest the settings permission. The member Garden reads them once it ships; nothing is paid out by them yet.
+// The Garden's settings: each pool's switch, share of every sale, seed size and pool size; buyback and team; the lock;
+// and the Garden referral commission. Money settings need the commission permission, the rest the settings permission.
+const GARDEN_POOL_KEYS = ['members', 'public', 'investors', 'owner', 'usdt'];
 async function pageGarden(el) {
   const { config: c } = await api('/admin/settings');
   const money = can('commission.edit');
   const other = can('settings.edit');
   const dm = money ? '' : 'disabled';
   const dOther = other ? '' : 'disabled';
+  const gp = (k) => ({ active: false, pctOfSale: '0', seedSize: '1000000', capSeeds: 1000, ...((c.gardenPools || {})[k] || {}) });
   let levels = c.gardenCommission.levels.map((l) => ({ ...l }));
-  el.innerHTML = header('Garden', 'Payout share, pool split, tree prices, lock and referral commission') + `
-    <div class="card"><div class="toggle"><div><b>Garden open to members</b><div class="note">Off keeps the "Coming soon" cover. The member Garden is not built yet, so these settings are stored and audited but pay nothing until it ships.</div></div>
+  el.innerHTML = header('Garden', 'Five staking pools: each pool\'s share of every sale, seed size and pool size; buyback, team, the lock and referral commission') + `
+    <div class="card"><div class="toggle"><div><b>Garden on</b><div class="note">On: every sale pays the pools straight into stakers' wallets, and members can stake. Off: nothing is paid and nobody can stake, but members can still take ALLI out after their lock and pick up fruit.</div></div>
       <label class="switch"><input type="checkbox" id="g-on" ${c.gardenEnabled ? 'checked' : ''} ${dOther}><span></span></label></div></div>
-    <div class="grid g2" style="margin-top:14px">
-      <div class="card"><h3>Payout</h3>
-        <p class="note">A share of each Run sale's profit (price minus the commission paid on that sale) becomes rain for the trees. It is a percentage of profit, so the Garden can never pay out more than a sale earned.</p>
-        <label class="field">Garden share (% of Run profit)<input id="g-share" value="${esc(c.gardenShare)}" inputmode="decimal" ${dm}></label>
-        <div class="grid g2" style="margin-top:12px">
-          <label class="field">Mango pool (%)<input id="g-mango" type="number" min="0" max="100" value="${c.gardenSplit.mango}" ${dm}></label>
-          <label class="field">Cherry pool (%)<input id="g-cherry" type="number" min="0" max="100" value="${c.gardenSplit.cherry}" ${dm}></label>
-        </div>
-        <p class="note" id="g-eg"></p>
+    <div class="card" style="margin-top:14px"><h3>Pools</h3>
+      <p class="note">A staker's share of a pool is their seeds ÷ the pool size. The part of a pool nobody has staked stays with the platform. Current members need an active membership; the general public and the USDT tree are open to anyone; investors and owner are planted by staff.</p>
+      <div class="table-wrap"><table><thead><tr><th>Pool</th><th>Open</th><th class="num">% of each sale</th><th class="num">At a ${esc(c.membershipPrice)} USDT membership</th><th class="num">Seed size</th><th class="num">Pool size (seeds)</th><th class="num">Pool size</th></tr></thead><tbody>
+      ${GARDEN_POOL_KEYS.map((k) => { const p = gp(k); return `<tr data-pool="${k}"><td><b>${esc(GARDEN_POOL_LABEL[k])}</b></td>
+        <td><input type="checkbox" data-k="active" ${p.active ? 'checked' : ''} ${dm}></td>
+        <td class="num"><input data-k="pctOfSale" value="${esc(p.pctOfSale)}" inputmode="decimal" style="max-width:80px" ${dm}></td>
+        <td class="num" data-usd></td>
+        <td class="num"><input data-k="seedSize" value="${esc(p.seedSize)}" inputmode="decimal" style="max-width:120px" ${dm}> ${k === 'usdt' ? 'USDT' : 'ALLI'}</td>
+        <td class="num"><input data-k="capSeeds" type="number" min="1" value="${p.capSeeds}" style="max-width:100px" ${dm}></td>
+        <td class="num" data-size></td></tr>`; }).join('')}
+      </tbody></table></div>
+      <div class="grid g3" style="margin-top:12px">
+        <label class="field">Buyback (% of each sale)<input id="g-bb" value="${esc(c.gardenBuybackPct ?? '20')}" inputmode="decimal" ${dm}></label>
+        <label class="field">Team: app development + marketing (%)<input id="g-team" value="${esc(c.gardenTeamPct ?? '6')}" inputmode="decimal" ${dm}></label>
+        <label class="field">Lock for new stakes (months)<input id="g-lock" type="number" min="1" max="60" value="${c.gardenLockMonths}" ${dOther}></label>
       </div>
-      <div class="card"><h3>Tree prices</h3>
-        <p class="note">Each price is per seed. A change affects trees planted afterwards only; trees already in the ground keep their own terms.</p>
-        <div class="grid g2">
-          <label class="field">Mango (ALLI)<input id="g-pm" value="${esc(c.gardenTreePrices.mango)}" inputmode="decimal" ${dm}></label>
-          <label class="field">Cherry (USDT)<input id="g-pc" value="${esc(c.gardenTreePrices.cherry)}" inputmode="decimal" ${dm}></label>
-        </div>
-        <p class="note" id="g-val"></p>
-        <label class="field" style="margin-top:12px">Lock for new trees (months)<input id="g-lock" type="number" min="1" max="60" value="${c.gardenLockMonths}" ${dOther}></label>
-      </div>
+      <p class="note" id="g-sum"></p>
+      <div class="toggle" style="margin-top:12px"><div><b>Second approval for staff plantings</b><div class="note">A second staff member approves investors' and owner's plantings before they count.</div></div>
+        <label class="switch"><input type="checkbox" id="g-appr" ${c.gardenPlantApproval ? 'checked' : ''} ${dOther}><span></span></label></div>
     </div>
-    <div class="grid g2" style="margin-top:14px">
-      <div class="card"><h3>Pools</h3>
-        <div class="toggle"><div><b>Mango pool open</b><div class="note">Staff-planted for OTC investors.</div></div>
-          <label class="switch"><input type="checkbox" id="g-pool-m" ${c.gardenPools.mango.active ? 'checked' : ''} ${dOther}><span></span></label></div>
-        <div class="toggle" style="margin-top:12px"><div><b>Cherry pool open</b><div class="note">Members plant it themselves.</div></div>
-          <label class="switch"><input type="checkbox" id="g-pool-c" ${c.gardenPools.cherry.active ? 'checked' : ''} ${dOther}><span></span></label></div>
-        <label class="field" style="margin-top:12px">Most Cherry trees per member (0 = no maximum)<input id="g-max" type="number" min="0" value="${c.gardenPools.cherry.maxTreesPerMember}" ${dOther}></label>
-        <div class="toggle" style="margin-top:12px"><div><b>Second approval for staff-planted Mangos</b><div class="note">A second staff member approves before the tree exists.</div></div>
-          <label class="switch"><input type="checkbox" id="g-appr" ${c.gardenPlantApproval ? 'checked' : ''} ${dOther}><span></span></label></div>
-      </div>
-      <div class="card levels"><h3>Garden referral commission</h3>
-        <p class="note">Its own program, separate from the membership commission. Paid when a tree is planted. A fixed amount is per tree.</p>
-        <div id="g-levels"></div><button id="g-add" ${dm}>+ Add generation</button>
-        <div class="toggle" style="margin-top:12px"><div><b>Sponsors must be active members to earn</b></div>
-          <label class="switch"><input type="checkbox" id="g-act" ${c.gardenCommission.requireActiveMembership ? 'checked' : ''} ${dm}><span></span></label></div>
-        <div class="toggle" style="margin-top:12px"><div><b>Staff-planted Mangos pay commission</b></div>
-          <label class="switch"><input type="checkbox" id="g-staff" ${c.gardenCommission.onStaffPlantings ? 'checked' : ''} ${dm}><span></span></label></div>
-      </div>
+    <div class="card levels" style="margin-top:14px"><h3>Garden referral commission</h3>
+      <p class="note">Paid when someone buys USDT-tree seeds (in USDT), and on staff plantings if switched on below (in ALLI, percent levels only). Staking ALLI from the in-app balance pays none.</p>
+      <div id="g-levels"></div><button id="g-add" ${dm}>+ Add generation</button>
+      <div class="toggle" style="margin-top:12px"><div><b>Sponsors must be active members to earn</b></div>
+        <label class="switch"><input type="checkbox" id="g-act" ${c.gardenCommission.requireActiveMembership ? 'checked' : ''} ${dm}><span></span></label></div>
+      <div class="toggle" style="margin-top:12px"><div><b>Staff plantings pay commission</b></div>
+        <label class="switch"><input type="checkbox" id="g-staff" ${c.gardenCommission.onStaffPlantings ? 'checked' : ''} ${dm}><span></span></label></div>
     </div>
     <div class="row" style="margin-top:16px"><input id="g-note" placeholder="Note for the audit log (optional)" style="flex:1"><button class="primary" id="g-save" ${money || other ? '' : 'disabled'}>Save changes</button></div>`;
+  const price = Number(c.membershipPrice) || 0;
+  const poolOf = (row) => ({ active: $('[data-k="active"]', row).checked, pctOfSale: $('[data-k="pctOfSale"]', row).value.trim(), seedSize: $('[data-k="seedSize"]', row).value.trim(), capSeeds: Number($('[data-k="capSeeds"]', row).value) });
   const draw = () => {
-    const m = Number($('#g-mango', el).value) || 0;
-    const ch = Number($('#g-cherry', el).value) || 0;
-    const share = Number($('#g-share', el).value) || 0;
-    $('#g-eg', el).innerHTML = `${m + ch === 100 ? '' : '<span class="error">The split must add up to 100%. </span>'}A 25 USDT sale with 0 commission puts ${usdt((25 * share) / 100)} USDT into the Garden: ${usdt((25 * share * m) / 10000)} to the Mango pool and ${usdt((25 * share * ch) / 10000)} to the Cherry pool.`;
-    const alli = Number(c.alliPriceUsdt) || 0;
-    $('#g-val', el).textContent = alli > 0
-      ? `At the ALLI price of ${num(alli, 6)} USDT, one Mango is worth ${usdt((Number($('#g-pm', el).value) || 0) * alli)} USDT and weighs as ${num(((Number($('#g-pm', el).value) || 0) * alli) / (Number($('#g-pc', el).value) || 1), 1)} Cherries in a shared pool. A Cherry returns ${num((Number($('#g-pc', el).value) || 0) / alli, 2)} ALLI on sale-back.`
-      : 'Set the ALLI price on Quests & Rewards to see the USDT value of a Mango and the ALLI a Cherry returns.';
+    let total = 0;
+    for (const row of el.querySelectorAll('[data-pool]')) {
+      const p = poolOf(row);
+      total += Number(p.pctOfSale) || 0;
+      $('[data-usd]', row).textContent = `${usdt((price * (Number(p.pctOfSale) || 0)) / 100)} USDT`;
+      $('[data-size]', row).textContent = `${num((Number(p.seedSize) || 0) * (p.capSeeds || 0), 0)} ${row.dataset.pool === 'usdt' ? 'USDT' : 'ALLI'}`;
+    }
+    const bb = Number($('#g-bb', el).value) || 0;
+    const team = Number($('#g-team', el).value) || 0;
+    const all = total + bb + team;
+    $('#g-sum', el).innerHTML = `Pools ${num(total, 2)}% + buyback ${num(bb, 2)}% + team ${num(team, 2)}% = <b style="color:${all > 100 ? 'var(--red)' : 'inherit'}">${num(all, 2)}%</b> of each sale, leaving ${num(100 - all, 2)}% for referral commission. The pools never take more than a sale has left after the commission it actually paid.`;
     $('#g-levels', el).innerHTML = levels.map((l, i) => `<div class="lvl"><b>Gen ${i + 1}</b>
-      <select data-i="${i}" data-k="type" ${dm}><option value="percent" ${l.type === 'percent' ? 'selected' : ''}>% of price</option><option value="fixed" ${l.type === 'fixed' ? 'selected' : ''}>Fixed per tree</option></select>
+      <select data-i="${i}" data-k="type" ${dm}><option value="percent" ${l.type === 'percent' ? 'selected' : ''}>% of price</option><option value="fixed" ${l.type === 'fixed' ? 'selected' : ''}>Fixed USDT per seed</option></select>
       <input data-i="${i}" data-k="value" value="${esc(l.value)}" inputmode="decimal" ${dm}>
       <button class="danger" data-del="${i}" title="Remove" ${dm}>✕</button></div>`).join('') || '<p class="note">No commission is paid.</p>';
   };
@@ -1179,22 +1179,20 @@ async function pageGarden(el) {
   $('#g-add', el).onclick = () => { levels.push({ type: 'percent', value: '0' }); draw(); };
   draw();
   $('#g-save', el).onclick = async () => {
-    const { config: now } = await api('/admin/settings');
     const next = {};
     if (money) {
-      next.gardenShare = $('#g-share', el).value.trim();
-      next.gardenSplit = { mango: Number($('#g-mango', el).value), cherry: Number($('#g-cherry', el).value) };
-      next.gardenTreePrices = { mango: $('#g-pm', el).value.trim(), cherry: $('#g-pc', el).value.trim() };
+      next.gardenPools = Object.fromEntries([...el.querySelectorAll('[data-pool]')].map((row) => [row.dataset.pool, poolOf(row)]));
+      next.gardenBuybackPct = $('#g-bb', el).value.trim();
+      next.gardenTeamPct = $('#g-team', el).value.trim();
       next.gardenCommission = { levels: levels.map((l) => ({ type: l.type, value: String(l.value).trim() })), requireActiveMembership: $('#g-act', el).checked, onStaffPlantings: $('#g-staff', el).checked };
     }
     if (other) {
       next.gardenEnabled = $('#g-on', el).checked;
       next.gardenLockMonths = Number($('#g-lock', el).value);
-      next.gardenPools = { mango: { active: $('#g-pool-m', el).checked }, cherry: { active: $('#g-pool-c', el).checked, maxTreesPerMember: Number($('#g-max', el).value) } };
       next.gardenPlantApproval = $('#g-appr', el).checked;
     }
-    await api('/admin/settings', { method: 'PUT', body: { note: $('#g-note', el).value || `Garden settings (was ${now.gardenShare}%)`, config: next } });
-    toast('Garden settings saved. New plantings use them.');
+    await api('/admin/settings', { method: 'PUT', body: { note: $('#g-note', el).value || 'Garden settings', config: next } });
+    toast('Garden settings saved.');
     pageGarden(el);
   };
   $('#g-save', el).onclick = ((fn) => () => fn().catch(fail))($('#g-save', el).onclick);
