@@ -9,7 +9,8 @@ import { GARDEN_POOLS, ONE, lockPool, saleSplit } from './gardenPool.js';
 
 /**
  * The Garden: staking in five pools (docs/garden-design.md, "Five pools"). Members stake ALLI from their in-app balance
- * into the members' or the public pool, buy seeds of the USDT tree when it is open, and staff plant the investors' and
+ * into the pools that let them (whitelist or ALLI RUN membership permitting), buy seeds of the USDT tree when it is open,
+ * and staff give seeds in any pool (the investors' and
  * the owner's pools. Every sale pays stakers straight into their wallet (gardenPool.js); picking up the fruit in the app
  * is a record and a popup, no money moves then. Staked ALLI is locked for `gardenLockMonths`, then can be taken out,
  * all or part, and the share falls with it.
@@ -21,7 +22,29 @@ import { GARDEN_POOLS, ONE, lockPool, saleSplit } from './gardenPool.js';
 const refuse = (statusCode, message) => Object.assign(new Error(message), { statusCode });
 const ISOLATION = { isolation: 'READ COMMITTED' };
 /** Who stakes into each pool. */
-export const POOL_ACCESS = Object.freeze({ members: 'members', public: 'anyone', investors: 'staff', owner: 'staff', usdt: 'anyone' });
+/** Who may stake into a pool themselves: 'staff' (only staff give seeds), 'whitelist', 'runMembers' or 'anyone'. */
+export function accessOf(pc) {
+  if (!pc.memberStaking) return 'staff';
+  if (pc.whitelistOnly) return 'whitelist';
+  if (pc.requireMembership) return 'runMembers';
+  return 'anyone';
+}
+
+async function isWhitelisted(conn, pool, userId) {
+  const [[r]] = await conn.query('SELECT 1 AS ok FROM garden_whitelist WHERE pool = ? AND user_id = ?', [pool, userId]);
+  return !!r;
+}
+
+/**
+ * Why this member cannot stake in this pool themselves, or null when they can. Both rules apply when both are on: on the
+ * whitelist, and an active ALLI RUN membership.
+ */
+async function stakeRefusal(conn, pool, pc, user, now) {
+  if (!pc.memberStaking) return `The ${GARDEN_POOL_NAMES[pool]} pool is given by the ALLI team.`;
+  if (pc.whitelistOnly && !(await isWhitelisted(conn, pool, user.id))) return `The ${GARDEN_POOL_NAMES[pool]} pool is for members on its whitelist.`;
+  if (pc.requireMembership && !isActiveMember(user, now)) return `The ${GARDEN_POOL_NAMES[pool]} pool is for ALLI RUN members with an active membership.`;
+  return null;
+}
 const CURRENCY = (pool) => (pool === 'usdt' ? 'USDT' : 'ALLI');
 
 export function cleanKey(raw) {
@@ -58,9 +81,9 @@ async function changePoolSeeds(conn, pool, delta) {
 
 // ------------------------------------------------------------------------------------------------ staking ALLI
 
-/** A member stakes ALLI from their in-app balance, in whole seeds, into the members' or the public pool. */
+/** A member stakes ALLI from their in-app balance, in whole seeds, into a pool that lets them. */
 export async function stakeAlli(ctx, userId, { pool, seeds: rawSeeds, idempotencyKey, ip = null, now = new Date() }) {
-  if (!['members', 'public'].includes(pool)) throw new ValidationError('Choose the members\' or the public pool');
+  if (!GARDEN_POOLS.includes(pool) || pool === 'usdt') throw new ValidationError('Choose a pool to stake ALLI in');
   const seeds = seedsOf(rawSeeds);
   const key = cleanKey(idempotencyKey);
   const out = await withTx(ctx.db, async (conn) => {
@@ -73,7 +96,8 @@ export async function stakeAlli(ctx, userId, { pool, seeds: rawSeeds, idempotenc
     const { id: settingsId, config: cfg } = await currentSettings(conn);
     const pc = gardenPoolsOf(cfg)[pool];
     if (!cfg.gardenEnabled || !pc.active) throw refuse(403, `The ${GARDEN_POOL_NAMES[pool]} pool is not open yet.`);
-    if (pool === 'members' && !isActiveMember(u, now)) throw refuse(403, 'The members\' pool is for members with an active membership.');
+    const why = await stakeRefusal(conn, pool, pc, u, now);
+    if (why) throw refuse(403, why);
     const room = roomIn(row, pc);
     if (seeds > room) throw new ValidationError(room > 0 ? `This pool has room for ${room} more seed${room === 1 ? '' : 's'}` : 'This pool is full. Room opens when someone takes ALLI out.');
     const alli = toUnits(pc.seedSize) * BigInt(seeds);
@@ -175,6 +199,8 @@ export async function buyUsdtSeeds(ctx, userId, { seeds: rawSeeds, idempotencyKe
     const { id: settingsId, config: cfg } = await currentSettings(conn);
     const pc = gardenPoolsOf(cfg).usdt;
     if (!cfg.gardenEnabled || !pc.active) throw refuse(403, 'The USDT tree is not open.');
+    const why = await stakeRefusal(conn, 'usdt', pc, buyer, now);
+    if (why) throw refuse(403, why);
     const alliPrice = toUnits(cfg.alliPriceUsdt);
     if (alliPrice <= 0n) throw refuse(403, 'The USDT tree is closed until the ALLI price is set.');
     const room = roomIn(row, pc);
@@ -207,7 +233,7 @@ export async function buyUsdtSeeds(ctx, userId, { seeds: rawSeeds, idempotencyKe
 
 /** Staff plant the investors' or the owner's pool for a member (ALLI bought OTC, outside the app). */
 export async function plantForMember(ctx, actor, { pool, userId, seeds: rawSeeds, lockUntil = null, otcRef, reason, note = null, ip = null, now = new Date() }) {
-  if (!['investors', 'owner'].includes(pool)) throw new ValidationError('Staff plant the investors\' or the owner\'s pool');
+  if (!GARDEN_POOLS.includes(pool)) throw new ValidationError('Choose a pool');
   const seeds = seedsOf(rawSeeds);
   const ref = String(otcRef ?? '').trim().slice(0, 120);
   const why = String(reason ?? '').trim().slice(0, 500);
@@ -250,7 +276,14 @@ export async function approvePlant(ctx, actor, stakeId, { ip = null, now = new D
     const pc = gardenPoolsOf(cfg)[s.tree];
     const room = roomIn(row, pc);
     if (s.trees > room) throw new ValidationError(`That pool has room for ${room} more seed${room === 1 ? '' : 's'}`);
-    const alli = toUnits(pc.seedSize) * BigInt(s.trees);
+    // A seed of an ALLI pool holds seedSize ALLI. A USDT-tree seed given by staff is worth seedSize USDT, held as the ALLI
+    // that buys at today's price, exactly as if the member had bought it (nothing is taken from their balance).
+    let alli = toUnits(pc.seedSize) * BigInt(s.trees);
+    if (s.tree === 'usdt') {
+      const alliPrice = toUnits(cfg.alliPriceUsdt);
+      if (alliPrice <= 0n) throw new ValidationError('Set the ALLI price before giving USDT-tree seeds');
+      alli = (alli * ONE) / alliPrice;
+    }
     const lockUntil = s.lock_until ? new Date(s.lock_until) : addMonths(now, cfg.gardenLockMonths);
     await conn.query(
       `UPDATE garden_stakes SET seed_size = ?, price_per_tree = ?, alli_paid = ?, alli_returned_on_sale = ?, alli_price_at_plant = ?,
@@ -383,15 +416,19 @@ export async function gardenView(db, userId, { now = new Date() } = {}) {
   const member = isActiveMember({ membership_expires_at: u?.membership_expires_at }, now);
   const alliPrice = toUnits(cfg.alliPriceUsdt);
 
+  const [wl] = await db.query('SELECT pool FROM garden_whitelist WHERE user_id = ?', [userId]);
+  const whitelisted = new Set(wl.map((r) => r.pool));
   const view = GARDEN_POOLS.map((key) => {
     const p = pools[key];
     const mine = stakes.filter((s) => s.tree === key && s.status === 'active').reduce((n, s) => n + s.trees, 0);
     const per = split.pools[key];
-    const access = POOL_ACCESS[key];
+    const access = accessOf(p);
     const open = cfg.gardenEnabled && p.active && (key !== 'usdt' || alliPrice > 0n);
+    const allowed = p.memberStaking && (!p.whitelistOnly || whitelisted.has(key)) && (!p.requireMembership || member);
     return {
       pool: key, name: GARDEN_POOL_NAMES[key], currency: CURRENCY(key), access, open,
-      canStake: open && (access === 'anyone' || (access === 'members' && member)),
+      whitelistOnly: p.whitelistOnly, requireMembership: p.requireMembership, whitelisted: whitelisted.has(key),
+      canStake: open && allowed,
       seedSize: p.seedSize, capSeeds: p.capSeeds, seedsStaked: staked[key] ?? 0, room: Math.max(0, p.capSeeds - (staked[key] ?? 0)),
       pctOfSale: p.pctOfSale, perMembership: fromUnits(per.amount), perSeedPerMembership: fromUnits(per.perSeed),
       mySeeds: mine, myShare: p.capSeeds ? mine / p.capSeeds : 0, myPerMembership: fromUnits(per.perSeed * BigInt(mine)),
@@ -562,4 +599,42 @@ export async function dividendReport(db, userId, { pool = 'owner', days = 30, no
     latest: latest.map((l) => ({ id: Number(l.id), amount: fromUnits(toUnits(l.amount)), at: l.created_at, purchaseId: Number(l.purchase_id) })),
     stakes: stakes.map((s) => ({ id: Number(s.id), seeds: s.trees, status: s.status, plantedAt: s.planted_at, lockUntil: s.lock_until, alliReturned: s.alli_returned_on_sale === null ? null : fromUnits(toUnits(s.alli_returned_on_sale)) })),
   };
+}
+
+// ------------------------------------------------------------------------------------------------ whitelists
+
+/** A pool's whitelist, newest first. */
+export async function listWhitelist(db, { pool }) {
+  if (!GARDEN_POOLS.includes(pool)) throw new ValidationError('Unknown pool');
+  const [rows] = await db.query(
+    `SELECT w.user_id, w.note, w.created_at, u.email, u.username, a.email AS added_by_email,
+            (SELECT COALESCE(SUM(s.trees), 0) FROM garden_stakes s WHERE s.user_id = w.user_id AND s.tree = w.pool AND s.status = 'active') AS seeds
+       FROM garden_whitelist w JOIN users u ON u.id = w.user_id LEFT JOIN users a ON a.id = w.added_by
+      WHERE w.pool = ? ORDER BY w.created_at DESC`,
+    [pool],
+  );
+  return rows.map((r) => ({ userId: Number(r.user_id), email: r.email, username: r.username, note: r.note, addedAt: r.created_at, addedBy: r.added_by_email, seeds: Number(r.seeds) }));
+}
+
+/** Puts a member on a pool's whitelist (once; adding again only updates the note). */
+export async function addToWhitelist(ctx, actor, { pool, userId, note = null, ip = null }) {
+  if (!GARDEN_POOLS.includes(pool)) throw new ValidationError('Unknown pool');
+  const [[u]] = await ctx.db.query('SELECT id, suspended_at FROM users WHERE id = ?', [userId]);
+  if (!u) throw refuse(404, 'Member not found');
+  const text = note ? String(note).trim().slice(0, 200) : null;
+  await ctx.db.query(
+    'INSERT INTO garden_whitelist (pool, user_id, note, added_by) VALUES (?, ?, ?, ?) ON DUPLICATE KEY UPDATE note = VALUES(note)',
+    [pool, userId, text, actor.id],
+  );
+  await audit(ctx.db, { actorId: actor.id, ip, action: 'garden.whitelist_add', details: { pool, userId, note: text } });
+  return { pool, userId, whitelisted: true };
+}
+
+/** Takes a member off a pool's whitelist. Seeds they already hold stay where they are. */
+export async function removeFromWhitelist(ctx, actor, { pool, userId, ip = null }) {
+  if (!GARDEN_POOLS.includes(pool)) throw new ValidationError('Unknown pool');
+  const [res] = await ctx.db.query('DELETE FROM garden_whitelist WHERE pool = ? AND user_id = ?', [pool, userId]);
+  if (!res.affectedRows) throw refuse(404, 'That member is not on this whitelist');
+  await audit(ctx.db, { actorId: actor.id, ip, action: 'garden.whitelist_remove', details: { pool, userId } });
+  return { pool, userId, whitelisted: false };
 }

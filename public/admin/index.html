@@ -1044,11 +1044,16 @@ async function pageQuests(el) {
 // ============================== Garden trees and pools ==============================
 // The five staking pools: how full each is, what was paid to stakers and kept, buyback and team totals, a dry run of a
 // sale, every stake, and the staff plantings waiting for a second staff member. Settings are on the Garden page.
-const GARDEN_POOL_LABEL = { members: 'Current members · Apple', public: 'General public · Orange', investors: 'Investors · Mango', owner: 'Owner · Pineapple', usdt: 'USDT tree · Cherry' };
+const GARDEN_POOL_LABEL = { members: 'Pool 1 OTC stakers · Apple', public: 'Pool 2 ALLI RUN members · Orange', investors: 'Investors · Mango', owner: 'Owner · Pineapple', usdt: 'USDT tree · Cherry' };
 async function pageGardenTrees(el) {
   const f = { status: '', tree: '', q: '', page: 1 };
-  el.innerHTML = header('Garden trees', 'The five staking pools, every stake, and plantings waiting for approval', can('garden.plant') ? '<button class="primary" id="gt-plant">Plant for a member</button>' : '') + `
+  el.innerHTML = header('Garden trees', 'The five staking pools, whitelists, every stake, and seeds given by staff waiting for approval', can('garden.plant') ? '<button class="primary" id="gt-plant">Give seeds to a member</button>' : '') + `
     <div id="gt-pools"></div>
+    <div class="card" style="margin-top:14px"><h3>Whitelists</h3>
+      <p class="note">When a pool is set to whitelist only (pool 1 at launch), only these members can stake there themselves. Taking someone off leaves the seeds they hold. Staff can give seeds to anyone, whitelisted or not.</p>
+      <div class="row"><select id="gt-wl-pool">${Object.entries(GARDEN_POOL_LABEL).map(([k, l]) => `<option value="${k}">${esc(l)}</option>`).join('')}</select>
+        ${can('garden.whitelist') ? '<input id="gt-wl-member" placeholder="member email or username" style="min-width:240px"><input id="gt-wl-note" placeholder="note (optional)"><button class="primary" id="gt-wl-add">Add</button>' : ''}</div>
+      <div id="gt-wl-list" style="margin-top:10px"></div></div>
     <div class="card" style="margin-top:14px"><h3>Dry run</h3>
       <form id="gt-dry" class="row"><input name="price" placeholder="Sale price (USDT)" value="25" style="max-width:160px"><input name="commission" placeholder="Commission paid (USDT)" value="0" style="max-width:200px"><button>What would it pay?</button></form>
       <div id="gt-dry-out" class="note" style="margin-top:8px"></div></div>
@@ -1065,6 +1070,24 @@ async function pageGardenTrees(el) {
     </tbody></table></div>
     <p class="note">Recorded from every sale while the Garden is on: buyback <b>${usdt(r.allocations.buyback)} USDT</b>, team <b>${usdt(r.allocations.team)} USDT</b>. "Not yet picked up" is already in members' wallets.</p>`;
   };
+  const whitelist = async () => {
+    const pool = $('#gt-wl-pool', el).value;
+    const rows = await api(`/admin/garden/whitelist?pool=${encodeURIComponent(pool)}`);
+    $('#gt-wl-list', el).innerHTML = `<div class="table-wrap"><table><thead><tr><th>Member</th><th class="num">Seeds held here</th><th>Note</th><th>Added</th><th></th></tr></thead><tbody>
+      ${rows.map((r) => `<tr><td><button class="link" data-member="${r.userId}">${esc(r.username || r.email)}</button><div class="note mono">${esc(r.email)}</div></td>
+        <td class="num">${num(r.seeds, 0)}</td><td>${esc(r.note || '')}</td><td>${dt(r.addedAt)}${r.addedBy ? `<div class="note">by ${esc(r.addedBy)}</div>` : ''}</td>
+        <td>${can('garden.whitelist') ? `<button class="danger" data-wl-del="${r.userId}">Remove</button>` : ''}</td></tr>`).join('') || '<tr><td colspan="5" class="empty">Nobody on this whitelist</td></tr>'}
+    </tbody></table></div>`;
+    $('#gt-wl-list', el).querySelectorAll('[data-member]').forEach((b) => b.onclick = () => memberDrawer(Number(b.dataset.member)));
+    $('#gt-wl-list', el).querySelectorAll('[data-wl-del]').forEach((b) => b.onclick = async () => {
+      const v = await modal({ title: 'Remove from the whitelist', text: 'They can no longer stake in this pool themselves. Seeds they hold stay.', confirm: 'Remove', danger: true });
+      if (v) api(`/admin/garden/whitelist/${encodeURIComponent(pool)}/${b.dataset.wlDel}`, { method: 'DELETE' }).then(() => { toast('Removed'); whitelist(); }).catch(fail);
+    });
+  };
+  $('#gt-wl-pool', el).onchange = () => whitelist().catch(fail);
+  const wlAdd = $('#gt-wl-add', el);
+  if (wlAdd) wlAdd.onclick = () => api('/admin/garden/whitelist', { method: 'POST', body: { pool: $('#gt-wl-pool', el).value, member: $('#gt-wl-member', el).value.trim(), note: $('#gt-wl-note', el).value.trim() || null } })
+    .then(() => { toast('Added to the whitelist'); $('#gt-wl-member', el).value = ''; $('#gt-wl-note', el).value = ''; whitelist(); }).catch(fail);
   const list = async () => {
     el.querySelectorAll('#gt-tabs button').forEach((b) => b.classList.toggle('on', b.dataset.s === f.status));
     const r = await api(`/admin/garden/trees?${new URLSearchParams(f)}`);
@@ -1100,14 +1123,15 @@ async function pageGardenTrees(el) {
   };
   const plant = $('#gt-plant', el);
   if (plant) plant.onclick = async () => {
-    const v = await modal({ title: 'Plant for a member', text: 'The investors\' or the owner\'s pool, for ALLI held outside the app. Each seed is the pool\'s seed size (1,000,000 ALLI at the start). A second staff member approves before the seeds count.',
-      fields: [{ name: 'pool', label: 'Pool', type: 'select', options: [['investors', 'Investors · Mango'], ['owner', 'Owner · Pineapple']] }, { name: 'member', label: 'Member (email or username)' },
+    const v = await modal({ title: 'Give seeds to a member', text: 'A manual stake in any pool, for ALLI bought OTC or as a gift: nothing is taken from the member\'s balance, and they need not be on the whitelist. Each seed is the pool\'s seed size (1,000,000 ALLI at the start; a USDT-tree seed holds the ALLI its USDT price buys today). A second staff member approves before the seeds count.',
+      fields: [{ name: 'pool', label: 'Pool', type: 'select', options: Object.entries(GARDEN_POOL_LABEL) }, { name: 'member', label: 'Member (email or username)' },
         { name: 'seeds', label: 'Seeds', type: 'number' }, { name: 'otcRef', label: 'OTC reference (deal or payment reference)' },
         { name: 'lockUntil', label: 'Lock end date (blank = the default lock from approval)', type: 'date' }, { name: 'reason', label: 'Reason (staff only)', type: 'textarea' }, { name: 'note', label: 'Note the member sees (optional)' }], confirm: 'Submit for approval' });
     if (!v) return;
     api('/admin/garden/plant', { method: 'POST', body: { ...v, seeds: Number(v.seeds), lockUntil: v.lockUntil || null } }).then(() => { toast('Planting submitted'); pools(); list(); }).catch(fail);
   };
   await pools();
+  await whitelist();
   await list();
 }
 
@@ -1121,21 +1145,24 @@ async function pageGarden(el) {
   const other = can('settings.edit');
   const dm = money ? '' : 'disabled';
   const dOther = other ? '' : 'disabled';
-  const gp = (k) => ({ active: false, pctOfSale: '0', seedSize: '1000000', capSeeds: 1000, ...((c.gardenPools || {})[k] || {}) });
+  const gp = (k) => ({ active: false, pctOfSale: '0', seedSize: '1000000', capSeeds: 1000, memberStaking: false, whitelistOnly: false, requireMembership: false, ...((c.gardenPools || {})[k] || {}) });
   let levels = c.gardenCommission.levels.map((l) => ({ ...l }));
   el.innerHTML = header('Garden', 'Five staking pools: each pool\'s share of every sale, seed size and pool size; buyback, team, the lock and referral commission') + `
     <div class="card"><div class="toggle"><div><b>Garden on</b><div class="note">On: every sale pays the pools straight into stakers' wallets, and members can stake. Off: nothing is paid and nobody can stake, but members can still take ALLI out after their lock and pick up fruit.</div></div>
       <label class="switch"><input type="checkbox" id="g-on" ${c.gardenEnabled ? 'checked' : ''} ${dOther}><span></span></label></div></div>
     <div class="card" style="margin-top:14px"><h3>Pools</h3>
-      <p class="note">A staker's share of a pool is their seeds ÷ the pool size. The part of a pool nobody has staked stays with the platform. Current members need an active membership; the general public and the USDT tree are open to anyone; investors and owner are planted by staff.</p>
-      <div class="table-wrap"><table><thead><tr><th>Pool</th><th>Open</th><th class="num">% of each sale</th><th class="num">At a ${esc(c.membershipPrice)} USDT membership</th><th class="num">Seed size</th><th class="num">Pool size (seeds)</th><th class="num">Pool size</th></tr></thead><tbody>
+      <p class="note">A staker's share of a pool is their seeds ÷ the pool size. The part of a pool nobody has staked stays with the platform. "Members stake" lets members stake themselves (otherwise only staff give seeds); "Whitelist only" limits that to the pool's whitelist (Garden trees page); "ALLI RUN members only" to members with an active membership. Staff can give seeds in any pool.</p>
+      <div class="table-wrap"><table><thead><tr><th>Pool</th><th>Open</th><th class="num">% of each sale</th><th class="num">At a ${esc(c.membershipPrice)} USDT membership</th><th class="num">Seed size</th><th class="num">Pool size (seeds)</th><th class="num">Pool size</th><th>Members stake</th><th>Whitelist only</th><th>ALLI RUN members only</th></tr></thead><tbody>
       ${GARDEN_POOL_KEYS.map((k) => { const p = gp(k); return `<tr data-pool="${k}"><td><b>${esc(GARDEN_POOL_LABEL[k])}</b></td>
         <td><input type="checkbox" data-k="active" ${p.active ? 'checked' : ''} ${dm}></td>
         <td class="num"><input data-k="pctOfSale" value="${esc(p.pctOfSale)}" inputmode="decimal" style="max-width:80px" ${dm}></td>
         <td class="num" data-usd></td>
         <td class="num"><input data-k="seedSize" value="${esc(p.seedSize)}" inputmode="decimal" style="max-width:120px" ${dm}> ${k === 'usdt' ? 'USDT' : 'ALLI'}</td>
         <td class="num"><input data-k="capSeeds" type="number" min="1" value="${p.capSeeds}" style="max-width:100px" ${dm}></td>
-        <td class="num" data-size></td></tr>`; }).join('')}
+        <td class="num" data-size></td>
+        <td><input type="checkbox" data-k="memberStaking" ${p.memberStaking ? 'checked' : ''} ${dm}></td>
+        <td><input type="checkbox" data-k="whitelistOnly" ${p.whitelistOnly ? 'checked' : ''} ${dm}></td>
+        <td><input type="checkbox" data-k="requireMembership" ${p.requireMembership ? 'checked' : ''} ${dm}></td></tr>`; }).join('')}
       </tbody></table></div>
       <div class="grid g3" style="margin-top:12px">
         <label class="field">Buyback (% of each sale)<input id="g-bb" value="${esc(c.gardenBuybackPct ?? '20')}" inputmode="decimal" ${dm}></label>
@@ -1156,7 +1183,10 @@ async function pageGarden(el) {
     </div>
     <div class="row" style="margin-top:16px"><input id="g-note" placeholder="Note for the audit log (optional)" style="flex:1"><button class="primary" id="g-save" ${money || other ? '' : 'disabled'}>Save changes</button></div>`;
   const price = Number(c.membershipPrice) || 0;
-  const poolOf = (row) => ({ active: $('[data-k="active"]', row).checked, pctOfSale: $('[data-k="pctOfSale"]', row).value.trim(), seedSize: $('[data-k="seedSize"]', row).value.trim(), capSeeds: Number($('[data-k="capSeeds"]', row).value) });
+  const poolOf = (row) => ({
+    active: $('[data-k="active"]', row).checked, pctOfSale: $('[data-k="pctOfSale"]', row).value.trim(), seedSize: $('[data-k="seedSize"]', row).value.trim(), capSeeds: Number($('[data-k="capSeeds"]', row).value),
+    memberStaking: $('[data-k="memberStaking"]', row).checked, whitelistOnly: $('[data-k="whitelistOnly"]', row).checked, requireMembership: $('[data-k="requireMembership"]', row).checked,
+  });
   const draw = () => {
     let total = 0;
     for (const row of el.querySelectorAll('[data-pool]')) {

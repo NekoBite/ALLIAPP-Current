@@ -4,7 +4,7 @@ import { setup, makeUser, login, staffLogin, balance } from './helpers.js';
 import { currentSettings, saveSettings, SETTING_DEFAULTS } from '../src/services/settings.js';
 import { buyMembership, buyExtraRuns } from '../src/services/purchase.js';
 import {
-  dividendReport, stakeAlli, buyUsdtSeeds, plantForMember, approvePlant, rejectPlant, unstake, pickUp, morningDew, gardenView, adminPools, dryRun,
+  addToWhitelist, removeFromWhitelist, listWhitelist, dividendReport, stakeAlli, buyUsdtSeeds, plantForMember, approvePlant, rejectPlant, unstake, pickUp, morningDew, gardenView, adminPools, dryRun,
 } from '../src/services/garden.js';
 import { toUnits } from '../src/lib/money.js';
 import { withTx } from '../src/db.js';
@@ -26,7 +26,8 @@ const pools = (over = {}) => {
   for (const [k, v] of Object.entries(over)) Object.assign(p[k], v);
   return p;
 };
-const user = (opts = {}) => makeUser(t, { email: `g${++n}@x.com`, username: `g_user${n}`, balance: '1000', ...opts });
+const user = (opts = {}) => makeUser(t, { email: `g${++n}@x.com`, username: `g_user${n}`, balance: '1000', activeDays: 30, ...opts });
+const whitelist = (id, pool = 'members') => addToWhitelist(t.ctx, { id: staffA }, { pool, userId: id });
 const usdt = async (id) => toUnits(await balance(t, id));
 const alli = async (id) => toUnits((await t.db.query('SELECT alli_balance FROM users WHERE id = ?', [id]))[0][0].alli_balance);
 const count = async (table, where = '1=1') => Number((await t.db.query(`SELECT COUNT(*) AS n FROM ${table} WHERE ${where}`))[0][0].n);
@@ -49,7 +50,7 @@ before(async () => {
 });
 after(async () => { await t.close(); });
 beforeEach(async () => {
-  for (const tbl of ['garden_commissions', 'garden_unstakes', 'garden_sales', 'garden_picks', 'garden_inflows', 'garden_allocations', 'garden_activity_plays', 'garden_stakes']) await t.db.query(`DELETE FROM ${tbl}`);
+  for (const tbl of ['garden_whitelist', 'garden_commissions', 'garden_unstakes', 'garden_sales', 'garden_picks', 'garden_inflows', 'garden_allocations', 'garden_activity_plays', 'garden_stakes']) await t.db.query(`DELETE FROM ${tbl}`);
   await t.db.query("DELETE FROM notifications WHERE kind = 'garden'");
   await t.db.query('UPDATE garden_pools SET seeds_staked = 0, rain_total = 0, paid_total = 0, kept_total = 0');
   await settings({
@@ -79,7 +80,7 @@ async function assertBooksBalance() {
 }
 
 test('a 25 USD sale pays 1, 1, 1 and 3 USD to the pools, and records 5 USD buyback and 1.50 USD team', async () => {
-  const a = await user({ activeDays: 30 }); await giveAlli(a, 2000);
+  const a = await user({ activeDays: 30 }); await giveAlli(a, 2000); await whitelist(a);
   for (const pool of ['members', 'public']) await stake(a, pool, 1000); // fill both pools completely
   await sale(await user());
   const [rows] = await t.db.query('SELECT pool, rain, paid, kept FROM garden_inflows ORDER BY pool');
@@ -95,7 +96,7 @@ test('a 25 USD sale pays 1, 1, 1 and 3 USD to the pools, and records 5 USD buyba
 });
 
 test('a share is seeds ÷ the pool size: 10,000,000 ALLI of 1,000,000,000 is 1 %, so 0.01 USD of each 1 USD, straight into the wallet', async () => {
-  const a = await user({ activeDays: 30, balance: '0' }); await giveAlli(a, 10);
+  const a = await user({ activeDays: 30, balance: '0' }); await giveAlli(a, 10); await whitelist(a);
   await stake(a, 'members', 10);
   assert.equal(await alli(a), 0n);
   await sale(await user());
@@ -107,14 +108,52 @@ test('a share is seeds ÷ the pool size: 10,000,000 ALLI of 1,000,000,000 is 1 %
   await assertBooksBalance();
 });
 
-test('the members\' pool needs an active membership; the public pool is open to anyone; staff pools are not for members', async () => {
-  const lapsed = await user(); await giveAlli(lapsed, 5);
-  await assert.rejects(() => stake(lapsed, 'members', 1), /active membership/);
-  await stake(lapsed, 'public', 1);
-  await assert.rejects(() => stake(lapsed, 'owner', 1), /members' or the public pool/);
-  await assert.rejects(() => stake(lapsed, 'public', 10), /You need/);
+test('pool 1 is for its whitelist (the client\'s OTC stakers); pool 2 needs an active ALLI RUN membership; staff pools are not for members', async () => {
+  const runMember = await user({ activeDays: 30 }); await giveAlli(runMember, 5);
+  const lapsed = await user({ activeDays: null }); await giveAlli(lapsed, 5);
+  await assert.rejects(() => stake(runMember, 'members', 1), /whitelist/);
+  await whitelist(runMember);
+  await stake(runMember, 'members', 1);
+  await assert.rejects(() => stake(lapsed, 'public', 1), /active membership/);
+  await stake(runMember, 'public', 1);
+  await assert.rejects(() => stake(runMember, 'owner', 1), /given by the ALLI team/);
+  await assert.rejects(() => stake(runMember, 'public', 10), /You need/);
+  await removeFromWhitelist(t.ctx, { id: staffA }, { pool: 'members', userId: runMember });
+  await assert.rejects(() => stake(runMember, 'members', 1), /whitelist/);
+  assert.equal((await gardenView(t.db, runMember)).pools.find((p) => p.pool === 'members').mySeeds, 1, 'seeds already held stay');
   await settings({ gardenPools: pools({ public: { active: false } }) });
-  await assert.rejects(() => stake(lapsed, 'public', 1), /not open/);
+  await assert.rejects(() => stake(runMember, 'public', 1), /not open/);
+});
+
+test('staff can switch each pool\'s rules: a whitelist on pool 2 as well, or members staking the investors\' pool', async () => {
+  const a = await user(); await giveAlli(a, 2);
+  await settings({ gardenPools: pools({ public: { whitelistOnly: true }, investors: { memberStaking: true } }) });
+  await assert.rejects(() => stake(a, 'public', 1), /whitelist/);
+  await whitelist(a, 'public');
+  await stake(a, 'public', 1);
+  await stake(a, 'investors', 1);
+  const v = await gardenView(t.db, a);
+  assert.deepEqual(['members', 'public', 'investors', 'owner'].map((k) => v.pools.find((p) => p.pool === k).access), ['whitelist', 'whitelist', 'anyone', 'staff']);
+  assert.equal((await listWhitelist(t.db, { pool: 'public' }))[0].seeds, 1);
+});
+
+test('staff give seeds in any pool, whitelisted or not, nothing taken from the member, after a second approval', async () => {
+  const otc = await user({ activeDays: null, balance: '0' });
+  const p = await plantForMember(t.ctx, { id: staffA }, { pool: 'members', userId: otc, seeds: 50, otcRef: 'OTC-9', reason: 'OTC deal' });
+  await approvePlant(t.ctx, { id: staffB }, p.id);
+  const q = await plantForMember(t.ctx, { id: staffA }, { pool: 'usdt', userId: otc, seeds: 2, otcRef: 'GIFT', reason: 'promotion' });
+  await approvePlant(t.ctx, { id: staffB }, q.id);
+  assert.equal(await alli(otc), 0n);
+  assert.equal(await usdt(otc), 0n);
+  const v = await gardenView(t.db, otc);
+  assert.equal(v.pools.find((x) => x.pool === 'members').mySeeds, 50);
+  assert.equal(v.groves.find((g) => g.pool === 'usdt').alliReturned, '2000000'); // 200 USDT at 0.0001
+  await sale(await user());
+  assert.equal(await usdt(otc), toUnits('0.05')); // 50 of 1,000 seeds in pool 1
+  const id = v.groves.find((g) => g.pool === 'members').id;
+  await unstake(t.ctx, otc, id, { idempotencyKey: key(), now: later(95) });
+  assert.equal(await alli(otc), 50n * M);
+  await assertBooksBalance();
 });
 
 test('a full pool refuses more seeds until someone takes ALLI out, and the room opens for anyone', async () => {
@@ -213,7 +252,7 @@ test('staff plant the investors\' and owner\'s pools, a second staff member appr
   const r = await plantForMember(t.ctx, { id: staffA }, { pool: 'owner', userId: owner, seeds: 1, otcRef: 'X', reason: 'too many' });
   await assert.rejects(() => approvePlant(t.ctx, { id: staffB }, r.id), /room for 0/);
   await rejectPlant(t.ctx, { id: staffB }, r.id, { reason: 'full' });
-  await assert.rejects(() => plantForMember(t.ctx, { id: staffA }, { pool: 'public', userId: owner, seeds: 1, otcRef: 'X', reason: 'x' }), /investors' or the owner's/);
+  await assert.rejects(() => plantForMember(t.ctx, { id: staffA }, { pool: 'nowhere', userId: owner, seeds: 1, otcRef: 'X', reason: 'x' }), /Choose a pool/);
   await assertBooksBalance();
 });
 
@@ -239,7 +278,7 @@ test('the USDT tree is off until staff switch it on; then seeds cost USDT, pay c
 });
 
 test('the member\'s portfolio shows every pool, their share and what one membership sale pays them', async () => {
-  const a = await user({ activeDays: 30 }); await giveAlli(a, 30);
+  const a = await user({ activeDays: 30 }); await giveAlli(a, 30); await whitelist(a);
   await stake(a, 'members', 10); await stake(a, 'public', 20);
   const v = await gardenView(t.db, a);
   assert.equal(v.pools.length, 5);
@@ -287,7 +326,7 @@ test('races: sales paying stakers while members stake and take out keep the book
 
 test('over HTTP: the view, staking, picking up and taking out are wired and take an Idempotency-Key', async () => {
   const email = `http${++n}@x.com`;
-  const id = await makeUser(t, { email, username: `http_user${n}`, balance: '0' });
+  const id = await makeUser(t, { email, username: `http_user${n}`, balance: '0', activeDays: 30 });
   await giveAlli(id, 5);
   const { cookie } = await login(t, email);
   const call = (url, payload, k = key()) => t.app.inject({ method: 'POST', url, payload, headers: { cookie, 'idempotency-key': k } });
@@ -322,6 +361,14 @@ test('staff routes: planting needs garden.plant, approval garden.approve by some
   assert.equal(report.pools.find((p) => p.pool === 'investors').seedsStaked, 2);
   const pools = await adminPools(t.db);
   assert.equal(pools.pools.length, 5);
+  const wl = { pool: 'members', member: u.email, note: 'OTC client' };
+  assert.equal((await t.app.inject({ method: 'POST', url: '/api/admin/garden/whitelist', payload: wl, headers: { cookie: viewer.cookie } })).statusCode, 403);
+  const boss = `wb${++n}@x.com`; await makeUser(t, { email: boss });
+  const manager = await staffLogin(t, boss, { permissions: ['garden.whitelist', 'garden.view'] });
+  assert.equal((await t.app.inject({ method: 'POST', url: '/api/admin/garden/whitelist', payload: wl, headers: { cookie: manager.cookie } })).statusCode, 200);
+  const list = (await t.app.inject({ method: 'GET', url: '/api/admin/garden/whitelist?pool=members', headers: { cookie: viewer.cookie } })).json();
+  assert.equal(list[0].userId, target);
+  assert.equal((await t.app.inject({ method: 'DELETE', url: `/api/admin/garden/whitelist/members/${target}`, headers: { cookie: manager.cookie } })).statusCode, 200);
 });
 
 test('the owner\'s pool is a plain dividend: paid to the wallet, no fruit to pick up, reported on its own dashboard', async () => {

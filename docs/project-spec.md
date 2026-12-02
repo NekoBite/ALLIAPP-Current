@@ -81,7 +81,7 @@ shoe tier through the old-account move (LEG-1 to LEG-6); old balances and old wa
 | Component | Technology | Source |
 |---|---|---|
 | Web app, API, back office host | Node 22+, Fastify 5, plain JS (ESM) | `src/app.js`, `src/routes/`, `src/services/` |
-| Database | MariaDB through mysql2; migrations `001` to `028` | `migrations/`, `src/migrate.js` |
+| Database | MariaDB through mysql2; migrations `001` to `029` | `migrations/`, `src/migrate.js` |
 | Deposit watcher | Node process: `eth_getLogs` plus live WebSocket, and the deposit check that backs them up | `src/workers/deposits.js`, `src/services/deposits.js`, `liveDeposits.js`, `reconcile.js` |
 | Treasury worker | Node process with the keys | `src/workers/payouts.js`, `src/services/payouts.js`, `sweeps.js`, `hotwallet.js` |
 | Member site | The alli-app Expo web build, committed as `web/app` (and `web/demo`) | `web/`, built by `scripts/build-web.sh` |
@@ -311,7 +311,7 @@ is tracked as GitHub issues in both repositories (`docs/GITHUB-ISSUES.md`).
   open the member site.
 - **ADM-2** Permissions: `members.view`, `members.manage`, `members.run_cycles`, `members.stars`, `members.legacy`,
   `withdrawals.process`, `finance.view`, `commission.edit`, `settings.edit`, `wallet.view`, `deposits.credit`,
-  `notifications.send`, `audit.view`, `garden.view`, `garden.plant`, `garden.approve` (Garden trees and pools; staff plant Mangos, and a second staff member approves). SUPERADMIN has all of them plus staff management, treasury and balance
+  `notifications.send`, `audit.view`, `garden.view`, `garden.plant`, `garden.approve`, `garden.whitelist` (Garden trees and pools; staff give seeds in any pool and a second staff member approves; staff manage each pool's whitelist). SUPERADMIN has all of them plus staff management, treasury and balance
   adjustment. A superadmin cannot demote or suspend themselves, and the last superadmin cannot be removed.
 - **ADM-3** Staff can adjust a member's USDT balance (superadmin only, reason required, through the ledger), run cycles
   (a number to add or remove, reason required, bounded by `maxRunCycleAdjustment`, optimistic `expected` check; in bulk
@@ -384,7 +384,7 @@ Edited in the back office; versioned and audited (ADM-5). Source: `src/services/
 | `maxStepsPerMinute` | 0 | 0 = no limit |
 | `starValue`, `alliPriceUsdt`, `swapEnabled`, `swapMinStars` | 1, 0, off, 1 | Star to ALLI swap (closed until priced) |
 | `gardenEnabled` | off | The Garden pays stakers and takes new stakes. Off: no sale pays the pools, but members can still take ALLI out and pick up fruit |
-| `gardenPools` | members 4 %, public 4 %, investors 4 %, owner 12 %, USDT tree 0 %; all closed; seeds of 1,000,000 ALLI (USDT tree: 100 USDT); 1,000 seeds per pool | The five staking pools: each one's switch, % of every sale it gets, seed size and pool size in seeds. A staker's share is their seeds ÷ the pool size; the unstaked part stays with the platform. Needs `commission.edit` |
+| `gardenPools` | pool 1 OTC stakers 4 % (whitelist only), pool 2 ALLI RUN members 4 % (active membership), investors 4 % and owner 12 % (given by staff), USDT tree 0 %; all closed; seeds of 1,000,000 ALLI (USDT tree: 100 USDT); 1,000 seeds per pool | The five staking pools: each one's switch, % of every sale it gets, seed size, pool size in seeds, and who may stake themselves (`memberStaking`, `whitelistOnly`, `requireMembership`). A staker's share is their seeds ÷ the pool size; the unstaked part stays with the platform. Needs `commission.edit` |
 | `gardenBuybackPct` | 20 | % of every sale recorded as buyback (reported in the back office). Needs `commission.edit` |
 | `gardenTeamPct` | 6 | % of every sale recorded for the team (app development and marketing). Needs `commission.edit` |
 | `gardenLockMonths` | 3 | How long new stakes are locked before ALLI can be taken out |
@@ -426,11 +426,11 @@ Migrations are additive and numbered. The ledgers are append-only: a balance is 
 | Sponsors | `sponsor_changes` (014; `manual` since 023), `users.sponsor_source` |
 | Commission roll-up | `commissions.rolled_from_id` (024) |
 | Transfers between members | `transfers` (025) |
-| Garden | `garden_pools`, `garden_stakes`, `garden_inflows`, `garden_picks`, `garden_unstakes`, `garden_allocations`, `garden_commissions`, `garden_activity_plays` (027, five pools 028) |
+| Garden | `garden_whitelist` (029), `garden_pools`, `garden_stakes`, `garden_inflows`, `garden_picks`, `garden_unstakes`, `garden_allocations`, `garden_commissions`, `garden_activity_plays` (027, five pools 028) |
 | Sweeps, treasury | `sweeps` (015, 022), `hot_wallet_transfers`, `treasury_challenges`, `treasury_changes` (016) |
 | Notifications | `notifications`, `broadcasts`, `email_outbox` (017) |
 
-Garden v2 migrations start at **029** (027 and 028 are the Garden and are already in).
+Garden v2 migrations start at **030** (027 to 029 are the Garden and are already in).
 
 ---
 

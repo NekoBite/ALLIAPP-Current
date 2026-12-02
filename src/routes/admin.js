@@ -23,7 +23,7 @@ import {
 import { sponsorOverview, placeUnsponsored, teamByGeneration, changeSponsorById } from '../services/sponsor.js';
 import { findUserByUsername } from '../services/users.js';
 import { shoeTierOf } from '../services/shoes.js';
-import { plantForMember, approvePlant, rejectPlant, adminTrees, adminPools, dryRun } from '../services/garden.js';
+import { plantForMember, approvePlant, rejectPlant, adminTrees, adminPools, dryRun, listWhitelist, addToWhitelist, removeFromWhitelist } from '../services/garden.js';
 import { toUnits, fromUnits } from '../lib/money.js';
 import {
   PERMISSIONS, STAFF_ROLES, permissionsOf, can, listStaff, addStaff, updateStaff, setSuspended,
@@ -511,6 +511,14 @@ export default async function adminRoutes(app) {
   app.post('/garden/plant', need('garden.plant'), async (req) => plantForMember(ctx, req.user, {
     pool: req.body?.pool, userId: await memberIdOf(db, req.body), seeds: req.body?.seeds, lockUntil: req.body?.lockUntil || null, otcRef: req.body?.otcRef,
     reason: req.body?.reason, note: req.body?.note, ip: req.ip,
+  }));
+  // Each pool's whitelist: who may stake there when the pool is set to whitelist only.
+  app.get('/garden/whitelist', need('garden.view'), async (req) => listWhitelist(db, { pool: req.query.pool }));
+  app.post('/garden/whitelist', need('garden.whitelist'), async (req) => addToWhitelist(ctx, req.user, {
+    pool: req.body?.pool, userId: await memberIdOf(db, req.body), note: req.body?.note, ip: req.ip,
+  }));
+  app.delete('/garden/whitelist/:pool/:userId', need('garden.whitelist'), async (req) => removeFromWhitelist(ctx, req.user, {
+    pool: req.params.pool, userId: Number(req.params.userId), ip: req.ip,
   }));
   app.post('/garden/plant/:id/approve', need('garden.approve'), async (req) => approvePlant(ctx, req.user, Number(req.params.id), { ip: req.ip }));
   app.post('/garden/plant/:id/reject', need('garden.approve'), async (req) => rejectPlant(ctx, req.user, Number(req.params.id), { reason: req.body?.reason, ip: req.ip }));

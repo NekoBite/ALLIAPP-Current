@@ -101,7 +101,7 @@ npm run make-superadmin -- you@example.com
   - It is also the template for planting Cherries and paying Garden commission.
 - **`src/services/ledger.js`:** `post()`, the only way USDT moves. Use bigint units from
   `src/lib/money.js`.
-- **`migrations/`:** numbered SQL files, applied once in order. The next one is **029**. 027 and 028 are the Garden. Recent ones: 019 the native
+- **`migrations/`:** numbered SQL files, applied once in order. The next one is **030**. 027 to 029 are the Garden. Recent ones: 019 the native
   app's Google sign-in codes, 020 the unverified same-email setting, 021 ALLI deposits, 022 ALLI sweeps, 023 the `manual`
   sponsor source, 024 commission roll-up, 025 transfers, 026 `worker_state.value` as TEXT. (014 is old AURA RUN accounts
   and the default sponsor, 015 sweeps, 016 the hot wallet, 017 notifications.) Garden v2's plan below said 014–016, so
