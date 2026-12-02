@@ -16,10 +16,10 @@ the Google Sheet "ALLI Garden Staking Model" (Split and Pools tabs).
 
 | Bucket | % | USD | Tree |
 |---|---|---|---|
-| Pool 1: current members | 4 | 1.00 | Longan |
-| Pool 2: general public (ALLI bought on an exchange) | 4 | 1.00 | Lychee |
+| Pool 1: current members | 4 | 1.00 | Coconut |
+| Pool 2: general public (ALLI bought on an exchange) | 4 | 1.00 | Banana |
 | Pool 3: investors (OTC, staff-planted) | 4 | 1.00 | Mango |
-| Pool 4: owner (staff-planted) | 12 | 3.00 | Banyan |
+| Pool 4: owner (staff-planted) | 12 | 3.00 | Pineapple |
 | Pool 5: USDT tree (switch, off at launch) | 0 | 0.00 | Cherry |
 | Referral commission (at most) | 50 | 12.50 | the existing levels |
 | Buyback | 20 | 5.00 | recorded |

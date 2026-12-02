@@ -1044,7 +1044,7 @@ async function pageQuests(el) {
 // ============================== Garden trees and pools ==============================
 // The five staking pools: how full each is, what was paid to stakers and kept, buyback and team totals, a dry run of a
 // sale, every stake, and the staff plantings waiting for a second staff member. Settings are on the Garden page.
-const GARDEN_POOL_LABEL = { members: 'Current members · Longan', public: 'General public · Lychee', investors: 'Investors · Mango', owner: 'Owner · Banyan', usdt: 'USDT tree · Cherry' };
+const GARDEN_POOL_LABEL = { members: 'Current members · Coconut', public: 'General public · Banana', investors: 'Investors · Mango', owner: 'Owner · Pineapple', usdt: 'USDT tree · Cherry' };
 async function pageGardenTrees(el) {
   const f = { status: '', tree: '', q: '', page: 1 };
   el.innerHTML = header('Garden trees', 'The five staking pools, every stake, and plantings waiting for approval', can('garden.plant') ? '<button class="primary" id="gt-plant">Plant for a member</button>' : '') + `
@@ -1101,7 +1101,7 @@ async function pageGardenTrees(el) {
   const plant = $('#gt-plant', el);
   if (plant) plant.onclick = async () => {
     const v = await modal({ title: 'Plant for a member', text: 'The investors\' or the owner\'s pool, for ALLI held outside the app. Each seed is the pool\'s seed size (1,000,000 ALLI at the start). A second staff member approves before the seeds count.',
-      fields: [{ name: 'pool', label: 'Pool', type: 'select', options: [['investors', 'Investors · Mango'], ['owner', 'Owner · Banyan']] }, { name: 'member', label: 'Member (email or username)' },
+      fields: [{ name: 'pool', label: 'Pool', type: 'select', options: [['investors', 'Investors · Mango'], ['owner', 'Owner · Pineapple']] }, { name: 'member', label: 'Member (email or username)' },
         { name: 'seeds', label: 'Seeds', type: 'number' }, { name: 'otcRef', label: 'OTC reference (deal or payment reference)' },
         { name: 'lockUntil', label: 'Lock end date (blank = the default lock from approval)', type: 'date' }, { name: 'reason', label: 'Reason (staff only)', type: 'textarea' }, { name: 'note', label: 'Note the member sees (optional)' }], confirm: 'Submit for approval' });
     if (!v) return;
