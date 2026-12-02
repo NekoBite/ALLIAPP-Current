@@ -23,6 +23,7 @@ import {
 import { sponsorOverview, placeUnsponsored, teamByGeneration, changeSponsorById } from '../services/sponsor.js';
 import { findUserByUsername } from '../services/users.js';
 import { shoeTierOf } from '../services/shoes.js';
+import { runReport, gardenReport, financeReport, membersByTier, TIER_RANK_SQL, tierRankArgs } from '../services/reports.js';
 import { plantForMember, approvePlant, rejectPlant, adminTrees, adminPools, dryRun, listWhitelist, addToWhitelist, removeFromWhitelist } from '../services/garden.js';
 import { toUnits, fromUnits } from '../lib/money.js';
 import {
@@ -128,9 +129,18 @@ export default async function adminRoutes(app) {
     };
   });
 
+  // ======================= Executive reports =======================
+  // One page each: RUN, the Garden, and the money (what is owed to members against what the system holds).
+  app.get('/reports/run', need('finance.view'), async () => runReport(db));
+  app.get('/reports/garden', need('garden.view'), async () => gardenReport(db));
+  app.get('/reports/finance', need('finance.view'), async () => financeReport(db));
+  app.get('/members/tiers', need('members.view'), async () => membersByTier(db));
+
   // ======================= Members =======================
   // The Members search: the list and "everyone matching this search" in bulk grants use the same filter.
-  const memberFilter = (query) => {
+  const goldDirects = async () => (await currentSettings(db)).config.goldDirectReferrals;
+  const TIERS = ['leather', 'silver', 'gold'];
+  const memberFilter = (query, gold = 5) => {
     const q = String(query.q ?? '').trim();
     const status = query.status;
     const where = ["u.role = 'user'"];
@@ -143,22 +153,40 @@ export default async function adminRoutes(app) {
       const r = dateRange(query, 3650);
       where.push('u.created_at >= ? AND u.created_at < ?'); args.push(r.from, r.toExclusive);
     }
+    // The shoe tier the member runs with now (shoes.js), worked out in SQL so it can be filtered and sorted on.
+    if (TIERS.includes(query.tier)) { where.push(`${TIER_RANK_SQL} = ?`); args.push(...tierRankArgs(new Date(), gold), TIERS.indexOf(query.tier)); }
     return { where, args };
   };
+  // Every column of the Members table sorts both ways (`<column>_asc` / `<column>_desc`); newest first by default.
+  const SORT_COLUMNS = {
+    registered: 'u.id', tier: 'tier_rank', email: 'email', username: 'username', status: 'membership_expires_at', expires: 'membership_expires_at',
+    runs: 'run_cycles', directs: 'directs', usdt: 'balance', alli: 'alli_balance', staked: 'alli_staked', alli_total: 'alli_total',
+  };
+  const MEMBER_SORTS = { newest: 'u.id DESC', oldest: 'u.id ASC', alli_desc: 'alli_total DESC, u.id DESC', usdt_desc: 'balance DESC, u.id DESC' };
+  for (const [key, col] of Object.entries(SORT_COLUMNS)) {
+    for (const dir of ['asc', 'desc']) MEMBER_SORTS[`${key}_${dir}`] = col === 'u.id' ? `u.id ${dir.toUpperCase()}` : `${col} IS NULL, ${col} ${dir.toUpperCase()}, u.id DESC`;
+  }
 
   app.get('/members', need('members.view'), async (req) => {
-    const { where, args } = memberFilter(req.query);
+    const gold = await goldDirects();
+    const { where, args } = memberFilter(req.query, gold);
     const p = page(req.query);
+    const order = MEMBER_SORTS[req.query.sort] ?? MEMBER_SORTS.newest;
     const [[{ total }]] = await db.query(`SELECT COUNT(*) AS total FROM users u WHERE ${where.join(' AND ')}`, args);
     const [rows] = await db.query(
-      `SELECT u.id, u.email, u.username, u.membership_expires_at, u.run_cycles, u.created_at, u.suspended_at,
-              s.username AS sponsor, s.email AS sponsor_email, b.available AS balance, u.alli_balance,
-              (SELECT COUNT(*) FROM users d WHERE d.sponsor_id = u.id) AS directs
-         FROM users u LEFT JOIN users s ON s.id = u.sponsor_id LEFT JOIN balances b ON b.user_id = u.id
-        WHERE ${where.join(' AND ')} ORDER BY u.id DESC LIMIT ? OFFSET ?`,
-      [...args, PAGE_SIZE, (p - 1) * PAGE_SIZE],
+      `SELECT * FROM (
+         SELECT u.id, u.email, u.username, u.membership_expires_at, u.run_cycles, u.created_at, u.suspended_at, u.shoe_tier,
+                s.username AS sponsor, s.email AS sponsor_email, b.available AS balance, u.alli_balance,
+                (SELECT COUNT(*) FROM users d WHERE d.sponsor_id = u.id) AS directs,
+                ${TIER_RANK_SQL} AS tier_rank,
+                (SELECT COALESCE(SUM(g.alli_returned_on_sale), 0) FROM garden_stakes g WHERE g.user_id = u.id AND g.status = 'active') AS alli_staked,
+                u.alli_balance + (SELECT COALESCE(SUM(g.alli_returned_on_sale), 0) FROM garden_stakes g WHERE g.user_id = u.id AND g.status = 'active') AS alli_total
+           FROM users u LEFT JOIN users s ON s.id = u.sponsor_id LEFT JOIN balances b ON b.user_id = u.id
+          WHERE ${where.join(' AND ')}) x
+        ORDER BY ${order.replace(/u\.id/g, 'id')} LIMIT ? OFFSET ?`,
+      [...tierRankArgs(new Date(), gold), ...args, PAGE_SIZE, (p - 1) * PAGE_SIZE],
     );
-    return { rows, total, page: p, pageSize: PAGE_SIZE };
+    return { rows: rows.map((r) => ({ ...r, tier: TIERS[Number(r.tier_rank)] ?? 'leather' })), total, page: p, pageSize: PAGE_SIZE };
   });
 
   app.get('/members/:id', need('members.view'), async (req) => {
@@ -262,8 +290,8 @@ export default async function adminRoutes(app) {
     let userIds = b.userIds;
     let target = { by: 'selected', count: Array.isArray(userIds) ? userIds.length : 0 };
     if (b.filter && typeof b.filter === 'object') {
-      const f = { q: b.filter.q ?? '', status: b.filter.status ?? '', from: b.filter.from ?? '', to: b.filter.to ?? '' };
-      const { where, args } = memberFilter(f);
+      const f = { q: b.filter.q ?? '', status: b.filter.status ?? '', from: b.filter.from ?? '', to: b.filter.to ?? '', tier: b.filter.tier ?? '' };
+      const { where, args } = memberFilter(f, await goldDirects());
       const [rows] = await db.query(`SELECT u.id FROM users u WHERE ${where.join(' AND ')} ORDER BY u.id LIMIT ?`, [...args, MAX_BULK_MEMBERS + 1]);
       if (rows.length > MAX_BULK_MEMBERS) throw new ValidationError(`That search matches more than ${MAX_BULK_MEMBERS} members; narrow it down`);
       userIds = rows.map((r) => r.id);

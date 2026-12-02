@@ -43,7 +43,7 @@
   .brand span { color: var(--accent); } .brand small { display: block; font-weight: 500; color: var(--muted); letter-spacing: .1em; font-size: 10px; }
   nav { flex: 1; overflow-y: auto; padding: 0 12px; }
   nav h6 { margin: 16px 8px 6px; font-size: 10px; letter-spacing: .12em; color: var(--muted); font-weight: 600; }
-  nav a { display: flex; align-items: center; gap: 10px; padding: 8px 10px; border-radius: 8px; color: var(--text); text-decoration: none; margin-bottom: 2px; border: 1px solid transparent; }
+  nav a { display: flex; align-items: center; gap: 10px; padding: 6px 10px; border-radius: 8px; color: var(--text); text-decoration: none; margin-bottom: 2px; border: 1px solid transparent; }
   nav a:hover { background: var(--panel); }
   nav a.on { background: var(--accent-soft); border-color: rgba(34,197,94,.35); color: var(--accent-hot); }
   nav a .badge { margin-left: auto; background: var(--amber); color: #000; border-radius: 99px; font-size: 11px; padding: 0 7px; font-weight: 700; }
@@ -236,21 +236,28 @@ const isSuper = () => state.me?.role === 'superadmin';
 const PAGES = [
   { group: 'Overview' },
   { id: 'dashboard', label: 'Dashboard', icon: '◧', allow: () => can('finance.view'), render: pageDashboard },
-  { group: 'Operations' },
-  { id: 'members', label: 'Members', icon: '◉', allow: () => can('members.view'), render: pageMembers },
+  { group: 'RUN' },
+  { id: 'run-report', label: 'RUN report', icon: '▤', allow: () => can('finance.view'), render: pageRunReport },
+  { id: 'quests', label: 'Quests & Rewards', icon: '★', allow: () => true, render: pageQuests },
+  { id: 'commission-config', label: 'Commission Config', icon: '%', allow: () => true, render: pageCommissionConfig },
+  { group: 'Garden' },
+  { id: 'garden-report', label: 'Garden report', icon: '▤', allow: () => can('garden.view'), render: pageGardenReport },
   { id: 'garden-trees', label: 'Garden trees', icon: '❦', allow: () => can('garden.view'), render: pageGardenTrees },
-  { id: 'withdrawals', label: 'Withdrawals', icon: '⇪', allow: () => can('withdrawals.process') || can('finance.view'), render: pageWithdrawals },
+  { id: 'garden-whitelist', label: 'Whitelist', icon: '✓', allow: () => can('garden.view'), render: pageGardenWhitelist },
+  { id: 'garden', label: 'Garden settings', icon: '⚙', allow: () => true, render: pageGarden },
+  { group: 'Members' },
+  { id: 'members', label: 'Members', icon: '◉', allow: () => can('members.view'), render: pageMembers },
   { id: 'commissions', label: 'Commissions', icon: '⑂', allow: () => can('finance.view'), render: pageCommissions },
   { id: 'legacy', label: 'Old accounts', icon: '⟲', allow: () => can('members.legacy'), render: pageLegacy },
   { id: 'announcements', label: 'Announcements', icon: '✉', allow: () => can('notifications.send'), render: pageAnnouncements },
-  { id: 'audit', label: 'Admin Logs', icon: '☰', allow: () => can('audit.view'), render: pageAudit },
-  { group: 'Configuration' },
-  { id: 'commission-config', label: 'Commission Config', icon: '%', allow: () => true, render: pageCommissionConfig },
-  { id: 'quests', label: 'Quests & Rewards', icon: '★', allow: () => true, render: pageQuests },
-  { id: 'garden', label: 'Garden', icon: '❦', allow: () => true, render: pageGarden },
-  { id: 'settings', label: 'Settings', icon: '⚙', allow: () => true, render: pageSettings },
+  { group: 'Finance' },
+  { id: 'finance-report', label: 'Finance report', icon: '▤', allow: () => can('finance.view'), render: pageFinanceReport },
   { id: 'wallet', label: 'System Wallet & Gas', icon: '◈', allow: () => can('wallet.view'), render: pageWallet },
+  { id: 'withdrawals', label: 'Withdrawals', icon: '⇪', allow: () => can('withdrawals.process') || can('finance.view'), render: pageWithdrawals },
+  { group: 'System' },
+  { id: 'settings', label: 'Settings', icon: '⚙', allow: () => true, render: pageSettings },
   { id: 'staff', label: 'Staff & Roles', icon: '⛨', allow: () => isSuper(), render: pageStaff },
+  { id: 'audit', label: 'Admin Logs', icon: '☰', allow: () => can('audit.view'), render: pageAudit },
 ];
 
 // A page that keeps itself current: calls `fn` every `ms` while the tab is visible, and never while the person is typing, has a
@@ -482,30 +489,66 @@ async function pageDashboard(el) {
 
 // ============================== Members ==============================
 async function pageMembers(el) {
-  const f = { q: '', status: '', from: '', to: '', page: 1 };
+  const f = { q: '', status: '', from: '', to: '', tier: '', sort: 'newest', page: 1 };
   el.innerHTML = header('Members', 'Search, inspect and manage member accounts') + `
+    <div class="card" id="m-tiers" style="margin-bottom:14px"></div>
     <form class="filters" id="mf">
       <label class="field" style="flex:1;min-width:220px">Search<input name="q" placeholder="email, username or deposit address"></label>
       <label class="field">Status<select name="status"><option value="">All</option><option value="active">Active membership</option><option value="inactive">No active membership</option><option value="suspended">Suspended</option></select></label>
       <label class="field">Registered from<input type="date" name="from"></label>
       <label class="field">Registered to<input type="date" name="to"></label>
+      <label class="field">Shoe tier<select name="tier"><option value="">All</option><option value="gold">Gold</option><option value="silver">Silver</option><option value="leather">Leather</option></select></label>
+      <label class="field">Sort<select name="sort"><option value="newest">Newest</option><option value="oldest">Oldest</option><option value="tier_desc">Shoe tier, highest first</option><option value="tier_asc">Shoe tier, lowest first</option><option value="alli_desc">ALLI held (app + staked), most first</option><option value="staked_desc">ALLI staked, most first</option><option value="usdt_desc">USDT balance, most first</option><option value="directs_desc">Directs, most first</option><option value="runs_desc">Run cycles, most first</option><option value="expires_desc">Membership ends, latest first</option><option value="" hidden>Column sort</option></select></label>
       <button class="primary">Search</button><button type="reset">Reset</button>
     </form><div id="mt"></div>`;
+  const tiers = async () => {
+    const t = await api('/admin/members/tiers');
+    $('#m-tiers', el).innerHTML = `<h3>Members by shoe tier</h3><div class="table-wrap"><table><thead><tr><th>Tier</th><th class="num">Members</th><th class="num">Active membership</th><th class="num">ALLI in the app</th><th class="num">ALLI staked in the Garden</th><th class="num">ALLI total</th><th class="num">USDT balances</th><th></th></tr></thead><tbody>
+      ${[...t.tiers].reverse().map((x) => `<tr><td><b>${TIER_LABEL[x.tier]}</b></td><td class="num">${num(x.members, 0)}</td><td class="num">${num(x.activeMembers, 0)}</td>
+        <td class="num">${num(x.alliInApp, 2)}</td><td class="num">${num(x.alliStaked, 2)}</td><td class="num"><b>${num(x.alliTotal, 2)}</b></td><td class="num">${usdt(x.usdt)}</td>
+        <td><button class="link" data-tier="${x.tier}">List</button></td></tr>`).join('')}
+      <tr><td><b>All</b></td><td class="num"><b>${num(t.total.members, 0)}</b></td><td class="num">${num(t.total.activeMembers, 0)}</td><td class="num">${num(t.total.alliInApp, 2)}</td><td class="num">${num(t.total.alliStaked, 2)}</td><td class="num"><b>${num(t.total.alliTotal, 2)}</b></td><td class="num">${usdt(t.total.usdt)}</td><td></td></tr>
+    </tbody></table></div><p class="note">Leather: everyone. Silver: an active membership. Gold: an active membership and ${num(t.goldDirectReferrals, 0)} Silver-or-better direct referrals. A tier set by staff is the lowest a member runs with.</p>`;
+    el.querySelectorAll('#m-tiers [data-tier]').forEach((b) => b.onclick = () => {
+      f.tier = b.dataset.tier; f.page = 1; $('#mf [name="tier"]', el).value = f.tier; draw().catch(fail);
+    });
+  };
   const draw = async () => {
     const qs = new URLSearchParams(Object.entries(f).filter(([, v]) => v)).toString();
     const r = await api(`/admin/members?${qs}`);
     const wrap = $('#mt', el);
-    wrap.innerHTML = `<div class="table-wrap"><table><thead><tr><th>Email</th><th>Username</th><th>Sponsor</th><th>Status</th><th>Membership until</th><th class="num">Runs</th><th class="num">Directs</th><th class="num">Balance (USDT)</th><th class="num">ALLI</th><th>Registered</th></tr></thead><tbody>
+    // Click a column title to sort by it; click again to reverse.
+    const th = (key, label, cls = '') => {
+      const on = f.sort.startsWith(`${key}_`);
+      const arrow = on ? (f.sort.endsWith('_desc') ? ' ▼' : ' ▲') : '';
+      return `<th class="${cls} sortable" data-sort="${key}" title="Sort by ${esc(label.toLowerCase())}" style="cursor:pointer;white-space:nowrap">${label}${arrow}</th>`;
+    };
+    wrap.innerHTML = `<div class="table-wrap"><table><thead><tr>${th('email', 'Email')}${th('username', 'Username')}<th>Sponsor</th>${th('status', 'Status')}${th('tier', 'Shoe tier')}${th('expires', 'Membership until')}${th('runs', 'Runs', 'num')}${th('directs', 'Directs', 'num')}${th('usdt', 'Balance (USDT)', 'num')}${th('alli', 'ALLI in app', 'num')}${th('staked', 'ALLI staked', 'num')}${th('registered', 'Registered')}</tr></thead><tbody>
       ${r.rows.map((m) => `<tr class="clickable" data-id="${m.id}"><td class="mono">${esc(m.email)}</td><td>${esc(m.username || '—')}</td><td>${sponsorCell(m.sponsor, m.sponsor_email)}</td>
-        <td>${pill(memberStatus(m))}</td><td>${day(m.membership_expires_at)}</td><td class="num">${m.run_cycles}</td><td class="num">${m.directs}</td>
-        <td class="num">${usdt(m.balance)}</td><td class="num">${num(m.alli_balance, 2)}</td><td>${day(m.created_at)}</td></tr>`).join('') || `<tr><td colspan="10" class="empty">No members match</td></tr>`}
+        <td>${pill(memberStatus(m))}</td><td><b>${TIER_LABEL[m.tier] || '—'}</b>${m.shoe_tier && m.shoe_tier !== 'leather' && m.shoe_tier !== m.tier ? `<div class="note">set: ${TIER_LABEL[m.shoe_tier]}</div>` : ''}</td><td>${day(m.membership_expires_at)}</td><td class="num">${m.run_cycles}</td><td class="num">${m.directs}</td>
+        <td class="num">${usdt(m.balance)}</td><td class="num">${num(m.alli_balance, 2)}</td><td class="num">${num(m.alli_staked, 2)}</td><td>${day(m.created_at)}</td></tr>`).join('') || `<tr><td colspan="12" class="empty">No members match</td></tr>`}
     </tbody></table></div>`;
     wrap.appendChild(pager(r, (p) => { f.page = p; draw().catch(fail); }));
     wrap.querySelectorAll('tr[data-id]').forEach((tr) => tr.onclick = () => memberDrawer(Number(tr.dataset.id), draw));
+    wrap.querySelectorAll('th[data-sort]').forEach((h) => h.onclick = () => {
+      const key = h.dataset.sort;
+      // Numbers and tiers start highest first, words A to Z; a second click reverses.
+      const first = ['email', 'username'].includes(key) ? 'asc' : 'desc';
+      f.sort = f.sort === `${key}_${first}` ? `${key}_${first === 'asc' ? 'desc' : 'asc'}` : `${key}_${first}`;
+      f.page = 1;
+      const sel = $('#mf [name="sort"]', el);
+      if (sel) sel.value = [...sel.options].some((o) => o.value === f.sort) ? f.sort : '';
+      draw().catch(fail);
+    });
   };
-  $('#mf', el).onsubmit = (e) => { e.preventDefault(); Object.assign(f, Object.fromEntries(new FormData(e.target)), { page: 1 }); draw().catch(fail); };
-  $('#mf', el).onreset = () => { setTimeout(() => { Object.assign(f, { q: '', status: '', from: '', to: '', page: 1 }); draw().catch(fail); }); };
-  await draw();
+  $('#mf', el).onsubmit = (e) => {
+    e.preventDefault();
+    const form = Object.fromEntries(new FormData(e.target));
+    Object.assign(f, form, { sort: form.sort || f.sort, page: 1 });
+    draw().catch(fail);
+  };
+  $('#mf', el).onreset = () => { setTimeout(() => { Object.assign(f, { q: '', status: '', from: '', to: '', tier: '', sort: 'newest', page: 1 }); draw().catch(fail); }); };
+  await Promise.all([tiers(), draw()]);
 }
 
 async function memberDrawer(id, refresh) {
@@ -1041,19 +1084,149 @@ async function pageQuests(el) {
   $('#q-save-steps', el).onclick = () => save(() => ({ maxStepsPerMinute: Number($('#q-spm', el).value) }), 'Step counting').catch(fail);
 }
 
+// ============================== Executive reports ==============================
+// One page each for RUN, the Garden and the money: the numbers an executive needs, in one go.
+const TIER_LABEL = { leather: 'Leather', silver: 'Silver', gold: 'Gold' };
+const statCard = (label, value, sub = '', tone = '') => `<div class="card stat ${tone}"><div class="label">${label}</div><div class="value">${value}</div>${sub ? `<div class="sub">${sub}</div>` : ''}</div>`;
+const barChart = (rows, valueOf, tipOf) => {
+  const max = Math.max(1, ...rows.map(valueOf));
+  return `<div class="bars">${rows.map((r) => `<div style="height:${(valueOf(r) / max) * 100}%" data-tip="${esc(tipOf(r))}"></div>`).join('')}</div>`;
+};
+
+async function pageRunReport(el) {
+  const d = await api('/admin/reports/run');
+  const m = d.members, t = d.today, w = d.last7Days, mo = d.last30Days;
+  el.innerHTML = header('RUN report', 'Members, memberships, revenue, runs and rewards at a glance') + `
+    <div class="grid g4">
+      ${statCard('Members', num(m.total, 0), `${num(m.new30Days, 0)} new in 30 days · ${num(m.newToday, 0)} today`)}
+      ${statCard('Active memberships', num(m.active, 0), `${m.total ? num((m.active / m.total) * 100, 1) : 0}% of members · ${num(m.expiringIn7Days, 0)} end within 7 days`, 'good')}
+      ${statCard('Revenue, 30 days (USDT)', usdt(mo.revenue), `today ${usdt(t.revenue)} · 7 days ${usdt(w.revenue)}`, 'good')}
+      ${statCard('Net after commission, 30 days', usdt(mo.net), `commission ${usdt(mo.commissions)} USDT`, Number(mo.net) >= 0 ? 'good' : 'bad')}
+    </div>
+    <div class="grid g4" style="margin-top:14px">
+      ${statCard('Memberships sold, 30 days', num(mo.memberships, 0), `${usdt(mo.membershipRevenue)} USDT · today ${num(t.memberships, 0)}`)}
+      ${statCard('Extra runs sold, 30 days', num(mo.extraRuns, 0), `${usdt(mo.extraRunRevenue)} USDT`)}
+      ${statCard('Runs, 30 days', num(mo.runs, 0), `${num(mo.runners, 0)} runners · today ${num(t.runs, 0)}`)}
+      ${statCard('Steps and stars, 30 days', num(mo.steps, 0), `${num(mo.stars, 0)} stars earned`)}
+    </div>
+    <div class="grid g2" style="margin-top:14px">
+      <div class="card"><h3>Memberships sold per day</h3>${barChart(d.series, (x) => x.memberships, (x) => `${day(x.day)}: ${x.memberships} memberships · ${usdt(x.revenue)} USDT`)}</div>
+      <div class="card"><h3>Runs per day</h3>${barChart(d.series, (x) => x.runs, (x) => `${day(x.day)}: ${x.runs} runs · ${num(x.steps, 0)} steps`)}</div>
+    </div>
+    <div class="grid g2" style="margin-top:14px">
+      <div class="card"><h3>Members by shoe tier</h3><table><thead><tr><th>Tier</th><th class="num">Members</th><th class="num">With an active membership</th></tr></thead><tbody>
+        ${d.tiers.map((x) => `<tr><td><b>${TIER_LABEL[x.tier]}</b></td><td class="num">${num(x.members, 0)}</td><td class="num">${num(x.activeMembers, 0)}</td></tr>`).join('')}
+      </tbody></table><p class="note"><a href="#/members">Members</a> lists everyone by tier, with the ALLI each tier holds.</p></div>
+      <div class="card"><h3>Top runners, 30 days</h3><table><thead><tr><th>Member</th><th class="num">Runs</th><th class="num">Steps</th></tr></thead><tbody>
+        ${d.topRunners.map((r) => `<tr class="clickable" data-member="${r.id}"><td>${esc(r.username || r.email)}</td><td class="num">${num(r.runs, 0)}</td><td class="num">${num(r.steps, 0)}</td></tr>`).join('') || '<tr><td colspan="3" class="empty">No runs yet</td></tr>'}
+      </tbody></table></div>
+    </div>`;
+  el.querySelectorAll('[data-member]').forEach((r) => r.onclick = () => memberDrawer(Number(r.dataset.member)));
+}
+
+async function pageGardenReport(el) {
+  const d = await api('/admin/reports/garden');
+  const t = d.totals;
+  el.innerHTML = header('Garden report', 'Staking pools, what they pay, the ALLI staked and coming unlocked, at a glance') + `
+    ${d.enabled ? '' : '<div class="card" style="margin-bottom:14px"><b class="warn">The Garden is off.</b> <span class="note">No sale pays the pools until it is switched on (Garden settings).</span></div>'}
+    <div class="grid g4">
+      ${statCard('ALLI staked', num(t.alliStaked, 0), `${num(t.stakers, 0)} stakers`)}
+      ${statCard('Paid to stakers, 30 days (USDT)', usdt(t.paid30Days), `today ${usdt(t.paidToday)} · all time ${usdt(t.paidTotal)}`, 'good')}
+      ${statCard('Kept by the platform, 30 days', usdt(t.kept30Days), 'the unstaked part of each pool')}
+      ${statCard('Waiting for approval', num(d.pendingApprovals.plantings, 0), `${num(d.pendingApprovals.trees, 0)} trees given by staff`, d.pendingApprovals.plantings ? 'bad' : '')}
+    </div>
+    <div class="card" style="margin-top:14px"><h3>Pools</h3><div class="table-wrap"><table><thead><tr><th>Pool</th><th class="num">% of sale</th><th class="num">Trees / size</th><th class="num">Filled</th><th class="num">Stakers</th><th class="num">ALLI staked</th><th class="num">Whitelist</th><th class="num">Paid, 30 days</th><th class="num">Paid, all time</th><th class="num">Kept, all time</th></tr></thead><tbody>
+      ${d.pools.map((p) => `<tr><td><b>${esc(GARDEN_POOL_LABEL[p.pool] || p.name)}</b>${p.active ? '' : ' <span class="note">(closed)</span>'}</td><td class="num">${esc(p.pctOfSale)}%</td>
+        <td class="num">${num(p.seedsStaked, 0)} / ${num(p.capSeeds, 0)}</td><td class="num">${num(p.filled * 100, 1)}%</td><td class="num">${num(p.stakers, 0)}</td><td class="num">${num(p.alliStaked, 0)}</td>
+        <td class="num">${num(p.whitelist, 0)}</td><td class="num">${usdt(p.paid30Days)}</td><td class="num">${usdt(p.paidTotal)}</td><td class="num">${usdt(p.keptTotal)}</td></tr>`).join('')}
+    </tbody></table></div></div>
+    <div class="grid g3" style="margin-top:14px">
+      <div class="card"><h3>ALLI that can be taken out</h3><dl class="kv">
+        <dt>Unlocked now</dt><dd><b class="${Number(d.unlocking.unlockedNow) > 0 ? 'warn' : ''}">${num(d.unlocking.unlockedNow, 0)} ALLI</b></dd>
+        <dt>Unlocking in the next 30 days</dt><dd>${num(d.unlocking.next30Days, 0)} ALLI</dd><dt>Later</dt><dd>${num(d.unlocking.later, 0)} ALLI</dd></dl>
+        <p class="note">The money report counts this against the ALLI the system holds.</p></div>
+      <div class="card"><h3>Buyback and team</h3><dl class="kv">
+        <dt>Buyback, 30 days</dt><dd>${usdt(d.allocations.buyback.last30Days)} USDT</dd><dt>Buyback, all time</dt><dd>${usdt(d.allocations.buyback.total)} USDT</dd>
+        <dt>Team, 30 days</dt><dd>${usdt(d.allocations.team.last30Days)} USDT</dd><dt>Team, all time</dt><dd>${usdt(d.allocations.team.total)} USDT</dd></dl></div>
+      <div class="card"><h3>Fruit</h3><dl class="kv">
+        <dt>Paid, not yet picked up</dt><dd>${usdt(d.notPickedUp)} USDT <span class="note">(already in wallets)</span></dd>
+        <dt>Collect-all fees taken</dt><dd>${num(d.collectFees.alli, 2)} ALLI (${num(d.collectFees.count, 0)})</dd>
+        <dt>Collect-all fee now</dt><dd>${num(d.collectAllFeeAlli, 2)} ALLI</dd><dt>Lock for new stakes</dt><dd>${num(d.lockMonths, 0)} months</dd></dl></div>
+    </div>
+    <div class="card" style="margin-top:14px"><h3>Largest stakers</h3><table><thead><tr><th>Member</th><th class="num">Trees</th><th class="num">ALLI staked</th><th class="num">Earned (USDT)</th></tr></thead><tbody>
+      ${d.topStakers.map((r) => `<tr class="clickable" data-member="${r.id}"><td>${esc(r.username || r.email)}</td><td class="num">${num(r.trees, 0)}</td><td class="num">${num(r.alli, 0)}</td><td class="num">${usdt(r.earned)}</td></tr>`).join('') || '<tr><td colspan="4" class="empty">Nobody has staked yet</td></tr>'}
+    </tbody></table></div>`;
+  el.querySelectorAll('[data-member]').forEach((r) => r.onclick = () => memberDrawer(Number(r.dataset.member)));
+}
+
+async function pageFinanceReport(el) {
+  const d = await api('/admin/reports/finance');
+  const u = d.usdt, a = d.alli;
+  const coverCard = (title, unit, owed, held, c, extra = '') => `<div class="card"><h3>${title}</h3>
+    <div class="grid g3">
+      <div class="stat"><div class="label">Owed to members</div><div class="value">${num(owed, 2)}</div><div class="sub">${unit}</div></div>
+      <div class="stat"><div class="label">Held by the system</div><div class="value">${num(held, 2)}</div><div class="sub">${unit}</div></div>
+      <div class="stat ${c.short ? 'bad' : 'good'}"><div class="label">${c.short ? 'Short by' : 'Surplus'}</div><div class="value">${num(c.short ? c.shortBy : c.surplus, 2)}</div><div class="sub">${c.ratio === null ? 'nothing owed' : `${num(c.ratio * 100, 1)}% covered`}</div></div>
+    </div>${extra}</div>`;
+  el.innerHTML = header('Finance report', 'What members could withdraw against what the system holds, and the money of the last 30 days') + `
+    <p class="note">Held = the hot wallet and the treasury as the worker last read them${d.walletsReadAt ? ` (${dt(d.walletsReadAt)})` : ' (not read yet)'}, plus deposits not yet swept. Keep at least the "owed" figures to pay every withdrawal.</p>
+    ${coverCard('USDT', 'USDT', u.owed.total, u.held.total, u.coverage, `<dl class="kv" style="margin-top:10px">
+      <dt>Member balances</dt><dd>${usdt(u.owed.memberBalances)}</dd><dt>Withdrawals on their way (${num(u.owed.withdrawalsCount, 0)})</dt><dd>${usdt(u.owed.withdrawalsOnTheirWay)}</dd>
+      <dt>Hot wallet / treasury / unswept</dt><dd>${usdt(u.held.hotWallet)} / ${usdt(u.held.treasury)} / ${usdt(u.held.unsweptDeposits)}</dd>
+      <dt>Approved, to send from the hot wallet now</dt><dd>${usdt(u.hotWalletNeededNow)}${Number(u.hotWalletShortNow) > 0 ? ` <b class="error">hot wallet short by ${usdt(u.hotWalletShortNow)}</b>` : ''}</dd></dl>`)}
+    <div style="margin-top:14px">${coverCard('ALLI, withdrawable now', 'ALLI', a.owed.totalNow, a.held.total, a.coverageNow, `<dl class="kv" style="margin-top:10px">
+      <dt>Member ALLI balances in the app</dt><dd>${num(a.owed.memberBalances, 2)}</dd><dt>ALLI withdrawals on their way (${num(a.owed.withdrawalsCount, 0)})</dt><dd>${num(a.owed.withdrawalsOnTheirWay, 2)}</dd>
+      <dt>Garden stakes already unlocked</dt><dd>${num(a.owed.gardenUnlocked, 2)}</dd>
+      <dt>Hot wallet / treasury / unswept</dt><dd>${num(a.held.hotWallet, 2)} / ${num(a.held.treasury, 2)} / ${num(a.held.unsweptDeposits, 2)}</dd>
+      <dt>Approved, to send from the hot wallet now</dt><dd>${num(a.hotWalletNeededNow, 2)}${Number(a.hotWalletShortNow) > 0 ? ` <b class="error">hot wallet short by ${num(a.hotWalletShortNow, 2)}</b>` : ''}</dd></dl>`)}</div>
+    <div style="margin-top:14px">${coverCard('ALLI, including every Garden stake', 'ALLI', a.owed.totalWithGarden, a.held.total, a.coverageWithGarden, `<dl class="kv" style="margin-top:10px">
+      <dt>Garden unlocking in the next 30 days</dt><dd>${num(a.owed.gardenNext30Days, 2)}</dd><dt>Garden unlocking later</dt><dd>${num(a.owed.gardenLater, 2)}</dd></dl>
+      <p class="note">ALLI staked for OTC deals may be held by the client outside these wallets; count it here if so.</p>`)}</div>
+    <div class="grid g4" style="margin-top:14px">
+      ${statCard('Gas (BNB, hot wallet)', d.gas.bnb === null ? '—' : num(d.gas.bnb, 4), d.gas.low ? 'below the alert threshold' : '', d.gas.low ? 'bad' : '')}
+      ${statCard('Revenue, 30 days (USDT)', usdt(d.last30Days.revenue), `commission ${usdt(d.last30Days.commissions)} · withdrawal fees ${usdt(d.last30Days.withdrawalFees)}`, 'good')}
+      ${statCard('USDT in / out, 30 days', `${usdt(d.last30Days.usdtDeposited)} / ${usdt(d.last30Days.usdtWithdrawn)}`, 'deposited / withdrawn')}
+      ${statCard('ALLI in / out, 30 days', `${num(d.last30Days.alliDeposited, 0)} / ${num(d.last30Days.alliWithdrawn, 0)}`, 'deposited / withdrawn')}
+    </div>`;
+}
+
+// ============================== Garden whitelist ==============================
+async function pageGardenWhitelist(el) {
+  el.innerHTML = header('Garden whitelist', 'Who may stake in a pool set to whitelist only (pool 1 at launch)') + `
+    <div class="card"><p class="note">Only these members can stake in the pool themselves. Taking someone off leaves the seeds they hold. Staff can give trees to anyone, whitelisted or not (Garden trees).</p>
+      <div class="row"><select id="gt-wl-pool">${Object.entries(GARDEN_POOL_LABEL).map(([k, l]) => `<option value="${k}">${esc(l)}</option>`).join('')}</select>
+        ${can('garden.whitelist') ? '<input id="gt-wl-member" placeholder="member email or username" style="min-width:240px"><input id="gt-wl-note" placeholder="note (optional)"><button class="primary" id="gt-wl-add">Add</button>' : ''}</div>
+      <div id="gt-wl-list" style="margin-top:10px"></div></div>`;
+  const whitelist = async () => {
+    const pool = $('#gt-wl-pool', el).value;
+    const rows = await api(`/admin/garden/whitelist?pool=${encodeURIComponent(pool)}`);
+    $('#gt-wl-list', el).innerHTML = `<div class="table-wrap"><table><thead><tr><th>Member</th><th class="num">Trees held here</th><th>Note</th><th>Added</th><th></th></tr></thead><tbody>
+      ${rows.map((r) => `<tr><td><button class="link" data-member="${r.userId}">${esc(r.username || r.email)}</button><div class="note mono">${esc(r.email)}</div></td>
+        <td class="num">${num(r.seeds, 0)}</td><td>${esc(r.note || '')}</td><td>${dt(r.addedAt)}${r.addedBy ? `<div class="note">by ${esc(r.addedBy)}</div>` : ''}</td>
+        <td>${can('garden.whitelist') ? `<button class="danger" data-wl-del="${r.userId}">Remove</button>` : ''}</td></tr>`).join('') || '<tr><td colspan="5" class="empty">Nobody on this whitelist</td></tr>'}
+    </tbody></table></div>`;
+    $('#gt-wl-list', el).querySelectorAll('[data-member]').forEach((b) => b.onclick = () => memberDrawer(Number(b.dataset.member)));
+    $('#gt-wl-list', el).querySelectorAll('[data-wl-del]').forEach((b) => b.onclick = async () => {
+      const v = await modal({ title: 'Remove from the whitelist', text: 'They can no longer stake in this pool themselves. Trees they hold stay.', confirm: 'Remove', danger: true });
+      if (v) api(`/admin/garden/whitelist/${encodeURIComponent(pool)}/${b.dataset.wlDel}`, { method: 'DELETE' }).then(() => { toast('Removed'); whitelist(); }).catch(fail);
+    });
+  };
+  $('#gt-wl-pool', el).onchange = () => whitelist().catch(fail);
+  const add = $('#gt-wl-add', el);
+  if (add) add.onclick = () => api('/admin/garden/whitelist', { method: 'POST', body: { pool: $('#gt-wl-pool', el).value, member: $('#gt-wl-member', el).value.trim(), note: $('#gt-wl-note', el).value.trim() || null } })
+    .then(() => { toast('Added to the whitelist'); $('#gt-wl-member', el).value = ''; $('#gt-wl-note', el).value = ''; whitelist(); }).catch(fail);
+  await whitelist();
+}
+
 // ============================== Garden trees and pools ==============================
 // The five staking pools: how full each is, what was paid to stakers and kept, buyback and team totals, a dry run of a
 // sale, every stake, and the staff plantings waiting for a second staff member. Settings are on the Garden page.
 const GARDEN_POOL_LABEL = { members: 'Pool 1 OTC stakers · Apple', public: 'Pool 2 ALLI RUN members · Orange', investors: 'Investors · Mango', owner: 'Owner · Pineapple', usdt: 'USDT tree · Cherry' };
 async function pageGardenTrees(el) {
   const f = { status: '', tree: '', q: '', page: 1 };
-  el.innerHTML = header('Garden trees', 'The five staking pools, whitelists, every stake, and seeds given by staff waiting for approval', can('garden.plant') ? '<button class="primary" id="gt-plant">Give seeds to a member</button>' : '') + `
+  el.innerHTML = header('Garden trees', 'The five staking pools, every stake, and trees given by staff waiting for approval', can('garden.plant') ? '<button class="primary" id="gt-plant">Give seeds to a member</button>' : '') + `
     <div id="gt-pools"></div>
-    <div class="card" style="margin-top:14px"><h3>Whitelists</h3>
-      <p class="note">When a pool is set to whitelist only (pool 1 at launch), only these members can stake there themselves. Taking someone off leaves the seeds they hold. Staff can give seeds to anyone, whitelisted or not.</p>
-      <div class="row"><select id="gt-wl-pool">${Object.entries(GARDEN_POOL_LABEL).map(([k, l]) => `<option value="${k}">${esc(l)}</option>`).join('')}</select>
-        ${can('garden.whitelist') ? '<input id="gt-wl-member" placeholder="member email or username" style="min-width:240px"><input id="gt-wl-note" placeholder="note (optional)"><button class="primary" id="gt-wl-add">Add</button>' : ''}</div>
-      <div id="gt-wl-list" style="margin-top:10px"></div></div>
+
     <div class="card" style="margin-top:14px"><h3>Dry run</h3>
       <form id="gt-dry" class="row"><input name="price" placeholder="Sale price (USDT)" value="25" style="max-width:160px"><input name="commission" placeholder="Commission paid (USDT)" value="0" style="max-width:200px"><button>What would it pay?</button></form>
       <div id="gt-dry-out" class="note" style="margin-top:8px"></div></div>
@@ -1070,24 +1243,6 @@ async function pageGardenTrees(el) {
     </tbody></table></div>
     <p class="note">Recorded from every sale while the Garden is on: buyback <b>${usdt(r.allocations.buyback)} USDT</b>, team <b>${usdt(r.allocations.team)} USDT</b>. "Not yet picked up" is already in members' wallets.</p>`;
   };
-  const whitelist = async () => {
-    const pool = $('#gt-wl-pool', el).value;
-    const rows = await api(`/admin/garden/whitelist?pool=${encodeURIComponent(pool)}`);
-    $('#gt-wl-list', el).innerHTML = `<div class="table-wrap"><table><thead><tr><th>Member</th><th class="num">Seeds held here</th><th>Note</th><th>Added</th><th></th></tr></thead><tbody>
-      ${rows.map((r) => `<tr><td><button class="link" data-member="${r.userId}">${esc(r.username || r.email)}</button><div class="note mono">${esc(r.email)}</div></td>
-        <td class="num">${num(r.seeds, 0)}</td><td>${esc(r.note || '')}</td><td>${dt(r.addedAt)}${r.addedBy ? `<div class="note">by ${esc(r.addedBy)}</div>` : ''}</td>
-        <td>${can('garden.whitelist') ? `<button class="danger" data-wl-del="${r.userId}">Remove</button>` : ''}</td></tr>`).join('') || '<tr><td colspan="5" class="empty">Nobody on this whitelist</td></tr>'}
-    </tbody></table></div>`;
-    $('#gt-wl-list', el).querySelectorAll('[data-member]').forEach((b) => b.onclick = () => memberDrawer(Number(b.dataset.member)));
-    $('#gt-wl-list', el).querySelectorAll('[data-wl-del]').forEach((b) => b.onclick = async () => {
-      const v = await modal({ title: 'Remove from the whitelist', text: 'They can no longer stake in this pool themselves. Seeds they hold stay.', confirm: 'Remove', danger: true });
-      if (v) api(`/admin/garden/whitelist/${encodeURIComponent(pool)}/${b.dataset.wlDel}`, { method: 'DELETE' }).then(() => { toast('Removed'); whitelist(); }).catch(fail);
-    });
-  };
-  $('#gt-wl-pool', el).onchange = () => whitelist().catch(fail);
-  const wlAdd = $('#gt-wl-add', el);
-  if (wlAdd) wlAdd.onclick = () => api('/admin/garden/whitelist', { method: 'POST', body: { pool: $('#gt-wl-pool', el).value, member: $('#gt-wl-member', el).value.trim(), note: $('#gt-wl-note', el).value.trim() || null } })
-    .then(() => { toast('Added to the whitelist'); $('#gt-wl-member', el).value = ''; $('#gt-wl-note', el).value = ''; whitelist(); }).catch(fail);
   const list = async () => {
     el.querySelectorAll('#gt-tabs button').forEach((b) => b.classList.toggle('on', b.dataset.s === f.status));
     const r = await api(`/admin/garden/trees?${new URLSearchParams(f)}`);
@@ -1132,7 +1287,6 @@ async function pageGardenTrees(el) {
     api('/admin/garden/plant', { method: 'POST', body: { ...v, seeds: Number(v.seeds), alliAmount: v.alliAmount || null, lockUntil: v.lockUntil || null } }).then(() => { toast('Planting submitted'); pools(); list(); }).catch(fail);
   };
   await pools();
-  await whitelist();
   await list();
 }
 

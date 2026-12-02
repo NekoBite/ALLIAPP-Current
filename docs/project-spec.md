@@ -324,6 +324,23 @@ is tracked as GitHub issues in both repositories (`docs/GITHUB-ISSUES.md`).
 - **ADM-7** `members.manage` covers suspending and restoring an account, unlocking or resetting a password (AUTH-9) and
   applying a sponsor change (ACCT-6). A superadmin can also place every member who has no sponsor under the default
   sponsor in one step.
+- **ADM-8** The back-office menu is grouped by area (2 Dec 2026): **RUN** (RUN report, Quests & Rewards, Commission
+  Config), **Garden** (Garden report, Garden trees, Whitelist, Garden settings), **Members** (Members, Commissions, Old
+  accounts, Announcements), **Finance** (Finance report, System Wallet & Gas, Withdrawals) and **System** (Settings,
+  Staff & Roles, Admin Logs), under the overview Dashboard. Each report is one page for executives
+  (`src/services/reports.js`, `GET /api/admin/reports/run | garden | finance`):
+  - RUN: members, active memberships, revenue and net after commission (today, 7 and 30 days), memberships, extra runs,
+    runs, steps and stars, 30 days day by day, members by shoe tier, top runners.
+  - Garden: each pool's fill, stakers, ALLI staked, whitelist size, paid and kept; ALLI unlocked now, in 30 days and later;
+    buyback and team; fruit not picked up and collect-all fees; largest stakers.
+  - Finance: USDT and ALLI owed to members (balances, withdrawals on their way, and for ALLI the Garden stakes that can
+    be taken out) against what the system holds (hot wallet, treasury, unswept deposits), with the surplus or the
+    shortfall: what has to be kept for every withdrawal to be paid. Also what the hot wallet needs for the approved
+    queue, gas, and 30 days of money in and out.
+- **ADM-9** Members shows each member's shoe tier (worked out in SQL with the rule in `src/services/shoes.js`), their ALLI
+  in the app and staked in the Garden, and a summary by tier (members, active memberships, ALLI in the app, staked and in
+  total, USDT). The list filters by tier and sorts by any column (click a column title; again to reverse) or from the
+  Sort menu (`GET /api/admin/members?tier=&sort=`, `GET /api/admin/members/tiers`).
 
 ### 4.10 Member site and clients
 
