@@ -91,7 +91,7 @@ test('"everyone matching this search" uses the Members search filter', async () 
   assert.equal(await cycles(b), sb + 1);
   assert.equal(await cycles(other), so);
   const [[batch]] = await t.db.query('SELECT target FROM run_cycle_batches WHERE id = ?', [r.json().batchId]);
-  assert.deepEqual(JSON.parse(batch.target), { by: 'filter', filter: { q: 'promo_', status: '', from: '', to: '' } });
+  assert.deepEqual(JSON.parse(batch.target), { by: 'filter', filter: { q: 'promo_', status: '', from: '', to: '', tier: '' } });
 });
 
 test('needs the run-cycles permission', async () => {
