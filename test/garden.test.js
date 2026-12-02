@@ -393,3 +393,43 @@ test('the owner\'s pool is a plain dividend: paid to the wallet, no fruit to pic
   assert.equal(res.json().totals.allTime, '6');
   await assertBooksBalance();
 });
+
+test('a tree given for an OTC deal returns the ALLI the admin set, not what its seeds are worth', async () => {
+  const otc = await user({ balance: '0' });
+  const p = await plantForMember(t.ctx, { id: staffA }, { pool: 'members', userId: otc, seeds: 3, alliAmount: '2500000', otcRef: 'OTC-A', reason: 'deal at a discount' });
+  await approvePlant(t.ctx, { id: staffB }, p.id);
+  const g = (await gardenView(t.db, otc)).groves[0];
+  assert.equal(g.alliReturned, '2500000');
+  await unstake(t.ctx, otc, g.id, { seeds: 1, idempotencyKey: key(), now: later(95) });
+  assert.equal(await alli(otc), toUnits('833333.333333333333333333'.slice(0, 25)), 'a third of 2,500,000, floored');
+  await unstake(t.ctx, otc, g.id, { idempotencyKey: key(), now: later(95) });
+  assert.equal(await alli(otc), toUnits('2500000'), 'all of it in the end, nothing lost to rounding');
+  await assert.rejects(() => plantForMember(t.ctx, { id: staffA }, { pool: 'members', userId: otc, seeds: 1, alliAmount: '-5', otcRef: 'X', reason: 'x' }), /more than 0/);
+  await assertBooksBalance();
+});
+
+test('several trees of several kinds: one tree is picked up free, all at once costs the collect-all fee in ALLI', async () => {
+  await settings({ gardenCollectAllFeeAlli: '50' });
+  const a = await user({ balance: '0' }); await giveAlli(a, 6); await whitelist(a);
+  await stake(a, 'public', 2); await stake(a, 'public', 2); await stake(a, 'members', 2); // two Oranges and an Apple
+  await t.db.query("UPDATE users SET alli_balance = '100' WHERE id = ?", [a]);
+  await t.db.query("INSERT INTO alli_entries (user_id, kind, amount, balance_after) VALUES (?, 'deposit', '100', '100')", [a]);
+  await sale(await user());
+  const v = await gardenView(t.db, a);
+  assert.equal(v.collectAllFeeAlli, '50');
+  assert.equal(v.groves.filter((g) => g.fruit > 0).length, 3);
+  const one = await pickUp(t.ctx, a, { stakeId: v.groves[0].id });
+  assert.equal(one.feeAlli, '0');
+  const all = await pickUp(t.ctx, a);
+  assert.equal(all.trees.length, 2);
+  assert.equal(all.feeAlli, '50');
+  assert.equal(await alli(a), toUnits('50'));
+  await sale(await user()); await sale(await user());
+  await t.db.query("UPDATE users SET alli_balance = '0' WHERE id = ?", [a]);
+  await t.db.query("INSERT INTO alli_entries (user_id, kind, amount, balance_after) VALUES (?, 'adjustment', '-50', '0')", [a]).catch(async () => {
+    await t.db.query("INSERT INTO alli_entries (user_id, kind, amount, balance_after) VALUES (?, 'withdrawal', '-50', '0')", [a]);
+  });
+  await assert.rejects(() => pickUp(t.ctx, a), /costs 50 ALLI/);
+  for (const g of (await gardenView(t.db, a)).groves) await pickUp(t.ctx, a, { stakeId: g.id }); // still free one by one
+  await assertBooksBalance();
+});

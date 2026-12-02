@@ -81,7 +81,7 @@ shoe tier through the old-account move (LEG-1 to LEG-6); old balances and old wa
 | Component | Technology | Source |
 |---|---|---|
 | Web app, API, back office host | Node 22+, Fastify 5, plain JS (ESM) | `src/app.js`, `src/routes/`, `src/services/` |
-| Database | MariaDB through mysql2; migrations `001` to `029` | `migrations/`, `src/migrate.js` |
+| Database | MariaDB through mysql2; migrations `001` to `030` | `migrations/`, `src/migrate.js` |
 | Deposit watcher | Node process: `eth_getLogs` plus live WebSocket, and the deposit check that backs them up | `src/workers/deposits.js`, `src/services/deposits.js`, `liveDeposits.js`, `reconcile.js` |
 | Treasury worker | Node process with the keys | `src/workers/payouts.js`, `src/services/payouts.js`, `sweeps.js`, `hotwallet.js` |
 | Member site | The alli-app Expo web build, committed as `web/app` (and `web/demo`) | `web/`, built by `scripts/build-web.sh` |
@@ -385,6 +385,7 @@ Edited in the back office; versioned and audited (ADM-5). Source: `src/services/
 | `starValue`, `alliPriceUsdt`, `swapEnabled`, `swapMinStars` | 1, 0, off, 1 | Star to ALLI swap (closed until priced) |
 | `gardenEnabled` | off | The Garden pays stakers and takes new stakes. Off: no sale pays the pools, but members can still take ALLI out and pick up fruit |
 | `gardenPools` | pool 1 OTC stakers 4 % (whitelist only), pool 2 ALLI RUN members 4 % (active membership), investors 4 % and owner 12 % (given by staff), USDT tree 0 %; all closed; seeds of 1,000,000 ALLI (USDT tree: 100 USDT); 1,000 seeds per pool | The five staking pools: each one's switch, % of every sale it gets, seed size, pool size in seeds, and who may stake themselves (`memberStaking`, `whitelistOnly`, `requireMembership`). A staker's share is their seeds ÷ the pool size; the unstaked part stays with the platform. Needs `commission.edit` |
+| `gardenCollectAllFeeAlli` | 0 | ALLI charged when a member collects the fruit of more than one tree in one tap; one tree at a time is free. Needs `commission.edit` |
 | `gardenBuybackPct` | 20 | % of every sale recorded as buyback (reported in the back office). Needs `commission.edit` |
 | `gardenTeamPct` | 6 | % of every sale recorded for the team (app development and marketing). Needs `commission.edit` |
 | `gardenLockMonths` | 3 | How long new stakes are locked before ALLI can be taken out |
@@ -430,7 +431,7 @@ Migrations are additive and numbered. The ledgers are append-only: a balance is 
 | Sweeps, treasury | `sweeps` (015, 022), `hot_wallet_transfers`, `treasury_challenges`, `treasury_changes` (016) |
 | Notifications | `notifications`, `broadcasts`, `email_outbox` (017) |
 
-Garden v2 migrations start at **030** (027 to 029 are the Garden and are already in).
+Garden v2 migrations start at **031** (027 to 030 are the Garden and are already in).
 
 ---
 

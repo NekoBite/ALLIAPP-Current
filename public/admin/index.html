@@ -1125,10 +1125,11 @@ async function pageGardenTrees(el) {
   if (plant) plant.onclick = async () => {
     const v = await modal({ title: 'Give seeds to a member', text: 'A manual stake in any pool, for ALLI bought OTC or as a gift: nothing is taken from the member\'s balance, and they need not be on the whitelist. Each seed is the pool\'s seed size (1,000,000 ALLI at the start; a USDT-tree seed holds the ALLI its USDT price buys today). A second staff member approves before the seeds count.',
       fields: [{ name: 'pool', label: 'Pool', type: 'select', options: Object.entries(GARDEN_POOL_LABEL) }, { name: 'member', label: 'Member (email or username)' },
-        { name: 'seeds', label: 'Seeds', type: 'number' }, { name: 'otcRef', label: 'OTC reference (deal or payment reference)' },
+        { name: 'seeds', label: 'Trees (seeds)', type: 'number' }, { name: 'alliAmount', label: 'ALLI they get back when they unstake (blank = 1,000,000 per tree)', placeholder: 'e.g. 5000000' },
+        { name: 'otcRef', label: 'OTC reference (deal or payment reference)' },
         { name: 'lockUntil', label: 'Lock end date (blank = the default lock from approval)', type: 'date' }, { name: 'reason', label: 'Reason (staff only)', type: 'textarea' }, { name: 'note', label: 'Note the member sees (optional)' }], confirm: 'Submit for approval' });
     if (!v) return;
-    api('/admin/garden/plant', { method: 'POST', body: { ...v, seeds: Number(v.seeds), lockUntil: v.lockUntil || null } }).then(() => { toast('Planting submitted'); pools(); list(); }).catch(fail);
+    api('/admin/garden/plant', { method: 'POST', body: { ...v, seeds: Number(v.seeds), alliAmount: v.alliAmount || null, lockUntil: v.lockUntil || null } }).then(() => { toast('Planting submitted'); pools(); list(); }).catch(fail);
   };
   await pools();
   await whitelist();
@@ -1169,6 +1170,8 @@ async function pageGarden(el) {
         <label class="field">Team: app development + marketing (%)<input id="g-team" value="${esc(c.gardenTeamPct ?? '6')}" inputmode="decimal" ${dm}></label>
         <label class="field">Lock for new stakes (months)<input id="g-lock" type="number" min="1" max="60" value="${c.gardenLockMonths}" ${dOther}></label>
       </div>
+      <label class="field" style="margin-top:12px;max-width:320px">Collect-all fee (ALLI per tap, 0 = free)<input id="g-fee" value="${esc(c.gardenCollectAllFeeAlli ?? '0')}" inputmode="decimal" ${dm}></label>
+      <p class="note">Charged from the member's ALLI balance when they collect the fruit of more than one tree in one tap. Picking up one tree at a time is always free.</p>
       <p class="note" id="g-sum"></p>
       <div class="toggle" style="margin-top:12px"><div><b>Second approval for staff plantings</b><div class="note">A second staff member approves investors' and owner's plantings before they count.</div></div>
         <label class="switch"><input type="checkbox" id="g-appr" ${c.gardenPlantApproval ? 'checked' : ''} ${dOther}><span></span></label></div>
@@ -1214,6 +1217,7 @@ async function pageGarden(el) {
       next.gardenPools = Object.fromEntries([...el.querySelectorAll('[data-pool]')].map((row) => [row.dataset.pool, poolOf(row)]));
       next.gardenBuybackPct = $('#g-bb', el).value.trim();
       next.gardenTeamPct = $('#g-team', el).value.trim();
+      next.gardenCollectAllFeeAlli = $('#g-fee', el).value.trim() || '0';
       next.gardenCommission = { levels: levels.map((l) => ({ type: l.type, value: String(l.value).trim() })), requireActiveMembership: $('#g-act', el).checked, onStaffPlantings: $('#g-staff', el).checked };
     }
     if (other) {

@@ -36,6 +36,13 @@ the Google Sheet "ALLI Garden Staking Model" (Split and Pools tabs).
   (`GET /api/me/garden/dividends?pool=owner`: seeds and share, what one membership pays, totals for today, 7 and 30 days
   and all time, a day-by-day series and the latest payments). Each staker's ledger row points at its inflow
   (`ref_type = 'garden_inflow'`), which is what lets any pool be reported this way.
+- **A member can hold many trees, of one kind or several** (each staking or each tree given is its own stake, with its
+  own lock). A tree is 1,000,000 ALLI.
+- **Trees given for an OTC deal** can carry the ALLI amount the admin agreed (`alliAmount` when giving them): that is what
+  the member takes out when they unstake, all or in part, whatever the seeds are worth.
+- **Collect all.** One tap picks up the fruit of every tree. When that is more than one tree it costs
+  `gardenCollectAllFeeAlli` ALLI (0 at launch), from the in-app ALLI balance (`alli_entries` kind `garden_collect_fee`,
+  migration 030). Picking up one tree at a time is always free.
 - **Picking up the fruit** moves no money: the app shows the shares already paid since the last pick-up, in a popup.
   The member is notified once ("Your fruit is ready") when fruit appears on a bare tree.
 - **Who stakes where (owner, 2 Dec 2026):** pool 1 is for the client's OTC stakers: only members on its **whitelist**

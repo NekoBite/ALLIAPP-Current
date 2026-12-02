@@ -34,7 +34,7 @@ const COMMISSION_KEYS = [
   'membershipPrice', 'membershipDays', 'runCyclesPerMembership', 'requireActiveMembership', 'rollupCommission', 'commissionLevels',
   'extraRunPrice', 'extraRunMaxPerMonth', 'extraRunCommission', 'signupRunCycles',
   // Garden money settings: the payout share and split, the tree prices and the Garden referral commission.
-  'gardenPools', 'gardenBuybackPct', 'gardenTeamPct', 'gardenCommission',
+  'gardenPools', 'gardenBuybackPct', 'gardenTeamPct', 'gardenCommission', 'gardenCollectAllFeeAlli',
 ];
 
 /** ?from=YYYY-MM-DD&to=YYYY-MM-DD (inclusive). Defaults to the last 30 days. */
@@ -509,7 +509,8 @@ export default async function adminRoutes(app) {
   app.get('/garden/pools', need('garden.view'), async () => adminPools(db));
   app.post('/garden/dry-run', need('garden.view'), async (req) => dryRun(db, { price: req.body?.price, commission: req.body?.commission ?? '0' }));
   app.post('/garden/plant', need('garden.plant'), async (req) => plantForMember(ctx, req.user, {
-    pool: req.body?.pool, userId: await memberIdOf(db, req.body), seeds: req.body?.seeds, lockUntil: req.body?.lockUntil || null, otcRef: req.body?.otcRef,
+    pool: req.body?.pool, userId: await memberIdOf(db, req.body), seeds: req.body?.seeds, alliAmount: req.body?.alliAmount || null,
+    lockUntil: req.body?.lockUntil || null, otcRef: req.body?.otcRef,
     reason: req.body?.reason, note: req.body?.note, ip: req.ip,
   }));
   // Each pool's whitelist: who may stake there when the pool is set to whitelist only.

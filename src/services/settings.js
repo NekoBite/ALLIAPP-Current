@@ -105,6 +105,8 @@ export const SETTING_DEFAULTS = Object.freeze({
     usdt: { active: false, pctOfSale: '0', seedSize: '100', capSeeds: 1000, memberStaking: true, whitelistOnly: false, requireMembership: false },
   },
   // Recorded for every sale while the Garden is on (the back office reports them; nothing is sent on-chain yet).
+  // ALLI charged each time a member collects the fruit of more than one tree in one tap. 0 = free. One tree at a time is free.
+  gardenCollectAllFeeAlli: '0',
   gardenBuybackPct: '20',
   gardenTeamPct: '6',
   gardenLockMonths: 3,
@@ -358,6 +360,10 @@ function validateGarden(w, out) {
       memberStaking: p.memberStaking === true, whitelistOnly: p.whitelistOnly === true, requireMembership: p.requireMembership === true,
     };
   }
+  let fee;
+  try { fee = toUnits(w.gardenCollectAllFeeAlli ?? '0'); } catch { throw new ValidationError('The collect-all fee must be a number of ALLI'); }
+  if (fee < 0n || fee > toUnits('1000000000')) throw new ValidationError('The collect-all fee must be between 0 and 1,000,000,000 ALLI');
+  out.gardenCollectAllFeeAlli = fromUnits(fee);
   out.gardenBuybackPct = pct(w.gardenBuybackPct, 'The buyback share');
   out.gardenTeamPct = pct(w.gardenTeamPct, 'The team share');
   if (total > toUnits('100')) throw new ValidationError('The Garden pools, buyback and team add up to more than 100% of a sale');
