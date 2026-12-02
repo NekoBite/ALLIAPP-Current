@@ -11,6 +11,8 @@ import { GARDEN_POOLS, gardenPoolsOf } from './settings.js';
  */
 
 export const ONE = 10n ** 18n;
+/** Pools paid as a plain dividend, reported on a dashboard rather than grown as fruit. */
+export const NO_FRUIT = Object.freeze(['owner']);
 export { GARDEN_POOLS };
 
 /**
@@ -72,22 +74,33 @@ export async function payStakers(conn, { purchaseId, price, commissionPaid, cfg,
     const seeds = BigInt(pools[key].seeds_staked);
     const paid = perSeed * seeds;
     const kept = amount - paid;
+    // The inflow first: every staker's ledger row points at it (ref_type 'garden_inflow'), which is how a member's
+    // dividends are reported per pool.
+    const [inf] = await conn.query(
+      'INSERT INTO garden_inflows (pool, purchase_id, profit, rain, per_seed, seeds, paid, kept, settings_version) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)',
+      [key, purchaseId, fromUnits(price - commissionPaid), fromUnits(amount), fromUnits(perSeed), seeds.toString(), fromUnits(paid), fromUnits(kept), settingsId],
+    );
+    const inflowId = Number(inf.insertId);
     if (paid > 0n) {
       const per = fromUnits(perSeed);
-      // A member with no fruit waiting anywhere hears about this sale; one with fruit already waiting has been told.
-      await conn.query(
-        `INSERT INTO notifications (user_id, kind, title, body, link)
-         SELECT DISTINCT s.user_id, 'garden', 'Your fruit is ready', 'Your trees shared in a sale. Open your Garden to pick up your fruit.', '/garden'
-           FROM garden_stakes s
-          WHERE s.tree = ? AND s.status = 'active'
-            AND NOT EXISTS (SELECT 1 FROM garden_stakes o WHERE o.user_id = s.user_id AND o.unpicked > 0)`,
-        [key],
-      );
+      // The owner's pool is a dividend, reported on its own dashboard: no fruit, no pick-up, no "fruit is ready".
+      const fruit = !NO_FRUIT.includes(key);
+      if (fruit) {
+        // A member with no fruit waiting anywhere hears about this sale; one with fruit already waiting has been told.
+        await conn.query(
+          `INSERT INTO notifications (user_id, kind, title, body, link)
+           SELECT DISTINCT s.user_id, 'garden', 'Your fruit is ready', 'Your trees shared in a sale. Open your Garden to pick up your fruit.', '/garden'
+             FROM garden_stakes s
+            WHERE s.tree = ? AND s.status = 'active'
+              AND NOT EXISTS (SELECT 1 FROM garden_stakes o WHERE o.user_id = s.user_id AND o.unpicked > 0)`,
+          [key],
+        );
+      }
       await conn.query(
         `INSERT INTO ledger_entries (user_id, amount, kind, ref_type, ref_id)
-         SELECT user_id, SUM(trees) * CAST(? AS DECIMAL(38,18)), 'garden_reward', 'purchase', ?
+         SELECT user_id, SUM(trees) * CAST(? AS DECIMAL(38,18)), 'garden_reward', 'garden_inflow', ?
            FROM garden_stakes WHERE tree = ? AND status = 'active' GROUP BY user_id`,
-        [per, purchaseId, key],
+        [per, inflowId, key],
       );
       await conn.query(
         `UPDATE balances b JOIN (SELECT user_id, SUM(trees) AS seeds FROM garden_stakes WHERE tree = ? AND status = 'active' GROUP BY user_id) g
@@ -96,20 +109,17 @@ export async function payStakers(conn, { purchaseId, price, commissionPaid, cfg,
         [key, per],
       );
       await conn.query(
-        `UPDATE garden_stakes SET unpicked = unpicked + trees * CAST(? AS DECIMAL(38,18)), unpicked_sales = unpicked_sales + 1,
-                earned_total = earned_total + trees * CAST(? AS DECIMAL(38,18))
-          WHERE tree = ? AND status = 'active'`,
-        [per, per, key],
+        fruit
+          ? `UPDATE garden_stakes SET unpicked = unpicked + trees * CAST(? AS DECIMAL(38,18)), unpicked_sales = unpicked_sales + 1,
+                    earned_total = earned_total + trees * CAST(? AS DECIMAL(38,18)) WHERE tree = ? AND status = 'active'`
+          : `UPDATE garden_stakes SET earned_total = earned_total + trees * CAST(? AS DECIMAL(38,18)) WHERE tree = ? AND status = 'active'`,
+        fruit ? [per, per, key] : [per, key],
       );
     }
     await conn.query(
       `UPDATE garden_pools SET rain_total = rain_total + CAST(? AS DECIMAL(38,18)), paid_total = paid_total + CAST(? AS DECIMAL(38,18)),
               kept_total = kept_total + CAST(? AS DECIMAL(38,18)) WHERE pool = ?`,
       [fromUnits(amount), fromUnits(paid), fromUnits(kept), key],
-    );
-    await conn.query(
-      'INSERT INTO garden_inflows (pool, purchase_id, profit, rain, per_seed, seeds, paid, kept, settings_version) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)',
-      [key, purchaseId, fromUnits(price - commissionPaid), fromUnits(amount), fromUnits(perSeed), seeds.toString(), fromUnits(paid), fromUnits(kept), settingsId],
     );
     booked.push({ pool: key, amount: fromUnits(amount), paid: fromUnits(paid), kept: fromUnits(kept) });
   }

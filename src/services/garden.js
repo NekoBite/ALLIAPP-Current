@@ -503,3 +503,63 @@ export async function dryRun(db, { price, commission = '0' }) {
   }
   return { price: fromUnits(p), commission: fromUnits(c), enabled: cfg.gardenEnabled, pools, buyback: fromUnits(split.buyback), team: fromUnits(split.team) };
 }
+
+// ------------------------------------------------------------------------------------------------ dividend report
+
+/**
+ * A member's dividends from one pool: their seeds and share, what one membership sale pays them, totals for today, the
+ * last 7 and 30 days and all time, a day-by-day series and the latest payments. The owner's pool is shown this way
+ * instead of as a tree; any pool can be reported. Read from the ledger rows each sale wrote (ref_type 'garden_inflow').
+ */
+export async function dividendReport(db, userId, { pool = 'owner', days = 30, now = new Date() } = {}) {
+  if (!GARDEN_POOLS.includes(pool)) throw new ValidationError('Unknown pool');
+  const span = Math.min(Math.max(Number(days) || 30, 7), 366);
+  const { config: cfg } = await currentSettings(db);
+  const pc = gardenPoolsOf(cfg)[pool];
+  const [stakes] = await db.query("SELECT * FROM garden_stakes WHERE user_id = ? AND tree = ? AND status IN ('active','pending_approval') ORDER BY id", [userId, pool]);
+  const seeds = stakes.filter((s) => s.status === 'active').reduce((n, s) => n + s.trees, 0);
+  const [[row]] = await db.query('SELECT seeds_staked FROM garden_pools WHERE pool = ?', [pool]);
+  const split = saleSplit(cfg, toUnits(cfg.membershipPrice)).pools[pool];
+
+  const dayStart = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate()));
+  const back = (d) => new Date(dayStart.getTime() - d * 86_400_000);
+  const base = `FROM ledger_entries le JOIN garden_inflows i ON le.ref_type = 'garden_inflow' AND le.ref_id = i.id
+                WHERE le.user_id = ? AND i.pool = ? AND le.kind = 'garden_reward'`;
+  const [[t]] = await db.query(
+    `SELECT COALESCE(SUM(le.amount), 0) AS all_time, COUNT(*) AS sales,
+            COALESCE(SUM(CASE WHEN le.created_at >= ? THEN le.amount END), 0) AS today,
+            COALESCE(SUM(CASE WHEN le.created_at >= ? THEN le.amount END), 0) AS d7,
+            COALESCE(SUM(CASE WHEN le.created_at >= ? THEN le.amount END), 0) AS d30
+       ${base}`,
+    [dayStart, back(6), back(29), userId, pool],
+  );
+  const [daily] = await db.query(
+    `SELECT DATE_FORMAT(le.created_at, '%Y-%m-%d') AS day, SUM(le.amount) AS amount, COUNT(*) AS sales ${base} AND le.created_at >= ? GROUP BY day ORDER BY day`,
+    [userId, pool, back(span - 1)],
+  );
+  const byDay = new Map(daily.map((d) => [d.day, d]));
+  const series = Array.from({ length: span }, (_, i) => {
+    const day = back(span - 1 - i).toISOString().slice(0, 10);
+    const d = byDay.get(day);
+    return { day, amount: d ? fromUnits(toUnits(d.amount)) : '0', sales: d ? Number(d.sales) : 0 };
+  });
+  const [latest] = await db.query(
+    `SELECT le.id, le.amount, le.created_at, i.purchase_id, i.per_seed ${base} ORDER BY le.id DESC LIMIT 20`,
+    [userId, pool],
+  );
+  const sales = Number(t.sales);
+  const allTime = toUnits(t.all_time);
+  return {
+    pool, name: GARDEN_POOL_NAMES[pool], currency: CURRENCY(pool),
+    seeds, capSeeds: pc.capSeeds, share: pc.capSeeds ? seeds / pc.capSeeds : 0, seedSize: pc.seedSize,
+    poolSeedsStaked: Number(row.seeds_staked), pctOfSale: pc.pctOfSale,
+    perMembership: fromUnits(split.amount), myPerMembership: fromUnits(split.perSeed * BigInt(seeds)),
+    totals: {
+      today: fromUnits(toUnits(t.today)), last7Days: fromUnits(toUnits(t.d7)), last30Days: fromUnits(toUnits(t.d30)), allTime: fromUnits(allTime),
+      sales, averagePerSale: sales ? fromUnits(allTime / BigInt(sales)) : '0',
+    },
+    series,
+    latest: latest.map((l) => ({ id: Number(l.id), amount: fromUnits(toUnits(l.amount)), at: l.created_at, purchaseId: Number(l.purchase_id) })),
+    stakes: stakes.map((s) => ({ id: Number(s.id), seeds: s.trees, status: s.status, plantedAt: s.planted_at, lockUntil: s.lock_until, alliReturned: s.alli_returned_on_sale === null ? null : fromUnits(toUnits(s.alli_returned_on_sale)) })),
+  };
+}

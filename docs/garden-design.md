@@ -16,8 +16,8 @@ the Google Sheet "ALLI Garden Staking Model" (Split and Pools tabs).
 
 | Bucket | % | USD | Tree |
 |---|---|---|---|
-| Pool 1: current members | 4 | 1.00 | Coconut |
-| Pool 2: general public (ALLI bought on an exchange) | 4 | 1.00 | Banana |
+| Pool 1: current members | 4 | 1.00 | Apple |
+| Pool 2: general public (ALLI bought on an exchange) | 4 | 1.00 | Orange |
 | Pool 3: investors (OTC, staff-planted) | 4 | 1.00 | Mango |
 | Pool 4: owner (staff-planted) | 12 | 3.00 | Pineapple |
 | Pool 5: USDT tree (switch, off at launch) | 0 | 0.00 | Cherry |
@@ -31,6 +31,11 @@ the Google Sheet "ALLI Garden Staking Model" (Split and Pools tabs).
 - **Paid straight into the USDT wallet at every sale**, in the sale's transaction (`payStakers` in
   `src/services/gardenPool.js`), with a `garden_reward` ledger row per staker. Set-based SQL: a few statements per pool
   whatever the number of stakers. The pools never take more than the sale has left after the commission it paid.
+- **The owner's pool has no tree.** It is a plain dividend: paid into the wallet at every sale like the others, but with
+  no fruit, no pick-up and no "fruit is ready" notice. The app shows it as a dividend dashboard instead
+  (`GET /api/me/garden/dividends?pool=owner`: seeds and share, what one membership pays, totals for today, 7 and 30 days
+  and all time, a day-by-day series and the latest payments). Each staker's ledger row points at its inflow
+  (`ref_type = 'garden_inflow'`), which is what lets any pool be reported this way.
 - **Picking up the fruit** moves no money: the app shows the shares already paid since the last pick-up, in a popup.
   The member is notified once ("Your fruit is ready") when fruit appears on a bare tree.
 - **Who stakes where:** pool 1 needs an active membership; pool 2 is open to anyone; both stake ALLI from the in-app

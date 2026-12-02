@@ -315,7 +315,7 @@ export function validateSettings(cfg) {
 
 export const GARDEN_POOLS = Object.freeze(['members', 'public', 'investors', 'owner', 'usdt']);
 export const GARDEN_POOL_NAMES = Object.freeze({
-  members: 'Current members (Coconut)', public: 'General public (Banana)', investors: 'Investors (Mango)', owner: 'Owner (Pineapple)', usdt: 'USDT tree (Cherry)',
+  members: 'Current members (Apple)', public: 'General public (Orange)', investors: 'Investors (Mango)', owner: 'Owner (Pineapple)', usdt: 'USDT tree (Cherry)',
 });
 
 /**

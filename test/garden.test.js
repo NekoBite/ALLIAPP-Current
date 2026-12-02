@@ -4,7 +4,7 @@ import { setup, makeUser, login, staffLogin, balance } from './helpers.js';
 import { currentSettings, saveSettings, SETTING_DEFAULTS } from '../src/services/settings.js';
 import { buyMembership, buyExtraRuns } from '../src/services/purchase.js';
 import {
-  stakeAlli, buyUsdtSeeds, plantForMember, approvePlant, rejectPlant, unstake, pickUp, morningDew, gardenView, adminPools, dryRun,
+  dividendReport, stakeAlli, buyUsdtSeeds, plantForMember, approvePlant, rejectPlant, unstake, pickUp, morningDew, gardenView, adminPools, dryRun,
 } from '../src/services/garden.js';
 import { toUnits } from '../src/lib/money.js';
 import { withTx } from '../src/db.js';
@@ -322,4 +322,27 @@ test('staff routes: planting needs garden.plant, approval garden.approve by some
   assert.equal(report.pools.find((p) => p.pool === 'investors').seedsStaked, 2);
   const pools = await adminPools(t.db);
   assert.equal(pools.pools.length, 5);
+});
+
+test('the owner\'s pool is a plain dividend: paid to the wallet, no fruit to pick up, reported on its own dashboard', async () => {
+  const owner = await user({ balance: '0' });
+  const p = await plantForMember(t.ctx, { id: staffA }, { pool: 'owner', userId: owner, seeds: 1000, otcRef: 'OWN', reason: 'owner' });
+  await approvePlant(t.ctx, { id: staffB }, p.id);
+  await sale(await user()); await sale(await user());
+  assert.equal(await usdt(owner), toUnits('6'));
+  assert.equal(await count('notifications', `user_id = ${owner} AND kind = 'garden' AND title = 'Your fruit is ready'`), 0);
+  assert.equal((await gardenView(t.db, owner)).groves[0].fruit, 0);
+  await assert.rejects(() => pickUp(t.ctx, owner), /No fruit/);
+  const r = await dividendReport(t.db, owner, { pool: 'owner' });
+  assert.equal(r.share, 1);
+  assert.equal(r.myPerMembership, '3');
+  assert.deepEqual([r.totals.today, r.totals.last7Days, r.totals.allTime, r.totals.sales, r.totals.averagePerSale], ['6', '6', '6', 2, '3']);
+  assert.equal(r.series.length, 30);
+  assert.equal(r.series.at(-1).amount, '6');
+  assert.equal(r.latest.length, 2);
+  const email = (await t.db.query('SELECT email FROM users WHERE id = ?', [owner]))[0][0].email;
+  const { cookie } = await login(t, email);
+  const res = await t.app.inject({ method: 'GET', url: '/api/me/garden/dividends?pool=owner', headers: { cookie } });
+  assert.equal(res.json().totals.allTime, '6');
+  await assertBooksBalance();
 });

@@ -17,7 +17,7 @@ import { memberStarHistory } from '../services/stars.js';
 import { startRun, checkpointRun, finishRun, activeRun, starsEarnedToday } from '../services/runs.js';
 import { swapStars, swapInfo, alliHistory, alliSources } from '../services/swap.js';
 import { onChainAlli } from '../services/alliReport.js';
-import { gardenView, picksHistory, stakeAlli, buyUsdtSeeds, unstake, pickUp, morningDew } from '../services/garden.js';
+import { gardenView, picksHistory, stakeAlli, buyUsdtSeeds, unstake, pickUp, morningDew, dividendReport } from '../services/garden.js';
 import { SHOE_TIER_NAMES, SHOE_TIERS } from '../services/settings.js';
 import { shoeTierOf, shoeTierFrom } from '../services/shoes.js';
 import {
@@ -257,6 +257,8 @@ export default async function meRoutes(app) {
   app.post('/garden/stakes/:id/unstake', { config: perMember(10) }, async (req) => unstake(ctx, req.user.id, Number(req.params.id), {
     seeds: req.body?.seeds, idempotencyKey: req.headers['idempotency-key'], ip: req.ip,
   }));
+  // A member's dividends from one pool (default the owner's): totals, a day-by-day series and the latest payments.
+  app.get('/garden/dividends', { config: perMember(30) }, async (req) => dividendReport(ctx.db, req.user.id, { pool: req.query?.pool || 'owner', days: req.query?.days }));
   app.post('/garden/pick-up', { config: perMember(30) }, async (req) => pickUp(ctx, req.user.id, { stakeId: req.body?.stakeId ? Number(req.body.stakeId) : null }));
   app.post('/garden/activities/morning-dew', { config: perMember(30) }, async (req) => morningDew(ctx, req.user.id));
 
