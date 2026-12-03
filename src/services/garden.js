@@ -643,6 +643,27 @@ export async function listWhitelist(db, { pool }) {
   return rows.map((r) => ({ userId: Number(r.user_id), email: r.email, username: r.username, note: r.note, addedAt: r.created_at, addedBy: r.added_by_email, seeds: Number(r.seeds) }));
 }
 
+/**
+ * Members whose email or username contains `q` (at least 2 characters, 8 at most, exact matches first), for the staff
+ * pickers: whitelist and "give seeds". With `pool`, each says whether they are already on that pool's whitelist.
+ */
+export async function searchMembers(db, { q, pool = null }) {
+  const text = String(q ?? '').trim().replace(/^@/, '').toLowerCase();
+  if (text.length < 2) return [];
+  if (pool && !GARDEN_POOLS.includes(pool)) throw new ValidationError('Unknown pool');
+  const like = `%${text.replace(/[%_\\]/g, '\\$&')}%`;
+  const [rows] = await db.query(
+    `SELECT u.id, u.email, u.username, u.suspended_at,
+            ${pool ? '(SELECT 1 FROM garden_whitelist w WHERE w.pool = ? AND w.user_id = u.id) AS listed' : 'NULL AS listed'}
+       FROM users u
+      WHERE u.email LIKE ? OR u.username LIKE ?
+      ORDER BY (LOWER(u.email) = ? OR LOWER(u.username) = ?) DESC, u.username IS NULL, u.username, u.email
+      LIMIT 8`,
+    [...(pool ? [pool] : []), like, like, text, text],
+  );
+  return rows.map((r) => ({ userId: Number(r.id), email: r.email, username: r.username, suspended: !!r.suspended_at, onWhitelist: !!r.listed }));
+}
+
 /** Puts a member on a pool's whitelist (once; adding again only updates the note). */
 export async function addToWhitelist(ctx, actor, { pool, userId, note = null, ip = null }) {
   if (!GARDEN_POOLS.includes(pool)) throw new ValidationError('Unknown pool');

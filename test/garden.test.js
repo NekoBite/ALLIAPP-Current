@@ -366,6 +366,12 @@ test('staff routes: planting needs garden.plant, approval garden.approve by some
   const boss = `wb${++n}@x.com`; await makeUser(t, { email: boss });
   const manager = await staffLogin(t, boss, { permissions: ['garden.whitelist', 'garden.view'] });
   assert.equal((await t.app.inject({ method: 'POST', url: '/api/admin/garden/whitelist', payload: wl, headers: { cookie: manager.cookie } })).statusCode, 200);
+  const found = (await t.app.inject({ method: 'GET', url: `/api/admin/garden/members/search?pool=members&q=${encodeURIComponent(u.email.slice(0, 7))}`, headers: { cookie: viewer.cookie } })).json();
+  assert.ok(found.length >= 1 && found.length <= 8);
+  const me = found.find((r) => r.userId === target);
+  assert.equal(me.email, u.email);
+  assert.equal(me.onWhitelist, true);
+  assert.deepEqual((await t.app.inject({ method: 'GET', url: '/api/admin/garden/members/search?q=a', headers: { cookie: viewer.cookie } })).json(), []); // too short to search
   const list = (await t.app.inject({ method: 'GET', url: '/api/admin/garden/whitelist?pool=members', headers: { cookie: viewer.cookie } })).json();
   assert.equal(list[0].userId, target);
   assert.equal((await t.app.inject({ method: 'DELETE', url: `/api/admin/garden/whitelist/members/${target}`, headers: { cookie: manager.cookie } })).statusCode, 200);

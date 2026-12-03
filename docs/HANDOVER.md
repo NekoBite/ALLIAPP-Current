@@ -180,7 +180,7 @@ All in the back office (versioned and audited; **Admin Logs** shows who changed 
 | Old AURA RUN auto-move, free membership days | Settings | What the old-account move does |
 | Garden on/off, each pool's switch, share, seed size, pool size, and who may stake | Garden → Garden settings | **Off** until you switch it on (section 6A). Money settings need the commission permission |
 | Buyback, team, the lock, the collect-all fee, the Garden referral commission | Garden → Garden settings | Buyback and team are recorded only; the fee is charged in ALLI; the commission has no levels yet |
-| Who is on a pool's whitelist | Garden → Whitelist | Only whitelisted members stake in a whitelist-only pool; removing someone leaves their trees |
+| Who is on a pool's whitelist | Garden → Whitelist | Search the member by email or username and pick them from the list (the same search is in "Give seeds to a member"). Only whitelisted members stake in a whitelist-only pool; removing someone leaves their trees |
 
 ## 8. Waiting on you
 
