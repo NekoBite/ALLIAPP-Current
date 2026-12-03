@@ -477,6 +477,7 @@ export async function gardenView(db, userId, { now = new Date() } = {}) {
     alliBalance: fromUnits(toUnits(u?.alli_balance ?? '0')),
     activeMember: member,
     collectAllFeeAlli: cfg.gardenCollectAllFeeAlli ?? '0',
+    referralVisible: cfg.gardenReferralVisible !== false,
     pools: view,
     groves,
     portfolio: {

@@ -31,3 +31,8 @@ test('Garden settings that make no sense are refused', () => {
   assert.throws(() => validateSettings({ ...base, gardenLockMonths: 0 }), /months/);
   assert.throws(() => validateSettings({ ...base, gardenCommission: { levels: [{ type: 'fixed', value: '101' }] } }), /seed price/);
 });
+
+test('the Garden referral program shows by default and the switch is kept', () => {
+  assert.equal(validateSettings(base).gardenReferralVisible, true);
+  assert.equal(validateSettings({ ...base, gardenReferralVisible: false }).gardenReferralVisible, false);
+});

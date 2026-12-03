@@ -94,6 +94,8 @@ export default async function meRoutes(app) {
       commissionNeedsMembership: config.requireActiveMembership,
       starValue: config.starValue,
       referralLink: u.username ? `${ctx.cfg.publicUrl}/r/${u.username}` : null,
+      // False hides the Garden referral program on every page of the app (back office: Garden).
+      gardenReferralVisible: config.gardenReferralVisible !== false,
       membershipPrice: config.membershipPrice,
       membershipDays: config.membershipDays,
       extraRuns: {

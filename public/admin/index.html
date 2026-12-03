@@ -1329,6 +1329,8 @@ async function pageGarden(el) {
       <p class="note" id="g-sum"></p>
       <div class="toggle" style="margin-top:12px"><div><b>Second approval for staff plantings</b><div class="note">A second staff member approves investors' and owner's plantings before they count.</div></div>
         <label class="switch"><input type="checkbox" id="g-appr" ${c.gardenPlantApproval ? 'checked' : ''} ${dOther}><span></span></label></div>
+      <div class="toggle" style="margin-top:12px"><div><b>Show the Garden referral program</b><div class="note">Off hides "Invite gardeners" and the Garden program from every page of the app. Staking and fruit are not affected.</div></div>
+        <label class="switch"><input type="checkbox" id="g-ref" ${c.gardenReferralVisible !== false ? 'checked' : ''} ${dOther}><span></span></label></div>
     </div>
     <div class="card levels" style="margin-top:14px"><h3>Garden referral commission</h3>
       <p class="note">Paid when someone buys USDT-tree seeds (in USDT), and on staff plantings if switched on below (in ALLI, percent levels only). Staking ALLI from the in-app balance pays none.</p>
@@ -1378,6 +1380,7 @@ async function pageGarden(el) {
       next.gardenEnabled = $('#g-on', el).checked;
       next.gardenLockMonths = Number($('#g-lock', el).value);
       next.gardenPlantApproval = $('#g-appr', el).checked;
+      next.gardenReferralVisible = $('#g-ref', el).checked;
     }
     await api('/admin/settings', { method: 'PUT', body: { note: $('#g-note', el).value || 'Garden settings', config: next } });
     toast('Garden settings saved.');

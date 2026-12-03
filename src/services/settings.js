@@ -111,6 +111,8 @@ export const SETTING_DEFAULTS = Object.freeze({
   gardenTeamPct: '6',
   gardenLockMonths: 3,
   gardenPlantApproval: true,
+  // Shows the Garden referral program in the app (the "Invite gardeners" banner, the program in the referral pages).
+  gardenReferralVisible: true,
   gardenCommission: { levels: [], requireActiveMembership: true, onStaffPlantings: false },
 });
 export const SHOE_TIERS = Object.freeze(['leather', 'silver', 'gold']);
@@ -373,6 +375,7 @@ function validateGarden(w, out) {
   }
   out.gardenLockMonths = w.gardenLockMonths;
   out.gardenPlantApproval = w.gardenPlantApproval !== false;
+  out.gardenReferralVisible = w.gardenReferralVisible !== false;
 
   const gc = w.gardenCommission ?? {};
   if (!Array.isArray(gc.levels)) throw new ValidationError('Garden commission levels must be a list');

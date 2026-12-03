@@ -472,6 +472,7 @@ Edited in the back office; versioned and audited (ADM-5). Source: `src/services/
 | `gardenBuybackPct` | 20 | % of every sale recorded as buyback (reported in the back office). Needs `commission.edit` |
 | `gardenTeamPct` | 6 | % of every sale recorded for the team (app development and marketing). Needs `commission.edit` |
 | `gardenLockMonths` | 3 | How long new stakes are locked before ALLI can be taken out |
+| `gardenReferralVisible` | on | Shows the Garden referral program in the app ("Invite gardeners" banner, Garden in the referral pages). Off hides it everywhere; staking is unaffected. Needs `settings.edit` |
 | `gardenPlantApproval` | on | A second staff member approves staff plantings (investors' and owner's pools) |
 | `gardenCommission` | no levels | Garden referral commission on USDT-tree seeds (USDT) and, if set, staff plantings (ALLI, percent levels only): levels, who qualifies. Needs `commission.edit` |
 | `withdrawalsEnabled`, `minWithdrawal`, `withdrawalFee`, `dailyWithdrawalLimit`, `autoApproveBelow` | off, 10, 0, 1000, 0 | USDT withdrawals |
