@@ -140,7 +140,7 @@ rules are in the spec, section 4.12.
 | 1 | Apple | Your OTC stakers: members on the pool's **whitelist** | 1.00 USDT (4 %) |
 | 2 | Orange | The public, but only ALLI RUN members (an active membership) | 1.00 USDT (4 %) |
 | 3 | Mango | Investors: given by staff | 1.00 USDT (4 %) |
-| 4 | Pineapple | The owner: given by staff. Shown as a **dividend report**, not a tree | 3.00 USDT (12 %) |
+| 4 | Diamond | The owner: given by staff. Shown as a **dividend report** by default; Garden settings can show it as the **Diamond tree** (plant it, collect diamonds) for demos | 3.00 USDT (12 %) |
 | 5 | Cherry | Anyone, paying USDT. **Off** until you give it a share | 0 |
 
 The rest of a sale: referral commission (up to 12.50), **buyback** 5.00 and **team** 1.50. Buyback and team are only

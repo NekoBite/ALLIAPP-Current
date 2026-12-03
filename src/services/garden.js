@@ -478,6 +478,7 @@ export async function gardenView(db, userId, { now = new Date() } = {}) {
     activeMember: member,
     collectAllFeeAlli: cfg.gardenCollectAllFeeAlli ?? '0',
     referralVisible: cfg.gardenReferralVisible !== false,
+    ownerView: cfg.gardenOwnerView === 'tree' ? 'tree' : 'report',
     pools: view,
     groves,
     portfolio: {

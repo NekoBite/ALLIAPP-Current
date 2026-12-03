@@ -400,6 +400,24 @@ test('the owner\'s pool is a plain dividend: paid to the wallet, no fruit to pic
   await assertBooksBalance();
 });
 
+test('shown as the Diamond tree, the owner\'s pool has diamonds to collect, and the money is paid the same', async () => {
+  await settings({ gardenOwnerView: 'tree' });
+  assert.equal((await gardenView(t.db, await user())).ownerView, 'tree');
+  const owner = await user({ balance: '0' });
+  const p = await plantForMember(t.ctx, { id: staffA }, { pool: 'owner', userId: owner, seeds: 1000, otcRef: 'OWN2', reason: 'owner demo' });
+  await approvePlant(t.ctx, { id: staffB }, p.id);
+  await sale(await user()); await sale(await user());
+  assert.equal(await usdt(owner), toUnits('6'), 'paid straight to the wallet, as in report mode');
+  assert.equal((await gardenView(t.db, owner)).groves[0].fruit, 2);
+  assert.equal(await count('notifications', `user_id = ${owner} AND kind = 'garden' AND title = 'Your fruit is ready'`), 1);
+  const picked = await pickUp(t.ctx, owner);
+  assert.ok(picked);
+  assert.equal(await usdt(owner), toUnits('6'), 'picking up moves no money');
+  await settings({ gardenOwnerView: 'report' });
+  assert.equal((await gardenView(t.db, owner)).ownerView, 'report');
+  await assertBooksBalance();
+});
+
 test('a tree given for an OTC deal returns the ALLI the admin set, not what its seeds are worth', async () => {
   const otc = await user({ balance: '0' });
   const p = await plantForMember(t.ctx, { id: staffA }, { pool: 'members', userId: otc, seeds: 3, alliAmount: '2500000', otcRef: 'OTC-A', reason: 'deal at a discount' });

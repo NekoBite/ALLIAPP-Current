@@ -19,7 +19,7 @@ already built). The next free migration is **031**._
 
 - **30 Nov to 2 Dec: the Garden and the back-office regroup** (#91 to #95; alli-app #78 to #81).
   - **Garden:** ALLI staking in **five pools** (OTC stakers / Apple, ALLI RUN members / Orange, investors / Mango, owner /
-    Pineapple, USDT tree / Cherry). Every sale pays each pool a % of its price straight into stakers' wallets in the
+    Diamond, USDT tree / Cherry). Every sale pays each pool a % of its price straight into stakers' wallets in the
     sale's transaction (`gardenPool.payStakers`, called from `purchase.js`). Whitelists (029), staff give trees with a
     second approval and an admin-set ALLI amount, unstake after a 3-month lock, collect all fruit for an ALLI fee (030),
     an owner dividend report, the morning dew. Spec section 4.12; design `docs/garden-design.md` section 0.

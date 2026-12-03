@@ -387,7 +387,7 @@ Design and reasoning: [`garden-design.md`](garden-design.md) (section 0 is what 
 `docs/garden-staking-design.md`. The Garden ships **off** (`gardenEnabled`, GAR-14).
 
 - **GAR-1** There are **five pools**, each shown as a tree: **pool 1 OTC stakers** (Apple), **pool 2 ALLI RUN members**
-  (Orange), **investors** (Mango), **owner** (Pineapple) and the **USDT tree** (Cherry). A **tree** is one seed of the
+  (Orange), **investors** (Mango), **owner** (Diamond) and the **USDT tree** (Cherry). A **tree** is one seed of the
   pool: **1,000,000 ALLI** (the USDT tree: 100 USDT). A pool holds `capSeeds` trees (1,000, so 1,000,000,000 ALLI). All of
   it is the `gardenPools` setting, per pool.
 - **GAR-2** **Every sale pays the pools by percentage of its price** (a membership or extra runs). Each pool gets
@@ -473,6 +473,7 @@ Edited in the back office; versioned and audited (ADM-5). Source: `src/services/
 | `gardenTeamPct` | 6 | % of every sale recorded for the team (app development and marketing). Needs `commission.edit` |
 | `gardenLockMonths` | 3 | How long new stakes are locked before ALLI can be taken out |
 | `gardenReferralVisible` | on | Shows the Garden referral program in the app ("Invite gardeners" banner, Garden in the referral pages). Off hides it everywhere; staking is unaffected. Needs `settings.edit` |
+| `gardenOwnerView` | report | How the app shows the owner's pool: `report` (dividend dashboard only) or `tree` (the Diamond tree: plant it, collect diamonds, for demos). Money is paid the same either way. Needs `settings.edit` |
 | `gardenPlantApproval` | on | A second staff member approves staff plantings (investors' and owner's pools) |
 | `gardenCommission` | no levels | Garden referral commission on USDT-tree seeds (USDT) and, if set, staff plantings (ALLI, percent levels only): levels, who qualifies. Needs `commission.edit` |
 | `withdrawalsEnabled`, `minWithdrawal`, `withdrawalFee`, `dailyWithdrawalLimit`, `autoApproveBelow` | off, 10, 0, 1000, 0 | USDT withdrawals |
