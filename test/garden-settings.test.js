@@ -32,6 +32,12 @@ test('Garden settings that make no sense are refused', () => {
   assert.throws(() => validateSettings({ ...base, gardenCommission: { levels: [{ type: 'fixed', value: '101' }] } }), /seed price/);
 });
 
+test('the owners pool is a dividend report by default and can be shown as the Diamond tree', () => {
+  assert.equal(validateSettings(base).gardenOwnerView, 'report');
+  assert.equal(validateSettings({ ...base, gardenOwnerView: 'tree' }).gardenOwnerView, 'tree');
+  assert.equal(validateSettings({ ...base, gardenOwnerView: 'nonsense' }).gardenOwnerView, 'report');
+});
+
 test('the Garden referral program shows by default and the switch is kept', () => {
   assert.equal(validateSettings(base).gardenReferralVisible, true);
   assert.equal(validateSettings({ ...base, gardenReferralVisible: false }).gardenReferralVisible, false);

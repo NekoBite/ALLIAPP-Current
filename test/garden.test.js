@@ -366,6 +366,12 @@ test('staff routes: planting needs garden.plant, approval garden.approve by some
   const boss = `wb${++n}@x.com`; await makeUser(t, { email: boss });
   const manager = await staffLogin(t, boss, { permissions: ['garden.whitelist', 'garden.view'] });
   assert.equal((await t.app.inject({ method: 'POST', url: '/api/admin/garden/whitelist', payload: wl, headers: { cookie: manager.cookie } })).statusCode, 200);
+  const found = (await t.app.inject({ method: 'GET', url: `/api/admin/garden/members/search?pool=members&q=${encodeURIComponent(u.email.slice(0, 7))}`, headers: { cookie: viewer.cookie } })).json();
+  assert.ok(found.length >= 1 && found.length <= 8);
+  const me = found.find((r) => r.userId === target);
+  assert.equal(me.email, u.email);
+  assert.equal(me.onWhitelist, true);
+  assert.deepEqual((await t.app.inject({ method: 'GET', url: '/api/admin/garden/members/search?q=a', headers: { cookie: viewer.cookie } })).json(), []); // too short to search
   const list = (await t.app.inject({ method: 'GET', url: '/api/admin/garden/whitelist?pool=members', headers: { cookie: viewer.cookie } })).json();
   assert.equal(list[0].userId, target);
   assert.equal((await t.app.inject({ method: 'DELETE', url: `/api/admin/garden/whitelist/members/${target}`, headers: { cookie: manager.cookie } })).statusCode, 200);
@@ -391,6 +397,24 @@ test('the owner\'s pool is a plain dividend: paid to the wallet, no fruit to pic
   const { cookie } = await login(t, email);
   const res = await t.app.inject({ method: 'GET', url: '/api/me/garden/dividends?pool=owner', headers: { cookie } });
   assert.equal(res.json().totals.allTime, '6');
+  await assertBooksBalance();
+});
+
+test('shown as the Diamond tree, the owner\'s pool has diamonds to collect, and the money is paid the same', async () => {
+  await settings({ gardenOwnerView: 'tree' });
+  assert.equal((await gardenView(t.db, await user())).ownerView, 'tree');
+  const owner = await user({ balance: '0' });
+  const p = await plantForMember(t.ctx, { id: staffA }, { pool: 'owner', userId: owner, seeds: 1000, otcRef: 'OWN2', reason: 'owner demo' });
+  await approvePlant(t.ctx, { id: staffB }, p.id);
+  await sale(await user()); await sale(await user());
+  assert.equal(await usdt(owner), toUnits('6'), 'paid straight to the wallet, as in report mode');
+  assert.equal((await gardenView(t.db, owner)).groves[0].fruit, 2);
+  assert.equal(await count('notifications', `user_id = ${owner} AND kind = 'garden' AND title = 'Your fruit is ready'`), 1);
+  const picked = await pickUp(t.ctx, owner);
+  assert.ok(picked);
+  assert.equal(await usdt(owner), toUnits('6'), 'picking up moves no money');
+  await settings({ gardenOwnerView: 'report' });
+  assert.equal((await gardenView(t.db, owner)).ownerView, 'report');
   await assertBooksBalance();
 });
 

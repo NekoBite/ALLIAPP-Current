@@ -140,7 +140,7 @@ rules are in the spec, section 4.12.
 | 1 | Apple | Your OTC stakers: members on the pool's **whitelist** | 1.00 USDT (4 %) |
 | 2 | Orange | The public, but only ALLI RUN members (an active membership) | 1.00 USDT (4 %) |
 | 3 | Mango | Investors: given by staff | 1.00 USDT (4 %) |
-| 4 | Pineapple | The owner: given by staff. Shown as a **dividend report**, not a tree | 3.00 USDT (12 %) |
+| 4 | Diamond | The owner: given by staff. Shown as a **dividend report** by default; Garden settings can show it as the **Diamond tree** (plant it, collect diamonds) for demos | 3.00 USDT (12 %) |
 | 5 | Cherry | Anyone, paying USDT. **Off** until you give it a share | 0 |
 
 The rest of a sale: referral commission (up to 12.50), **buyback** 5.00 and **team** 1.50. Buyback and team are only
@@ -180,7 +180,7 @@ All in the back office (versioned and audited; **Admin Logs** shows who changed 
 | Old AURA RUN auto-move, free membership days | Settings | What the old-account move does |
 | Garden on/off, each pool's switch, share, seed size, pool size, and who may stake | Garden → Garden settings | **Off** until you switch it on (section 6A). Money settings need the commission permission |
 | Buyback, team, the lock, the collect-all fee, the Garden referral commission | Garden → Garden settings | Buyback and team are recorded only; the fee is charged in ALLI; the commission has no levels yet |
-| Who is on a pool's whitelist | Garden → Whitelist | Only whitelisted members stake in a whitelist-only pool; removing someone leaves their trees |
+| Who is on a pool's whitelist | Garden → Whitelist | Search the member by email or username and pick them from the list (the same search is in "Give seeds to a member"). Only whitelisted members stake in a whitelist-only pool; removing someone leaves their trees |
 
 ## 8. Waiting on you
 

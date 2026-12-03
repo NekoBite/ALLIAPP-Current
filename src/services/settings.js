@@ -113,6 +113,9 @@ export const SETTING_DEFAULTS = Object.freeze({
   gardenPlantApproval: true,
   // Shows the Garden referral program in the app (the "Invite gardeners" banner, the program in the referral pages).
   gardenReferralVisible: true,
+  // How the app shows the owner's pool: 'report' = a dividend dashboard only (no tree, no fruit); 'tree' = the Diamond tree, which
+  // can be planted and its diamonds collected like any tree (for the owner to demo). Money is paid the same either way.
+  gardenOwnerView: 'report',
   gardenCommission: { levels: [], requireActiveMembership: true, onStaffPlantings: false },
 });
 export const SHOE_TIERS = Object.freeze(['leather', 'silver', 'gold']);
@@ -321,7 +324,7 @@ export function validateSettings(cfg) {
 
 export const GARDEN_POOLS = Object.freeze(['members', 'public', 'investors', 'owner', 'usdt']);
 export const GARDEN_POOL_NAMES = Object.freeze({
-  members: 'OTC stakers (Apple)', public: 'ALLI RUN members (Orange)', investors: 'Investors (Mango)', owner: 'Owner (Pineapple)', usdt: 'USDT tree (Cherry)',
+  members: 'OTC stakers (Apple)', public: 'ALLI RUN members (Orange)', investors: 'Investors (Mango)', owner: 'Owner (Diamond)', usdt: 'USDT tree (Cherry)',
 });
 
 /**
@@ -376,6 +379,7 @@ function validateGarden(w, out) {
   out.gardenLockMonths = w.gardenLockMonths;
   out.gardenPlantApproval = w.gardenPlantApproval !== false;
   out.gardenReferralVisible = w.gardenReferralVisible !== false;
+  out.gardenOwnerView = w.gardenOwnerView === 'tree' ? 'tree' : 'report';
 
   const gc = w.gardenCommission ?? {};
   if (!Array.isArray(gc.levels)) throw new ValidationError('Garden commission levels must be a list');

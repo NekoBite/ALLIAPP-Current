@@ -27,6 +27,14 @@
   button.primary { background: var(--accent); border-color: var(--accent); color: #04120a; font-weight: 600; }
   button.primary:hover { background: var(--accent-hot); }
   button.danger { color: var(--red); }
+  .mp { position: relative; width: 100%; min-width: 260px; }
+  .mp input { width: 100%; }
+  .mp-list { position: absolute; z-index: 20; left: 0; right: 0; top: 100%; margin-top: 4px; background: var(--panel); border: 1px solid var(--line); border-radius: 8px; overflow: hidden; box-shadow: 0 8px 24px rgba(0,0,0,.4); }
+  .mp-list button { display: block; width: 100%; text-align: left; border: 0; border-radius: 0; background: none; padding: 8px 10px; border-bottom: 1px solid var(--line); }
+  .mp-list button:hover, .mp-list button:focus { background: var(--panel-2); }
+  .mp-list .note { padding: 8px 10px; }
+  .mp-chosen { display: flex; align-items: center; gap: 8px; border: 1px solid var(--accent); background: var(--accent-soft); border-radius: 8px; padding: 6px 10px; }
+  .mp-chosen > div { flex: 1; min-width: 0; overflow-wrap: anywhere; }
   button.link { background: none; border: 0; padding: 0; color: var(--accent-hot); }
   button.big { font-size: 15px; font-weight: 700; padding: 11px 20px; border-radius: 10px; white-space: nowrap; }
   button.amber { background: var(--amber); border-color: var(--amber); color: #1a1200; font-weight: 600; }
@@ -187,6 +195,39 @@ function toast(msg, isErr = false) {
 const fail = (err) => toast(err.message || String(err), true);
 
 /** Small modal form. fields: [{ name, label, type, placeholder, value, options }] → resolves values or null. */
+/**
+ * A member search box for staff: type 2+ letters of an email or username, pick the member from the list, and the pick is
+ * shown (so the wrong person cannot be added by a typo). `get()` is the picked member id, or null. With `pool`, members
+ * already on that pool's whitelist say so. `host` is an empty element; `onChange` hears every pick or clear.
+ */
+function memberPicker(host, { pool = null, onChange = () => {} } = {}) {
+  let picked = null; let timer = null; let seq = 0;
+  host.classList.add('mp');
+  host.innerHTML = '<input type="search" autocomplete="off" placeholder="Search by email or username (2+ letters)"><div class="mp-list" hidden></div><div class="mp-chosen" hidden></div>';
+  const input = $('input', host); const list = $('.mp-list', host); const chosen = $('.mp-chosen', host);
+  const set = (m) => {
+    picked = m;
+    chosen.hidden = !m; input.hidden = !!m; list.hidden = true;
+    chosen.innerHTML = m ? `<div><b>${esc(m.username || m.email)}</b><div class="note mono">${esc(m.email)} · id ${m.userId}</div></div><button type="button" class="link">Change</button>` : '';
+    if (m) $('button', chosen).onclick = () => { set(null); input.focus(); };
+    onChange(m);
+  };
+  const search = async () => {
+    const q = input.value.trim(); const mine = ++seq;
+    if (q.replace(/^@/, '').length < 2) { list.hidden = true; return; }
+    let rows;
+    try { rows = await api(`/admin/garden/members/search?q=${encodeURIComponent(q)}${pool ? `&pool=${encodeURIComponent(pool())}` : ''}`); } catch (e) { return fail(e); }
+    if (mine !== seq) return;
+    list.hidden = false;
+    list.innerHTML = rows.length ? rows.map((m, i) => `<button type="button" data-i="${i}"><b>${esc(m.username || '(no username)')}</b> <span class="note mono">${esc(m.email)}</span>
+      ${m.onWhitelist ? ' <span class="note">· already on this whitelist</span>' : ''}${m.suspended ? ' <span class="note" style="color:var(--red)">· suspended</span>' : ''}</button>`).join('') : '<div class="note">No member matches</div>';
+    list.querySelectorAll('button').forEach((b) => b.onclick = () => set(rows[Number(b.dataset.i)]));
+  };
+  input.oninput = () => { clearTimeout(timer); timer = setTimeout(search, 250); };
+  input.onkeydown = (e) => { if (e.key === 'Enter') e.preventDefault(); };
+  return { get: () => (picked ? picked.userId : null), picked: () => picked, clear: () => set(null) };
+}
+
 function modal({ title, text = '', fields = [], confirm = 'Confirm', danger = false, wide = false }) {
   return new Promise((resolve) => {
     const ov = $('#overlay');
@@ -194,6 +235,7 @@ function modal({ title, text = '', fields = [], confirm = 'Confirm', danger = fa
       <h3>${esc(title)}</h3>${text ? `<p class="note" style="font-size:13px">${text}</p>` : ''}
       ${fields.map((f) => `<label class="field" style="margin-top:10px">${esc(f.label)}
         ${f.type === 'textarea' ? `<textarea name="${f.name}" rows="3" placeholder="${esc(f.placeholder || '')}">${esc(f.value || '')}</textarea>`
+          : f.type === 'member' ? `<span data-member-field="${f.name}"></span>`
           : f.type === 'select' ? `<select name="${f.name}">${f.options.map((o) => `<option value="${esc(o[0])}">${esc(o[1])}</option>`).join('')}</select>`
           : f.type === 'checkbox' ? `<span class="row" style="color:var(--text);font-size:13px"><input type="checkbox" name="${f.name}" ${f.value ? 'checked' : ''} ${f.disabled ? 'disabled' : ''}>${esc(f.hint || '')}</span>`
           : `<input name="${f.name}" type="${f.type || 'text'}" placeholder="${esc(f.placeholder || '')}" value="${esc(f.value || '')}">`}
@@ -203,7 +245,17 @@ function modal({ title, text = '', fields = [], confirm = 'Confirm', danger = fa
     const close = (v) => { ov.innerHTML = ''; resolve(v); };
     $('.modal-bg', ov).onclick = () => close(null);
     $('[data-x]', ov).onclick = () => close(null);
-    $('.modal', ov).onsubmit = (e) => { e.preventDefault(); close(Object.fromEntries(new FormData(e.target))); };
+    const pickers = {};
+    fields.filter((f) => f.type === 'member').forEach((f) => { pickers[f.name] = memberPicker($(`[data-member-field="${f.name}"]`, ov)); });
+    $('.modal', ov).onsubmit = (e) => {
+      e.preventDefault();
+      const out = Object.fromEntries(new FormData(e.target));
+      for (const [name, p] of Object.entries(pickers)) {
+        if (!p.get()) { toast('Search for the member and pick them from the list', true); return; }
+        out[name] = p.get();
+      }
+      close(out);
+    };
     const first = $('input, textarea, select', ov); if (first) first.focus();
   });
 }
@@ -1195,7 +1247,8 @@ async function pageGardenWhitelist(el) {
   el.innerHTML = header('Garden whitelist', 'Who may stake in a pool set to whitelist only (pool 1 at launch)') + `
     <div class="card"><p class="note">Only these members can stake in the pool themselves. Taking someone off leaves the seeds they hold. Staff can give trees to anyone, whitelisted or not (Garden trees).</p>
       <div class="row"><select id="gt-wl-pool">${Object.entries(GARDEN_POOL_LABEL).map(([k, l]) => `<option value="${k}">${esc(l)}</option>`).join('')}</select>
-        ${can('garden.whitelist') ? '<input id="gt-wl-member" placeholder="member email or username" style="min-width:240px"><input id="gt-wl-note" placeholder="note (optional)"><button class="primary" id="gt-wl-add">Add</button>' : ''}</div>
+        </div>
+      ${can('garden.whitelist') ? '<div class="row" style="margin-top:10px;align-items:flex-start"><div id="gt-wl-member" style="flex:1;min-width:260px"></div><input id="gt-wl-note" placeholder="note (optional)"><button class="primary" id="gt-wl-add" disabled>Add to whitelist</button></div>' : ''}
       <div id="gt-wl-list" style="margin-top:10px"></div></div>`;
   const whitelist = async () => {
     const pool = $('#gt-wl-pool', el).value;
@@ -1213,15 +1266,18 @@ async function pageGardenWhitelist(el) {
   };
   $('#gt-wl-pool', el).onchange = () => whitelist().catch(fail);
   const add = $('#gt-wl-add', el);
-  if (add) add.onclick = () => api('/admin/garden/whitelist', { method: 'POST', body: { pool: $('#gt-wl-pool', el).value, member: $('#gt-wl-member', el).value.trim(), note: $('#gt-wl-note', el).value.trim() || null } })
-    .then(() => { toast('Added to the whitelist'); $('#gt-wl-member', el).value = ''; $('#gt-wl-note', el).value = ''; whitelist(); }).catch(fail);
+  if (add) {
+    const picker = memberPicker($('#gt-wl-member', el), { pool: () => $('#gt-wl-pool', el).value, onChange: (m) => { add.disabled = !m; } });
+    add.onclick = () => api('/admin/garden/whitelist', { method: 'POST', body: { pool: $('#gt-wl-pool', el).value, userId: picker.get(), note: $('#gt-wl-note', el).value.trim() || null } })
+      .then(() => { toast('Added to the whitelist'); picker.clear(); $('#gt-wl-note', el).value = ''; whitelist(); }).catch(fail);
+  }
   await whitelist();
 }
 
 // ============================== Garden trees and pools ==============================
 // The five staking pools: how full each is, what was paid to stakers and kept, buyback and team totals, a dry run of a
 // sale, every stake, and the staff plantings waiting for a second staff member. Settings are on the Garden page.
-const GARDEN_POOL_LABEL = { members: 'Pool 1 OTC stakers · Apple', public: 'Pool 2 ALLI RUN members · Orange', investors: 'Investors · Mango', owner: 'Owner · Pineapple', usdt: 'USDT tree · Cherry' };
+const GARDEN_POOL_LABEL = { members: 'Pool 1 OTC stakers · Apple', public: 'Pool 2 ALLI RUN members · Orange', investors: 'Investors · Mango', owner: 'Owner · Diamond', usdt: 'USDT tree · Cherry' };
 async function pageGardenTrees(el) {
   const f = { status: '', tree: '', q: '', page: 1 };
   el.innerHTML = header('Garden trees', 'The five staking pools, every stake, and trees given by staff waiting for approval', can('garden.plant') ? '<button class="primary" id="gt-plant">Give seeds to a member</button>' : '') + `
@@ -1279,7 +1335,7 @@ async function pageGardenTrees(el) {
   const plant = $('#gt-plant', el);
   if (plant) plant.onclick = async () => {
     const v = await modal({ title: 'Give seeds to a member', text: 'A manual stake in any pool, for ALLI bought OTC or as a gift: nothing is taken from the member\'s balance, and they need not be on the whitelist. Each seed is the pool\'s seed size (1,000,000 ALLI at the start; a USDT-tree seed holds the ALLI its USDT price buys today). A second staff member approves before the seeds count.',
-      fields: [{ name: 'pool', label: 'Pool', type: 'select', options: Object.entries(GARDEN_POOL_LABEL) }, { name: 'member', label: 'Member (email or username)' },
+      fields: [{ name: 'pool', label: 'Pool', type: 'select', options: Object.entries(GARDEN_POOL_LABEL) }, { name: 'userId', label: 'Member (search by email or username)', type: 'member' },
         { name: 'seeds', label: 'Trees (seeds)', type: 'number' }, { name: 'alliAmount', label: 'ALLI they get back when they unstake (blank = 1,000,000 per tree)', placeholder: 'e.g. 5000000' },
         { name: 'otcRef', label: 'OTC reference (deal or payment reference)' },
         { name: 'lockUntil', label: 'Lock end date (blank = the default lock from approval)', type: 'date' }, { name: 'reason', label: 'Reason (staff only)', type: 'textarea' }, { name: 'note', label: 'Note the member sees (optional)' }], confirm: 'Submit for approval' });
@@ -1331,6 +1387,10 @@ async function pageGarden(el) {
         <label class="switch"><input type="checkbox" id="g-appr" ${c.gardenPlantApproval ? 'checked' : ''} ${dOther}><span></span></label></div>
       <div class="toggle" style="margin-top:12px"><div><b>Show the Garden referral program</b><div class="note">Off hides "Invite gardeners" and the Garden program from every page of the app. Staking and fruit are not affected.</div></div>
         <label class="switch"><input type="checkbox" id="g-ref" ${c.gardenReferralVisible !== false ? 'checked' : ''} ${dOther}><span></span></label></div>
+      <label class="field" style="margin-top:12px;max-width:420px">Owner's pool in the app<select id="g-ownerview" ${dOther}>
+        <option value="report" ${c.gardenOwnerView !== 'tree' ? 'selected' : ''}>Dividend report only</option>
+        <option value="tree" ${c.gardenOwnerView === 'tree' ? 'selected' : ''}>Diamond tree (plant it and collect diamonds, for demos)</option></select></label>
+      <p class="note">Money is paid the same either way. With the Diamond tree the owner sees a tree and collects diamonds; switch back to the report when the demo is over (diamonds not yet collected stay collectable).</p>
     </div>
     <div class="card levels" style="margin-top:14px"><h3>Garden referral commission</h3>
       <p class="note">Paid when someone buys USDT-tree seeds (in USDT), and on staff plantings if switched on below (in ALLI, percent levels only). Staking ALLI from the in-app balance pays none.</p>
@@ -1381,6 +1441,7 @@ async function pageGarden(el) {
       next.gardenLockMonths = Number($('#g-lock', el).value);
       next.gardenPlantApproval = $('#g-appr', el).checked;
       next.gardenReferralVisible = $('#g-ref', el).checked;
+      next.gardenOwnerView = $('#g-ownerview', el).value;
     }
     await api('/admin/settings', { method: 'PUT', body: { note: $('#g-note', el).value || 'Garden settings', config: next } });
     toast('Garden settings saved.');

@@ -83,8 +83,9 @@ export async function payStakers(conn, { purchaseId, price, commissionPaid, cfg,
     const inflowId = Number(inf.insertId);
     if (paid > 0n) {
       const per = fromUnits(perSeed);
-      // The owner's pool is a dividend, reported on its own dashboard: no fruit, no pick-up, no "fruit is ready".
-      const fruit = !NO_FRUIT.includes(key);
+      // The owner's pool is a dividend, reported on its own dashboard: no fruit, no pick-up, no "fruit is ready" - unless
+      // the owner's pool is shown as the Diamond tree (gardenOwnerView 'tree'), which collects diamonds like any tree.
+      const fruit = !(NO_FRUIT.includes(key) && cfg.gardenOwnerView !== 'tree');
       if (fruit) {
         // A member with no fruit waiting anywhere hears about this sale; one with fruit already waiting has been told.
         await conn.query(
