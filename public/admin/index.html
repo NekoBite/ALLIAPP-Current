@@ -1480,6 +1480,7 @@ async function pageSettings(el) {
         <p class="note" id="s-dsp-info"></p></div>
       <div class="card"><div class="toggle"><div><h3 style="margin:0">Old AURA RUN accounts: members move their own</h3><p class="note">A member whose new email is an old AURA RUN account's email moves it over themselves, at once (the sign-in code proved the email). Off: staff review every one on <a href="#/legacy">Old accounts</a>.</p></div>${sw('s-lauto', c.legacyAutoClaim)}</div></div>
       <div class="card"><div class="toggle"><div><h3 style="margin:0">…also when the old panel did not mark it Verified</h3><p class="note">The sign-in code proves the member owns the email either way. Off: those wait for staff.</p></div>${sw('s-lunver', c.legacyAutoClaimUnverified !== false)}</div></div>
+      <div class="card"><div class="toggle"><div><h3 style="margin:0">Show members their old AURA RUN team</h3><p class="note">In the team tree, a member can tick "Show my old AURA RUN team" to see the people from their old team who are not on ALLI APP yet (hidden until they tick it, every time). Off: it is never sent to the app and the tick disappears. The team size and commission never count them.</p></div>${sw('s-oldteam', c.oldTeamVisible !== false)}</div></div>
       <div class="card"><h3 style="margin:0">Migration campaign: free membership for old Silver and Gold accounts</h3><p class="note">Days of free membership an old AURA RUN Silver or Gold account gets when it is moved: from that moment (the member's own same-email move, or staff approving it), added to any membership already running. No money moves and no commission is paid. 0 = off.</p>
         <label class="field">Days<input id="s-lfree" type="number" min="0" max="365" value="${c.legacyFreeMembershipDays ?? 30}" ${editable ? '' : 'disabled'}></label></div>
       <div class="card"><div class="toggle"><div><h3 style="margin:0">Withdrawals</h3><p class="note">When off, members cannot request withdrawals. Already-approved ones still go out.</p></div>${sw('s-wd', c.withdrawalsEnabled)}</div>
@@ -1523,7 +1524,7 @@ async function pageSettings(el) {
     dailyWithdrawalLimit: $('#s-limit', el).value.trim(), autoApproveBelow: $('#s-auto', el).value.trim(),
     maxRunCycleAdjustment: Number($('#s-maxrc', el).value), webTestRun: $('#s-testrun', el).checked,
     maxStarAdjustment: Number($('#s-maxstar', el).value),
-    defaultSponsor: $('#s-dsp', el).value.trim(), legacyAutoClaim: $('#s-lauto', el).checked, legacyAutoClaimUnverified: $('#s-lunver', el).checked,
+    defaultSponsor: $('#s-dsp', el).value.trim(), legacyAutoClaim: $('#s-lauto', el).checked, legacyAutoClaimUnverified: $('#s-lunver', el).checked, oldTeamVisible: $('#s-oldteam', el).checked,
     legacyFreeMembershipDays: Number($('#s-lfree', el).value),
   } } }).then(() => { toast('Settings saved'); pageSettings(el); }).catch(fail);
   if (can('members.view')) {

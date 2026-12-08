@@ -478,6 +478,12 @@ test('the downline shows the old AURA RUN team not here yet, with a status, once
   assert.ok(d.oldTeam.every((m) => /^o\d+$/.test(m.key) && m.active === false));
   assert.ok(!JSON.stringify(d).includes('team.'), 'no full email in the answer');
   assert.equal(d.members.length, 1, 'stand-ins are not counted as team members');
+
+  // Staff can switch the old team off: it is then never sent.
+  await patch({ oldTeamVisible: false });
+  assert.deepEqual((await downline()).oldTeam, []);
+  await patch({ oldTeamVisible: true });
+  assert.ok((await downline()).oldTeam.length > 0);
 });
 
 test('migration campaign: an old Silver or Gold account gets free membership from the moment it is moved; Leather does not', async () => {

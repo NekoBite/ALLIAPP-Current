@@ -223,9 +223,9 @@ export default async function meRoutes(app) {
         parent: sponsorId === req.user.id ? null : keyOf.get(sponsorId) ?? null,
         ...m,
       })),
-      // Their old AURA RUN team not here yet (stand-ins, with a status), once their old account was moved. Old
-      // clients ignore it; commission and team size count `members` only.
-      oldTeam: await oldTeam(ctx.db, req.user.id, new Map(members.map((m) => [Number(m.id), keyOf.get(m.id)])), depth),
+      // Their old AURA RUN team not here yet (stand-ins, with a status), once their old account was moved (empty when
+      // staff switched the old team off in Settings). Old clients ignore it; commission and team size count `members` only.
+      oldTeam: config.oldTeamVisible === false ? [] : await oldTeam(ctx.db, req.user.id, new Map(members.map((m) => [Number(m.id), keyOf.get(m.id)])), depth),
     };
   });
 

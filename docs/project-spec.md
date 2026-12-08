@@ -482,6 +482,7 @@ Edited in the back office; versioned and audited (ADM-5). Source: `src/services/
 | `freeTierWithdrawals` | on | Whether non-members may withdraw credit they did not deposit |
 | `hotWalletAlertBnb` | 0.02 | Low-gas alert |
 | `legacyAutoClaim`, `legacyAutoClaimUnverified`, `legacyFreeMembershipDays` | on, on, 30 | Old-account move |
+| `oldTeamVisible` | on | Whether the app may show a member their old AURA RUN team (hidden until the member ticks "Show my old AURA RUN team"); off: never sent |
 | `webTestRun` | on | Free test run button on `/classic` |
 | `maxRunCycleAdjustment`, `maxStarAdjustment` | 300, 100 | Largest single staff adjustment |
 
