@@ -501,7 +501,7 @@ export default async function adminRoutes(app) {
     const [rows] = await db.query(
       `SELECT w.id, w.user_id, w.currency, w.to_address, w.amount, w.fee, w.net_amount, w.status, w.reason, w.tx_hash, w.error,
               w.created_at, w.reviewed_at, w.sent_at, u.email, u.username, b.available AS balance_now, u.alli_balance AS alli_now,
-              (SELECT COUNT(*) FROM purchases pu WHERE pu.user_id = w.user_id AND pu.kind = 'membership') AS memberships_bought,
+              (SELECT COUNT(*) FROM purchases pu WHERE pu.user_id = w.user_id AND pu.kind = 'membership') AS memberships_bought, u.membership_expires_at,
               r.email AS reviewed_by,
               (SELECT COALESCE(SUM(amount),0) FROM deposits d WHERE d.user_id = w.user_id) AS total_deposited,
               (SELECT COALESCE(SUM(amount),0) FROM commissions c WHERE c.beneficiary_id = w.user_id) AS total_commissions

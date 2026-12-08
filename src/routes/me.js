@@ -117,7 +117,7 @@ export default async function meRoutes(app) {
         alli: { min: config.minTransferAlli, dailyLimit: config.dailyTransferAlli },
       },
       // ALLI held in ALLI APP, withdrawn as the ALLI token. `allowed`: false while the free-tier rule keeps all of this
-      // member's ALLI in ALLI APP (they have never bought a membership and deposited no ALLI). `ownLimit`: under that
+      // member's ALLI in ALLI APP (they have no active membership and deposited no ALLI). `ownLimit`: under that
       // rule, the most they may withdraw now (the ALLI they deposited, less what they withdrew); null when no limit.
       alliWithdrawals: await (async () => {
         const left = await freeTierWithdrawable(ctx.db, u.id, config, 'ALLI');
@@ -223,9 +223,9 @@ export default async function meRoutes(app) {
         parent: sponsorId === req.user.id ? null : keyOf.get(sponsorId) ?? null,
         ...m,
       })),
-      // Their old AURA RUN team not here yet (stand-ins, with a status), once their old account was moved. Old
-      // clients ignore it; commission and team size count `members` only.
-      oldTeam: await oldTeam(ctx.db, req.user.id, new Map(members.map((m) => [Number(m.id), keyOf.get(m.id)])), depth),
+      // Their old AURA RUN team not here yet (stand-ins, with a status), once their old account was moved (empty when
+      // staff switched the old team off in Settings). Old clients ignore it; commission and team size count `members` only.
+      oldTeam: config.oldTeamVisible === false ? [] : await oldTeam(ctx.db, req.user.id, new Map(members.map((m) => [Number(m.id), keyOf.get(m.id)])), depth),
     };
   });
 

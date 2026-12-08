@@ -68,7 +68,7 @@ _Earlier notes (RPC and live deposits, 23 Nov) are under "Decisions already made
   month on move (`legacyFreeMembershipDays`), and old-team stand-ins in the member's downline (`oldTeam`).
 
 **Switches that limit free accounts:**
-- `freeTierWithdrawals`: off means a member who never bought a membership withdraws only USDT they deposited,
+- `freeTierWithdrawals`: off means a member with no active membership (never bought one, or let it run out) withdraws only USDT they deposited,
   and no ALLI.
 
 The README's "What works today" table and its sections are current. They were rewritten for the

@@ -182,7 +182,13 @@ test('free tier switch off: a member who never bought a membership withdraws onl
   // Once they buy a membership, no limit.
   await credit('30', 'deposit');
   await buyMembership(t.db, { userId: u });
-  await req('60');
+  await req('20');
+
+  // A membership that ran out is the free tier again, until they renew.
+  await t.db.query("UPDATE users SET membership_expires_at = UTC_TIMESTAMP() - INTERVAL 1 DAY WHERE id = ?", [u]);
+  await assert.rejects(req('10'), /Until you have an active membership you can withdraw only USDT you deposited yourself/);
+  await buyMembership(t.db, { userId: u });
+  await req('10');
   await settings({ freeTierWithdrawals: true });
 });
 

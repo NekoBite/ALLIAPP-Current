@@ -233,8 +233,8 @@ is tracked as GitHub issues in both repositories (`docs/GITHUB-ISSUES.md`).
 - **ALLI-1** A member's ALLI balance (`users.alli_balance`) is the sum of ALLI from swaps, ALLI deposited to the deposit
   address, legacy imports, withdrawals and reversals (`alli_entries`). Clients show one total, with "from stars" and
   "deposited" underneath.
-- **ALLI-2** With `freeTierWithdrawals` off, a member who never bought a membership may withdraw only ALLI they
-  deposited themselves; ALLI from stars stays until they are a member.
+- **ALLI-2** With `freeTierWithdrawals` off, a member with no active membership (never bought one, or let it run out)
+  may withdraw only ALLI they deposited themselves; ALLI from stars stays until they have an active membership.
 - **ALLI-3** There is **no direct staff adjustment of a member's ALLI balance**. Staff can adjust stars (STAR-1) and the
   USDT balance (ADM-3), and credit a missed deposit (DEP-4). See OPEN-3.
 
@@ -253,8 +253,8 @@ is tracked as GitHub issues in both repositories (`docs/GITHUB-ISSUES.md`).
   re-broadcasts that exact transaction after a crash, so no one is paid twice. It waits `PAYOUT_CONFIRMATIONS`, marks
   the withdrawal sent and e-mails a BscScan link. A reverted or un-minable transaction is refunded after a last receipt
   check. If the hot wallet is short of USDT or BNB the worker stops and reports it (`GET /api/admin/payout`).
-- **WDR-6** With `freeTierWithdrawals` off, a member who never bought a membership may withdraw only USDT they deposited
-  themselves, less what they withdrew and spent.
+- **WDR-6** With `freeTierWithdrawals` off, a member with no active membership (never bought one, or let it run out)
+  may withdraw only USDT they deposited themselves, less what they withdrew and spent.
 
 ### 4.6 Hot wallet, treasury and sweeping
 
@@ -482,6 +482,7 @@ Edited in the back office; versioned and audited (ADM-5). Source: `src/services/
 | `freeTierWithdrawals` | on | Whether non-members may withdraw credit they did not deposit |
 | `hotWalletAlertBnb` | 0.02 | Low-gas alert |
 | `legacyAutoClaim`, `legacyAutoClaimUnverified`, `legacyFreeMembershipDays` | on, on, 30 | Old-account move |
+| `oldTeamVisible` | on | Whether the app may show a member their old AURA RUN team (hidden until the member ticks "Show my old AURA RUN team"); off: never sent |
 | `webTestRun` | on | Free test run button on `/classic` |
 | `maxRunCycleAdjustment`, `maxStarAdjustment` | 300, 100 | Largest single staff adjustment |
 

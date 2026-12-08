@@ -11,8 +11,8 @@ import { notify } from './notify.js';
  * runs in one database transaction with both member rows locked, and every change leaves a history row
  * (`ledger_entries` for USDT, `alli_entries` for ALLI) next to the `transfers` row.
  *
- * The free-tier rule is the same one withdrawals use (`freeTierWithdrawable`): until a member has bought a
- * membership, they can transfer only the money they deposited themselves. Without it, free credit farmed on many
+ * The free-tier rule is the same one withdrawals use (`freeTierWithdrawable`): until a member has an active
+ * membership (never bought one, or let it run out), they can transfer only the money they deposited themselves. Without it, free credit farmed on many
  * accounts could be consolidated into one paying account and withdrawn.
  */
 
@@ -137,8 +137,8 @@ export async function sendTransfer(ctx, { userId, to, currency = 'USDT', amount,
       const what = currency === 'ALLI' ? 'ALLI you deposited yourself' : 'USDT you deposited yourself';
       throw new ValidationError(
         ownLeft > 0n
-          ? `Until you buy a membership you can transfer only ${what}: up to ${fromUnits(ownLeft)} ${currency} now.`
-          : `Until you buy a membership you can transfer only ${what}.`,
+          ? `Until you have an active membership you can transfer only ${what}: up to ${fromUnits(ownLeft)} ${currency} now.`
+          : `Until you have an active membership you can transfer only ${what}.`,
       );
     }
 
