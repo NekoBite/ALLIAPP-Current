@@ -117,7 +117,7 @@ export default async function meRoutes(app) {
         alli: { min: config.minTransferAlli, dailyLimit: config.dailyTransferAlli },
       },
       // ALLI held in ALLI APP, withdrawn as the ALLI token. `allowed`: false while the free-tier rule keeps all of this
-      // member's ALLI in ALLI APP (they have never bought a membership and deposited no ALLI). `ownLimit`: under that
+      // member's ALLI in ALLI APP (they have no active membership and deposited no ALLI). `ownLimit`: under that
       // rule, the most they may withdraw now (the ALLI they deposited, less what they withdrew); null when no limit.
       alliWithdrawals: await (async () => {
         const left = await freeTierWithdrawable(ctx.db, u.id, config, 'ALLI');

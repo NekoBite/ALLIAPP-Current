@@ -5,6 +5,7 @@ import { currentSettings, ValidationError } from './settings.js';
 import { post } from './ledger.js';
 import { audit } from './audit.js';
 import { notify } from './notify.js';
+import { isActiveMember } from './users.js';
 
 class Forbidden extends Error {
   constructor(m) { super(m); this.statusCode = 403; }
@@ -13,7 +14,8 @@ class Forbidden extends Error {
 const ZERO_ADDRESS = '0x0000000000000000000000000000000000000000';
 
 /**
- * Free tier: a member who has never bought a membership (a free month from the migration campaign does not count).
+ * Free tier: a member who has no paid membership running: one who has never bought a membership (a free month from the
+ * migration campaign does not count) and one whose bought membership has run out because they did not renew it.
  * With `freeTierWithdrawals` off, they may withdraw only USDT (or ALLI) they deposited themselves: their deposits, less what they
  * withdrew (a rejected or failed withdrawal comes back) and less anything they spent. Commission, staff adjustments and
  * old-account credits stay in the balance until they buy a membership. It stops accounts made only to farm free
@@ -22,7 +24,10 @@ const ZERO_ADDRESS = '0x0000000000000000000000000000000000000000';
 export async function freeTierWithdrawable(conn, userId, config, currency = 'USDT') {
   if (config.freeTierWithdrawals !== false) return null;
   const [[bought]] = await conn.query("SELECT 1 AS yes FROM purchases WHERE user_id = ? AND kind = 'membership' LIMIT 1", [userId]);
-  if (bought) return null;
+  if (bought) {
+    const [[u]] = await conn.query('SELECT membership_expires_at FROM users WHERE id = ?', [userId]);
+    if (u && isActiveMember(u)) return null;
+  }
   if (currency === 'ALLI') {
     // Only ALLI they deposited themselves, less what they withdrew (a rejected or failed withdrawal comes back) and
     // less what they transferred to another member. ALLI from stars, old-account credit or another member's transfer
@@ -132,15 +137,15 @@ export async function requestWithdrawal(ctx, { userId, toAddress, amount, idempo
     if (ownLeft !== null && currency === 'ALLI' && amt > ownLeft) {
       throw new ValidationError(
         ownLeft > 0n
-          ? `Until you buy a membership you can withdraw only ALLI you deposited yourself: up to ${fromUnits(ownLeft)} ALLI now. ALLI from stars becomes withdrawable once you are a member.`
-          : 'Until you buy a membership you can withdraw only ALLI you deposited yourself. ALLI from stars becomes withdrawable once you are a member.',
+          ? `Until you have an active membership you can withdraw only ALLI you deposited yourself: up to ${fromUnits(ownLeft)} ALLI now. ALLI from stars becomes withdrawable once you have an active membership.`
+          : 'Until you have an active membership you can withdraw only ALLI you deposited yourself. ALLI from stars becomes withdrawable once you have an active membership.',
       );
     }
     if (ownLeft !== null && amt > ownLeft) {
       throw new ValidationError(
         ownLeft > 0n
-          ? `Until you buy a membership you can withdraw only USDT you deposited yourself: up to ${fromUnits(ownLeft)} USDT now. Commission and bonuses become withdrawable once you are a member.`
-          : 'Until you buy a membership you can withdraw only USDT you deposited yourself. Commission and bonuses become withdrawable once you are a member.',
+          ? `Until you have an active membership you can withdraw only USDT you deposited yourself: up to ${fromUnits(ownLeft)} USDT now. Commission and bonuses become withdrawable once you have an active membership.`
+          : 'Until you have an active membership you can withdraw only USDT you deposited yourself. Commission and bonuses become withdrawable once you have an active membership.',
       );
     }
 

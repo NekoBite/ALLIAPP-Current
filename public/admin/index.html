@@ -150,6 +150,18 @@ const rankCell = (teamSize) => {
 const num = (n, d = 2) => Number(n ?? 0).toLocaleString(undefined, { maximumFractionDigits: d });
 const usdt = (n) => `${num(n, 2)}`;
 /**
+ * A Garden reward can be a tiny fraction of a cent: below 0.1 it shows every decimal it has (0.000003, not 0), from 0.1 up
+ * just one (12.8). The value arrives as the database's decimal string, so nothing is rounded away.
+ */
+const reward = (v) => {
+  const n = Number(v ?? 0);
+  if (!Number.isFinite(n) || n === 0) return '0';
+  if (Math.abs(n) >= 0.1) return n.toLocaleString(undefined, { minimumFractionDigits: 1, maximumFractionDigits: 1 });
+  const s = String(v).trim();
+  if (/^-?\d+\.\d+$/.test(s)) return s.replace(/0+$/, '').replace(/\.$/, '');
+  return n.toFixed(Math.min(18, 8 - Math.floor(Math.log10(Math.abs(n))))).replace(/0+$/, '').replace(/\.$/, '');
+};
+/**
  * A token amount exactly as the chain holds it: every decimal (up to 18), digits grouped, nothing rounded. Works on the
  * decimal string itself, because a JavaScript number keeps only about 16 significant digits (1 wei of BNB is
  * 0.000000000000000001). For wallet balances and moves, where a tiny amount must not show as 0.
@@ -617,7 +629,7 @@ async function drawMemberDrawer(id, refresh) {
   const d = await api(`/admin/members/${id}`).catch(fail);
   if (!d) return;
   const m = d.member, st = memberStatus(m);
-  const KIND = { deposit: 'Deposit', membership_purchase: 'Membership', extra_runs_purchase: 'Extra runs', commission: 'Commission', withdrawal: 'Withdrawal', withdrawal_reversal: 'Withdrawal refunded', adjustment: 'Adjustment', legacy_import: 'Old AURA RUN balance', transfer_in: 'Transfer received', transfer_out: 'Transfer sent' };
+  const KIND = { deposit: 'Deposit', membership_purchase: 'Membership', extra_runs_purchase: 'Extra runs', commission: 'Commission', withdrawal: 'Withdrawal', withdrawal_reversal: 'Withdrawal refunded', adjustment: 'Adjustment', legacy_import: 'Old AURA RUN balance', transfer_in: 'Transfer received', transfer_out: 'Transfer sent', garden_reward: 'Garden reward' };
   ov.innerHTML = `<div class="drawer-bg"></div><div class="drawer">
     <div class="row" style="justify-content:space-between"><h2 style="margin:0">${esc(m.username || m.email)}</h2><button data-close>Close</button></div>
     <p>${pill(st)} ${m.legacy ? '<span class="pill p-grey">migrated</span>' : ''}</p>
@@ -681,7 +693,7 @@ async function drawMemberDrawer(id, refresh) {
     </tbody></table></div>
     <div class="section-title">Ledger <small>last 100 entries</small></div>
     <div class="table-wrap"><table><thead><tr><th>Date</th><th>Type</th><th class="num">Amount</th></tr></thead><tbody>
-      ${d.ledger.map((l) => `<tr><td>${dt(l.created_at)}</td><td>${esc(KIND[l.kind] || l.kind)}</td><td class="num" style="color:${Number(l.amount) < 0 ? 'var(--red)' : 'var(--green)'}">${Number(l.amount) > 0 ? '+' : ''}${usdt(l.amount)}</td></tr>`).join('') || '<tr><td colspan="3" class="empty">No transactions</td></tr>'}
+      ${d.ledger.map((l) => `<tr><td>${dt(l.created_at)}</td><td>${esc(KIND[l.kind] || l.kind)}</td><td class="num" style="color:${Number(l.amount) < 0 ? 'var(--red)' : 'var(--green)'}">${Number(l.amount) > 0 ? '+' : ''}${l.kind === 'garden_reward' ? reward(l.amount) : usdt(l.amount)}</td></tr>`).join('') || '<tr><td colspan="3" class="empty">No transactions</td></tr>'}
     </tbody></table></div>
     <div class="section-title">Withdrawals</div>
     <div class="table-wrap"><table><thead><tr><th>Date</th><th>To</th><th class="num">Net</th><th>Status</th><th>Tx</th></tr></thead><tbody>
@@ -887,7 +899,7 @@ async function pageWithdrawals(el) {
       ${r.rows.map((w) => `<tr>${f.status === 'pending_review' && can('withdrawals.process') ? `<td><input type="checkbox" class="w-sel" value="${w.id}"></td>` : ''}
         <td>${dt(w.created_at)}</td><td><button class="link" data-member="${w.user_id}">${esc(w.username || w.email)}</button><div class="note mono">${esc(w.email)}</div></td>
         <td>${addrLink(w.to_address)}</td><td class="num">${wamt(w, w.amount)}</td><td class="num">${wamt(w, w.fee)}</td><td class="num"><b>${wamt(w, w.net_amount)}</b></td>
-        <td class="num">${usdt(w.total_deposited)}</td><td class="num">${usdt(w.total_commissions)}</td><td class="num">${w.currency === 'ALLI' ? `${num(w.alli_now, 4)} ALLI` : usdt(w.balance_now)}${Number(w.memberships_bought) ? '' : '<div class="note warn">never bought a membership</div>'}</td>
+        <td class="num">${usdt(w.total_deposited)}</td><td class="num">${usdt(w.total_commissions)}</td><td class="num">${w.currency === 'ALLI' ? `${num(w.alli_now, 4)} ALLI` : usdt(w.balance_now)}${!Number(w.memberships_bought) ? '<div class="note warn">never bought a membership</div>' : (w.membership_expires_at && new Date(w.membership_expires_at) > new Date() ? '' : '<div class="note warn">membership expired</div>')}</td>
         <td>${pill(w.status)}${w.reviewed_by ? `<div class="note">by ${esc(w.reviewed_by)}</div>` : ''}</td>
         <td>${txLink(w.tx_hash)}${w.reason ? `<div class="note">${esc(w.reason)}</div>` : ''}${w.error ? `<div class="note error">${esc(w.error)}</div>` : ''}</td>
         ${reviewable ? `<td><button class="danger" data-reject="${w.id}">Reject</button></td>` : ''}</tr>`).join('') || '<tr><td colspan="13" class="empty">Nothing here</td></tr>'}
@@ -1483,7 +1495,7 @@ async function pageSettings(el) {
           <label class="field">Fee per withdrawal (ALLI)<input id="s-afee" value="${esc(c.alliWithdrawalFee ?? '0')}" ${editable ? '' : 'disabled'}></label>
           <label class="field">Limit per member per 24 h (ALLI, 0 = none)<input id="s-alimit" value="${esc(c.dailyAlliWithdrawalLimit ?? '0')}" ${editable ? '' : 'disabled'}></label>
         </div>
-        <div class="toggle" style="margin-top:14px"><div><h3 style="margin:0">Free tier may withdraw credit they did not deposit</h3><p class="note">Free tier: members who have never bought a membership. Off: they may withdraw only USDT they deposited themselves. Commission, staff adjustments and old-account credit stay in their balance until they buy a membership, so accounts made only to farm free credit cannot cash it out. On: no difference from paying members.</p></div>${sw('s-freewd', c.freeTierWithdrawals !== false)}</div></div>
+        <div class="toggle" style="margin-top:14px"><div><h3 style="margin:0">Free tier may withdraw credit they did not deposit</h3><p class="note">Free tier: members with no active membership: they never bought one, or it ran out because they did not renew. Off: they may withdraw only USDT they deposited themselves. Commission, staff adjustments and old-account credit stay in their balance until they buy or renew a membership, so accounts made only to farm free credit cannot cash it out. On: no difference from paying members.</p></div>${sw('s-freewd', c.freeTierWithdrawals !== false)}</div></div>
       <div class="card"><div class="toggle"><div><h3 style="margin:0">Member-to-member transfers</h3><p class="note">Members send USDT from their balance, or ALLI held in the app, to another member by username or deposit address. Instant and final: no fee, no chain transaction, no review. Off at launch: turn on when you are ready.</p></div>${sw('s-tr', c.transfersEnabled === true)}</div>
         <div class="grid g4" style="margin-top:12px">
           <label class="field">Minimum (USDT)<input id="s-trmin" value="${esc(c.minTransferUsdt ?? '1')}" ${editable ? '' : 'disabled'}></label>
@@ -1491,7 +1503,7 @@ async function pageSettings(el) {
           <label class="field">Minimum (ALLI)<input id="s-tramin" value="${esc(c.minTransferAlli ?? '100')}" ${editable ? '' : 'disabled'}></label>
           <label class="field">Limit per member per 24 h (ALLI, 0 = none)<input id="s-tralimit" value="${esc(c.dailyTransferAlli ?? '5000')}" ${editable ? '' : 'disabled'}></label>
         </div>
-        <p class="note">A member who has never bought a membership can transfer only what they deposited themselves — the same free-tier rule as withdrawals.</p>
+        <p class="note">A member with no active membership (never bought one, or let it run out) can transfer only what they deposited themselves — the same free-tier rule as withdrawals.</p>
       </div>
       <div class="card"><h3 style="margin:0">Manual run-cycle changes</h3><p class="note">The most run cycles one change by staff can add or remove. It limits the damage from a typing mistake.</p>
         <label class="field">Limit per change<input id="s-maxrc" type="number" min="1" value="${c.maxRunCycleAdjustment}" ${editable ? '' : 'disabled'}></label></div>

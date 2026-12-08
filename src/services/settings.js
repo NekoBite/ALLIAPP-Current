@@ -33,7 +33,7 @@ export const SETTING_DEFAULTS = Object.freeze({
   minAlliWithdrawal: '1000',
   alliWithdrawalFee: '0',
   dailyAlliWithdrawalLimit: '0',
-  // Off: a member who has never bought a membership may withdraw only USDT they deposited themselves (not commission,
+  // Off: a member with no active membership (never bought one, or let it run out) may withdraw only USDT they deposited themselves (not commission,
   // adjustments or old-account credit). Stops accounts made only to farm free credit from cashing it out.
   freeTierWithdrawals: true,
   // Member-to-member transfers: USDT, or ALLI held in the app, sent to another member instantly (no fee, no review,
