@@ -297,6 +297,10 @@ is tracked as GitHub issues in both repositories (`docs/GITHUB-ISSUES.md`).
 - **LEG-5** Sponsor and team changes touch only members the system placed (no sponsor, the default sponsor, or an
   earlier move). A sponsor a member chose with someone else's invite link is never replaced.
 - **LEG-6** Every move, message, import and rejection is audited.
+- **LEG-7** With `legacyStepAtSignup` off, the LEG-2 question is not shown at sign-up. Each new member is sent a notice
+  (bell and e-mail) that opens it ("We found your AURA RUN account" when their e-mail matches an old account still
+  waiting). Staff with `members.legacy` can send the same notice once to every existing member who never answered it
+  (Settings); a member already sent it is skipped, and the send is audited.
 
 ### 4.8 Notifications and announcements
 
@@ -482,6 +486,7 @@ Edited in the back office; versioned and audited (ADM-5). Source: `src/services/
 | `freeTierWithdrawals` | on | Whether non-members may withdraw credit they did not deposit |
 | `hotWalletAlertBnb` | 0.02 | Low-gas alert |
 | `legacyAutoClaim`, `legacyAutoClaimUnverified`, `legacyFreeMembershipDays` | on, on, 30 | Old-account move |
+| `legacyStepAtSignup` | on | Whether new members are asked "Were you an AURA RUN member?" right after sign-up; off: they are sent a notice that opens it (LEG-7) |
 | `oldTeamVisible` | on | Whether the app may show a member their old AURA RUN team (hidden until the member ticks "Show my old AURA RUN team"); off: never sent |
 | `webTestRun` | on | Free test run button on `/classic` |
 | `maxRunCycleAdjustment`, `maxStarAdjustment` | 300, 100 | Largest single staff adjustment |

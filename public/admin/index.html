@@ -1481,6 +1481,8 @@ async function pageSettings(el) {
       <div class="card"><div class="toggle"><div><h3 style="margin:0">Old AURA RUN accounts: members move their own</h3><p class="note">A member whose new email is an old AURA RUN account's email moves it over themselves, at once (the sign-in code proved the email). Off: staff review every one on <a href="#/legacy">Old accounts</a>.</p></div>${sw('s-lauto', c.legacyAutoClaim)}</div></div>
       <div class="card"><div class="toggle"><div><h3 style="margin:0">…also when the old panel did not mark it Verified</h3><p class="note">The sign-in code proves the member owns the email either way. Off: those wait for staff.</p></div>${sw('s-lunver', c.legacyAutoClaimUnverified !== false)}</div></div>
       <div class="card"><div class="toggle"><div><h3 style="margin:0">Show members their old AURA RUN team</h3><p class="note">In the team tree, a member can tick "Show my old AURA RUN team" to see the people from their old team who are not on ALLI APP yet (hidden until they tick it, every time). Off: it is never sent to the app and the tick disappears. The team size and commission never count them.</p></div>${sw('s-oldteam', c.oldTeamVisible !== false)}</div></div>
+      <div class="card"><div class="toggle"><div><h3 style="margin:0">Ask "Were you an AURA RUN member?" at sign-up</h3><p class="note">On: right after signing up (password and username first), a new member is asked whether they had an old AURA RUN account. Off: the step is not shown at sign-up. Each new member is sent a notice instead (in the app and by email) that opens the same step; a member whose email matches an old account is told it was found. Account › Old AURA RUN account offers it either way.</p></div>${sw('s-lstep', c.legacyStepAtSignup !== false)}</div>
+        <p class="note" id="s-lnotify"></p></div>
       <div class="card"><h3 style="margin:0">Migration campaign: free membership for old Silver and Gold accounts</h3><p class="note">Days of free membership an old AURA RUN Silver or Gold account gets when it is moved: from that moment (the member's own same-email move, or staff approving it), added to any membership already running. No money moves and no commission is paid. 0 = off.</p>
         <label class="field">Days<input id="s-lfree" type="number" min="0" max="365" value="${c.legacyFreeMembershipDays ?? 30}" ${editable ? '' : 'disabled'}></label></div>
       <div class="card"><div class="toggle"><div><h3 style="margin:0">Withdrawals</h3><p class="note">When off, members cannot request withdrawals. Already-approved ones still go out.</p></div>${sw('s-wd', c.withdrawalsEnabled)}</div>
@@ -1524,7 +1526,7 @@ async function pageSettings(el) {
     dailyWithdrawalLimit: $('#s-limit', el).value.trim(), autoApproveBelow: $('#s-auto', el).value.trim(),
     maxRunCycleAdjustment: Number($('#s-maxrc', el).value), webTestRun: $('#s-testrun', el).checked,
     maxStarAdjustment: Number($('#s-maxstar', el).value),
-    defaultSponsor: $('#s-dsp', el).value.trim(), legacyAutoClaim: $('#s-lauto', el).checked, legacyAutoClaimUnverified: $('#s-lunver', el).checked, oldTeamVisible: $('#s-oldteam', el).checked,
+    defaultSponsor: $('#s-dsp', el).value.trim(), legacyAutoClaim: $('#s-lauto', el).checked, legacyAutoClaimUnverified: $('#s-lunver', el).checked, oldTeamVisible: $('#s-oldteam', el).checked, legacyStepAtSignup: $('#s-lstep', el).checked,
     legacyFreeMembershipDays: Number($('#s-lfree', el).value),
   } } }).then(() => { toast('Settings saved'); pageSettings(el); }).catch(fail);
   if (can('members.view')) {
@@ -1540,6 +1542,21 @@ async function pageSettings(el) {
         if (!pre) return;
         const v = await modal({ title: 'Place members under the default sponsor', text: `<b>${pre.count}</b> member${pre.count === 1 ? '' : 's'} with no sponsor will be placed under <b>${esc(pre.sponsor)}</b>. From now on their purchases pay commission up through ${esc(pre.sponsor)}. Commission already paid does not move. Each change is recorded on the member and in the audit log. Members who later move an old AURA RUN account over go back under their old sponsor.`, confirm: `Place ${pre.count} members` });
         if (v) api('/admin/sponsor/place-unsponsored', { method: 'POST', body: {} }).then((r) => { toast(`${r.moved} members placed under ${r.sponsor}`); pageSettings(el); }).catch(fail);
+      };
+    }).catch(() => {});
+  }
+  if (can('members.legacy')) {
+    // Existing members who never answered the old-account step: a one-time notice that opens it.
+    api('/admin/legacy/notify-unanswered').then((o) => {
+      const info = $('#s-lnotify', el);
+      if (!info) return;
+      info.innerHTML = o.members
+        ? `<b>${num(o.members, 0)}</b> existing member${o.members === 1 ? ' has' : 's have'} never answered the step and not been sent the notice${o.matches ? ` (${num(o.matches, 0)} with an old account found by email)` : ''}. <button class="link" id="s-lsend">Send them the notice…</button>`
+        : 'Every existing member has answered the step or been sent the notice.';
+      const b = $('#s-lsend', el);
+      if (b) b.onclick = async () => {
+        const v = await modal({ title: 'Send the AURA RUN notice', text: `<b>${num(o.members, 0)}</b> member${o.members === 1 ? '' : 's'} who never answered "Were you an AURA RUN member?" get a notice in the app and by email that opens the step${o.matches ? `; the ${num(o.matches, 0)} whose email matches an old account are told it was found` : ''}. Each member gets it once: pressing this again only reaches members who joined since and did not get it at sign-up.`, confirm: `Send to ${num(o.members, 0)} members` });
+        if (v) api('/admin/legacy/notify-unanswered', { method: 'POST', body: {} }).then((r) => { toast(`Notice sent to ${num(r.sent, 0)} members`); pageSettings(el); }).catch(fail);
       };
     }).catch(() => {});
   }

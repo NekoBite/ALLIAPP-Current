@@ -7,6 +7,7 @@ import { grantSignupRunCycles } from './runcycles.js';
 import { ValidationError } from './settings.js';
 import { hashPassword, passwordProblem, PASSWORD_MAX, verifyAgainstNothing, verifyPassword } from '../lib/password.js';
 import { STAFF_ROLES } from './staff.js';
+import { legacyNoticeAtSignup } from './legacy.js';
 
 class TooManyRequests extends Error {
   constructor(m, retryAfter) { super(m); this.statusCode = 429; this.retryAfter = retryAfter; }
@@ -109,6 +110,7 @@ export async function verifyLoginCode(ctx, { email: rawEmail, code, ref }) {
       const id = await createUser(conn, { email, sponsorId: placement.sponsor?.id ?? null, sponsorSource: placement.source, xpub: cfg.depositXpub });
       await grantSignupRunCycles(conn, id); // free sign-up run cycle, in the same transaction as the account
       [[user]] = await conn.query('SELECT * FROM users WHERE id = ?', [id]);
+      await legacyNoticeAtSignup(conn, user); // the old-account step by notice, when it is not shown at sign-up
       created = true;
     }
 
@@ -154,6 +156,7 @@ export async function googleSignIn(ctx, { sub, email }, ref, { session = true } 
       await conn.query('UPDATE users SET google_sub = ? WHERE id = ?', [sub, id]);
       await grantSignupRunCycles(conn, id); // free sign-up run cycle, in the same transaction as the account
       [[user]] = await conn.query('SELECT * FROM users WHERE id = ?', [id]);
+      await legacyNoticeAtSignup(conn, user); // the old-account step by notice, when it is not shown at sign-up
       created = true;
     }
     if (!session) return { token: null, user, created };

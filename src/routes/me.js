@@ -54,6 +54,9 @@ export default async function meRoutes(app) {
       onboarded: true,
       // The "Were you an AURA RUN member?" step, shown once (GET /api/me/legacy has the details).
       legacyPrompt: !u.legacy_prompted_at && !u.legacy && !STAFF_ROLES.includes(u.role),
+      // Whether the app shows that step right after signing in. False: it is not pushed at sign-up; the member was sent
+      // a notice that opens it, and Account › Old AURA RUN account still has it.
+      legacyAtSignup: config.legacyStepAtSignup !== false,
       legacy: !!u.legacy,
       // The bell: how many notices are unread, and whether team/commission/announcement emails are on.
       unreadNotifications: await unreadCount(ctx.db, u.id),
