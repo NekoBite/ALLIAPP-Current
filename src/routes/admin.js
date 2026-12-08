@@ -17,7 +17,7 @@ import { adjustRunCycles, bulkGiveRunCycles, MAX_BULK_MEMBERS, staffRunCycleHist
 import { adjustStars, staffStarHistory } from '../services/stars.js';
 import { withTx } from '../db.js';
 import {
-  importArchive, legacyOverview, searchArchive, archiveMember, listRequests, getRequest, staffLegacyMessage,
+  importArchive, legacyOverview, unansweredLegacyCount, notifyUnansweredLegacy, searchArchive, archiveMember, listRequests, getRequest, staffLegacyMessage,
   rejectRequest, previewApply, applyLegacy, repairOldSponsors, approveRequest, approveCertain, ASK_DETAILS,
 } from '../services/legacy.js';
 import { sponsorOverview, placeUnsponsored, teamByGeneration, changeSponsorById } from '../services/sponsor.js';
@@ -404,6 +404,10 @@ export default async function adminRoutes(app) {
   // ======================= Old AURA RUN accounts =======================
   const legacyPerm = need('members.legacy');
   app.get('/legacy', legacyPerm, async () => legacyOverview(db));
+  // The notice that leads members to the "Were you an AURA RUN member?" step: how many would get it, and a one-time
+  // send to every member who never answered it (members already sent it are skipped).
+  app.get('/legacy/notify-unanswered', legacyPerm, async () => unansweredLegacyCount(db));
+  app.post('/legacy/notify-unanswered', legacyPerm, async (req) => notifyUnansweredLegacy(ctx, req.user, { ip: req.ip }));
   // The archive file from the console script. Large (every profile's page text rides along), hence the body limit.
   app.post('/legacy/import', { ...legacyPerm, bodyLimit: 200 * 1024 * 1024 }, async (req) => importArchive(ctx, req.user, req.body?.archive, {
     fileName: req.body?.fileName, ip: req.ip,

@@ -469,6 +469,83 @@ export async function memberLegacyStatus(db, user) {
   };
 }
 
+/** Where the notice takes the member: the "Were you an AURA RUN member?" step itself. */
+export const LEGACY_STEP_LINK = '/onboarding/legacy';
+
+/**
+ * The notice (bell and email) that leads a member to the "Were you an AURA RUN member?" step when it is not shown at
+ * sign-up. A member whose email matches an old account still waiting to be moved is told it was found. Call it with the
+ * transaction's connection.
+ */
+export async function notifyLegacyStep(conn, user) {
+  const [[match]] = await conn.query('SELECT id FROM legacy_members WHERE email = ? AND claimed_user_id IS NULL', [user.email]);
+  await notifyMember(conn, user.id, match
+    ? {
+      kind: 'legacy', link: LEGACY_STEP_LINK, cta: 'Move my old account',
+      title: 'We found your AURA RUN account',
+      body: 'An old AURA RUN account has the same email as your ALLI APP account. Open it to move your team and your shoe over to ALLI APP.',
+    }
+    : {
+      kind: 'legacy', link: LEGACY_STEP_LINK, cta: 'Answer it',
+      title: 'Were you an AURA RUN member?',
+      body: 'If you had an account on the old AURA RUN site, you can move your team and your shoe over to ALLI APP. It takes a minute; if you are new to ALLI, just tell us so.',
+    });
+}
+
+/**
+ * Right after an account is created: with "Ask about the old AURA RUN account at sign-up" off, the step is not shown, so
+ * the new member is sent the notice that opens it. Nothing happens when the setting is on (the app shows the step).
+ */
+export async function legacyNoticeAtSignup(conn, user) {
+  const { config } = await currentSettings(conn);
+  if (config.legacyStepAtSignup !== false || STAFF_ROLES.includes(user.role)) return false;
+  await notifyLegacyStep(conn, user);
+  return true;
+}
+
+// Members who never answered the step, are not staff or suspended, have no old account moved, and were not sent the
+// notice yet (a notice already sent is the record, so no one gets it twice).
+const UNANSWERED = `FROM users u
+  WHERE u.legacy_prompted_at IS NULL AND u.legacy = 0 AND u.suspended_at IS NULL AND u.role NOT IN (?)
+    AND NOT EXISTS (SELECT 1 FROM legacy_members lm WHERE lm.claimed_user_id = u.id)
+    AND NOT EXISTS (SELECT 1 FROM notifications n WHERE n.user_id = u.id AND n.kind = 'legacy' AND n.link = ?)`;
+
+/** How many members the one-time send would reach, and how many of them have an old account found by email. */
+export async function unansweredLegacyCount(db) {
+  const [[r]] = await db.query(
+    `SELECT COUNT(*) AS members,
+            SUM(EXISTS (SELECT 1 FROM legacy_members m WHERE m.email = u.email AND m.claimed_user_id IS NULL)) AS matches ${UNANSWERED}`,
+    [STAFF_ROLES, LEGACY_STEP_LINK],
+  );
+  return { members: Number(r.members), matches: Number(r.matches ?? 0) };
+}
+
+/**
+ * Staff, once: send the notice to every existing member who never answered the step. Members who answer it, or who were
+ * already sent it, are left out, so pressing it again only reaches members who joined since. Sent in batches.
+ */
+export async function notifyUnansweredLegacy(ctx, actor, { ip = null } = {}) {
+  let sent = 0;
+  let matches = 0;
+  for (;;) {
+    const batch = await withTx(ctx.db, async (conn) => {
+      const [users] = await conn.query(`SELECT u.id, u.email, u.role ${UNANSWERED} ORDER BY u.id LIMIT 200`, [STAFF_ROLES, LEGACY_STEP_LINK]);
+      for (const u of users) {
+        await notifyLegacyStep(conn, u);
+      }
+      const [[m]] = users.length
+        ? await conn.query('SELECT COUNT(*) AS n FROM legacy_members WHERE claimed_user_id IS NULL AND email IN (?)', [users.map((u) => u.email)])
+        : [[{ n: 0 }]];
+      return { n: users.length, matches: Number(m.n) };
+    });
+    sent += batch.n;
+    matches += batch.matches;
+    if (batch.n < 200) break;
+  }
+  await audit(ctx.db, { actorId: actor?.id ?? null, ip, action: 'legacy.notify_unanswered', details: { sent, matches } });
+  return { sent, matches };
+}
+
 export async function dismissLegacyPrompt(db, userId) {
   await db.query('UPDATE users SET legacy_prompted_at = COALESCE(legacy_prompted_at, UTC_TIMESTAMP()) WHERE id = ?', [userId]);
 }

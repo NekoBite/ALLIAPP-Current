@@ -24,6 +24,9 @@ export const SETTING_DEFAULTS = Object.freeze({
   legacyAutoClaim: true,
   // Also for old accounts the old panel did not mark Verified (the sign-in code proved the email all the same).
   legacyAutoClaimUnverified: true,
+  // Whether a new member is asked "Were you an AURA RUN member?" right after signing up. Off: the step is not shown at
+  // sign-up; the member gets a notice (bell and email) that opens it instead (see legacy.js, legacyNoticeAtSignup).
+  legacyStepAtSignup: true,
   // Whether members can see their old AURA RUN team in the team tree (it is hidden until each member ticks a switch). Off: the
   // old team is never sent to the app.
   oldTeamVisible: true,
@@ -231,6 +234,7 @@ export function validateSettings(cfg) {
   out.defaultSponsor = sponsor;
   out.legacyAutoClaim = w.legacyAutoClaim !== false;
   out.legacyAutoClaimUnverified = w.legacyAutoClaimUnverified !== false;
+  out.legacyStepAtSignup = w.legacyStepAtSignup !== false;
   out.oldTeamVisible = w.oldTeamVisible !== false;
   const freeDays = Number(w.legacyFreeMembershipDays);
   if (!Number.isInteger(freeDays) || freeDays < 0 || freeDays > 365) throw new ValidationError('Free membership for old Silver and Gold accounts must be a whole number of days from 0 to 365');

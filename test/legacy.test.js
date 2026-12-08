@@ -627,3 +627,48 @@ test('ledger still matches balances after everything moved', async () => {
   );
   assert.deepEqual(rows, []);
 });
+
+test('the AURA RUN step off at sign-up: new members get a notice that opens it, and staff can send it once to members who never answered', async () => {
+  const notices = async (email) => (await t.db.query(
+    "SELECT n.title, n.link FROM notifications n JOIN users u ON u.id = n.user_id WHERE u.email = ? AND n.kind = 'legacy' ORDER BY n.id", [email],
+  ))[0];
+  await importAs(legacyCookie, archive([{ email: 'step.found@aura.test' }]));
+
+  // On (the default): the app shows the step at sign-up and no notice is sent.
+  const before = await login(t, 'step.on@x.com');
+  assert.equal((await req('GET', '/api/me', before.cookie)).json().legacyAtSignup, true);
+  assert.equal((await notices('step.on@x.com')).length, 0);
+
+  // Off: not shown at sign-up; the notice opens it. A matching email is told its old account was found.
+  const off = await req('PUT', '/api/admin/settings', superCookie, { config: { legacyStepAtSignup: false } });
+  assert.equal(off.statusCode, 200, off.body);
+  const fresh = await login(t, 'step.new@x.com');
+  const me = (await req('GET', '/api/me', fresh.cookie)).json();
+  assert.equal(me.legacyAtSignup, false);
+  assert.equal(me.legacyPrompt, true, 'the step stays open, so the notice can open it');
+  assert.deepEqual(await notices('step.new@x.com'), [{ title: 'Were you an AURA RUN member?', link: '/onboarding/legacy' }]);
+  await login(t, 'step.found@aura.test');
+  assert.deepEqual((await notices('step.found@aura.test')).map((n) => n.title), ['We found your AURA RUN account']);
+  while (await sendOutbox(t.ctx) > 0); // the outbox goes 20 at a time
+  assert.ok(t.sent.some((m) => m.to === 'step.new@x.com' && /Were you an AURA RUN member/.test(m.subject)), 'emailed too');
+  // Signing in again sends nothing more.
+  await login(t, 'step.new@x.com');
+  assert.equal((await notices('step.new@x.com')).length, 1);
+
+  // Staff: the one-time send reaches members who never answered and were not sent it; not staff, not ones who answered.
+  await makeUser(t, { email: 'step.old@x.com', username: 'step_old' });
+  const answered = await makeUser(t, { email: 'step.done@x.com', username: 'step_done' });
+  await t.db.query('UPDATE users SET legacy_prompted_at = UTC_TIMESTAMP() WHERE id = ?', [answered]);
+  const count = (await req('GET', '/api/admin/legacy/notify-unanswered', legacyCookie)).json();
+  assert.ok(count.members >= 1);
+  const sent = (await req('POST', '/api/admin/legacy/notify-unanswered', legacyCookie, {})).json();
+  assert.equal(sent.sent, count.members);
+  assert.equal((await notices('step.old@x.com')).length, 1);
+  assert.equal((await notices('step.done@x.com')).length, 0, 'answered the step');
+  assert.equal((await notices('helper@x.com')).length, 0, 'staff');
+  assert.equal((await notices('step.new@x.com')).length, 1, 'already sent at sign-up');
+  assert.deepEqual((await req('GET', '/api/admin/legacy/notify-unanswered', legacyCookie)).json(), { members: 0, matches: 0 });
+  assert.equal((await req('POST', '/api/admin/legacy/notify-unanswered', legacyCookie, {})).json().sent, 0, 'nobody twice');
+
+  await patch({ legacyStepAtSignup: true });
+});
