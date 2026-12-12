@@ -262,6 +262,7 @@ test('the USDT tree is off until staff switch it on; then seeds cost USDT, pay c
   await assert.rejects(() => buyUsdtSeeds(t.ctx, a, { seeds: 1, idempotencyKey: key() }), /not open/);
   const sponsor = await user({ activeDays: 30, balance: '0' });
   const b = await user({ balance: '500', sponsorId: sponsor });
+  assert.equal((await gardenView(t.db, b)).usdtBalance, '500', 'the stake screen shows the in-app USDT a seed is paid from');
   await settings({ gardenPools: pools({ usdt: { pctOfSale: '2' } }), gardenCommission: { levels: [{ type: 'percent', value: '10' }], requireActiveMembership: true, onStaffPlantings: false } });
   const k = key();
   const r = await buyUsdtSeeds(t.ctx, b, { seeds: 2, idempotencyKey: k });
@@ -269,6 +270,7 @@ test('the USDT tree is off until staff switch it on; then seeds cost USDT, pay c
   assert.equal(r.usdtPaid, '200');
   assert.equal(r.alliReturnedOnSale, '2000000'); // 200 USDT at 0.0001 USDT per ALLI
   assert.equal(await usdt(b), toUnits('300'));
+  assert.equal((await gardenView(t.db, b)).usdtBalance, '300');
   assert.equal(await usdt(sponsor), toUnits('20'));
   await settings({ alliPriceUsdt: '0.001' });
   const id = (await gardenView(t.db, b)).groves[0].id;

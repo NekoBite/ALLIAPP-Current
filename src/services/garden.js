@@ -1,7 +1,7 @@
 import { withTx } from '../db.js';
 import { toUnits, fromUnits } from '../lib/money.js';
 import { currentSettings, gardenPoolsOf, GARDEN_POOL_NAMES, levelAmount, ValidationError } from './settings.js';
-import { post } from './ledger.js';
+import { balanceOf, post } from './ledger.js';
 import { isActiveMember } from './users.js';
 import { notify } from './notify.js';
 import { audit } from './audit.js';
@@ -475,6 +475,8 @@ export async function gardenView(db, userId, { now = new Date() } = {}) {
     membershipPrice: cfg.membershipPrice,
     alliPriceUsdt: cfg.alliPriceUsdt,
     alliBalance: fromUnits(toUnits(u?.alli_balance ?? '0')),
+    // The in-app USDT a Cherry tree is paid from (what top-ups credit), not the wallet address on-chain.
+    usdtBalance: fromUnits(toUnits(await balanceOf(db, userId))),
     activeMember: member,
     collectAllFeeAlli: cfg.gardenCollectAllFeeAlli ?? '0',
     referralVisible: cfg.gardenReferralVisible !== false,
