@@ -118,6 +118,8 @@ export const SETTING_DEFAULTS = Object.freeze({
   gardenBuybackPct: '20',
   gardenTeamPct: '6',
   gardenLockMonths: 3,
+  // Decimals the app shows for a Garden reward below 0.1 USDT (from 0.1 up it shows one). Smaller than that reads "< 0.000001".
+  gardenRewardDecimals: 6,
   gardenPlantApproval: true,
   // Shows the Garden referral program in the app (the "Invite gardeners" banner, the program in the referral pages).
   gardenReferralVisible: true,
@@ -388,6 +390,9 @@ function validateGarden(w, out) {
     throw new ValidationError('The Garden lock must be a whole number of months from 1 to 60');
   }
   out.gardenLockMonths = w.gardenLockMonths;
+  const dec = w.gardenRewardDecimals ?? 6;
+  if (!Number.isInteger(dec) || dec < 1 || dec > 18) throw new ValidationError('Reward decimals must be a whole number from 1 to 18');
+  out.gardenRewardDecimals = dec;
   out.gardenPlantApproval = w.gardenPlantApproval !== false;
   out.gardenReferralVisible = w.gardenReferralVisible !== false;
   out.gardenOwnerView = w.gardenOwnerView === 'tree' ? 'tree' : 'report';

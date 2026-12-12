@@ -477,6 +477,7 @@ Edited in the back office; versioned and audited (ADM-5). Source: `src/services/
 | `gardenBuybackPct` | 20 | % of every sale recorded as buyback (reported in the back office). Needs `commission.edit` |
 | `gardenTeamPct` | 6 | % of every sale recorded for the team (app development and marketing). Needs `commission.edit` |
 | `gardenLockMonths` | 3 | How long new stakes are locked before ALLI can be taken out |
+| `gardenRewardDecimals` | 6 | Decimals the app shows for a Garden reward below 0.1 USDT (1–18); a smaller one reads "< 0.000001". Display only |
 | `gardenReferralVisible` | on | Shows the Garden referral program in the app ("Invite gardeners" banner, Garden in the referral pages). Off hides it everywhere; staking is unaffected. Needs `settings.edit` |
 | `gardenOwnerView` | report | How the app shows the owner's pool: `report` (dividend dashboard only) or `tree` (the Diamond tree: plant it, collect diamonds, for demos). Money is paid the same either way. Needs `settings.edit` |
 | `gardenPlantApproval` | on | A second staff member approves staff plantings (investors' and owner's pools) |
