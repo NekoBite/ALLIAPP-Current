@@ -247,7 +247,8 @@ is tracked as GitHub issues in both repositories (`docs/GITHUB-ISSUES.md`).
 - **WDR-3** Each request is checked: withdrawals switched on; amount at least the minimum; the 24-hour limit; a valid
   address; and not the USDT contract or one of ALLI APP's own deposit addresses.
 - **WDR-4** Every request waits for staff review unless it is at or below `autoApproveBelow` (default 0, so all are
-  reviewed). ALLI withdrawals are never auto-approved. Staff approve up to 200 at once or reject with a reason the
+  reviewed). ALLI withdrawals are auto-approved only while `alliAutoWithdraw` is on (default off), at any amount that
+  passes WDR-3. Staff approve up to 200 at once or reject with a reason the
   member sees.
 - **WDR-5** The payout worker pays one withdrawal at a time. It **saves the signed transaction before broadcasting** and
   re-broadcasts that exact transaction after a crash, so no one is paid twice. It waits `PAYOUT_CONFIRMATIONS`, marks
@@ -482,6 +483,7 @@ Edited in the back office; versioned and audited (ADM-5). Source: `src/services/
 | `gardenCommission` | no levels | Garden referral commission on USDT-tree seeds (USDT) and, if set, staff plantings (ALLI, percent levels only): levels, who qualifies. Needs `commission.edit` |
 | `withdrawalsEnabled`, `minWithdrawal`, `withdrawalFee`, `dailyWithdrawalLimit`, `autoApproveBelow` | off, 10, 0, 1000, 0 | USDT withdrawals |
 | `alliWithdrawalsEnabled`, `minAlliWithdrawal`, `alliWithdrawalFee`, `dailyAlliWithdrawalLimit` | off, 1000, 0, 0 (no limit) | ALLI withdrawals, in ALLI |
+| `alliAutoWithdraw` | off | On: ALLI withdrawals skip staff review (WDR-4) |
 | `transfersEnabled`, `minTransferUsdt`, `dailyTransferUsdt`, `minTransferAlli`, `dailyTransferAlli` | off, 1, 500, 100, 5000 | Transfers between members (TRF-2) |
 | `freeTierWithdrawals` | on | Whether non-members may withdraw credit they did not deposit |
 | `hotWalletAlertBnb` | 0.02 | Low-gas alert |

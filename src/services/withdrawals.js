@@ -82,7 +82,7 @@ async function postAlli(conn, { userId, amount, kind, withdrawalId }) {
 /** The withdrawal rules for one currency, from the settings. */
 export function withdrawalRules(s, currency = 'USDT') {
   return currency === 'ALLI'
-    ? { enabled: s.alliWithdrawalsEnabled === true, min: s.minAlliWithdrawal, fee: s.alliWithdrawalFee, dailyLimit: s.dailyAlliWithdrawalLimit, autoApproveBelow: '0' }
+    ? { enabled: s.alliWithdrawalsEnabled === true, min: s.minAlliWithdrawal, fee: s.alliWithdrawalFee, dailyLimit: s.dailyAlliWithdrawalLimit, autoApproveBelow: '0', auto: s.alliAutoWithdraw === true }
     : { enabled: s.withdrawalsEnabled, min: s.minWithdrawal, fee: s.withdrawalFee, dailyLimit: s.dailyWithdrawalLimit, autoApproveBelow: s.autoApproveBelow };
 }
 
@@ -150,7 +150,7 @@ export async function requestWithdrawal(ctx, { userId, toAddress, amount, idempo
     }
 
     const auto = toUnits(rules.autoApproveBelow);
-    const status = auto > 0n && amt <= auto ? 'approved' : 'pending_review';
+    const status = rules.auto || (auto > 0n && amt <= auto) ? 'approved' : 'pending_review';
 
     let id;
     try {

@@ -405,3 +405,18 @@ test('ALLI withdrawals: from ALLI held in ALLI APP, reviewed, paid in the ALLI t
   await assert.rejects(reqD('1400'), /up to 1300 ALLI now/);
   await settings({ freeTierWithdrawals: true, alliWithdrawalsEnabled: false, autoApproveBelow: '0' });
 });
+
+test('ALLI auto-withdraw: on, a withdrawal that passes the checks skips review; off, it waits; USDT keeps its own rule', async () => {
+  const u = await makeUser(t, { email: 'alli.auto@x.com', username: 'alliauto', activeDays: 30, balance: '500' });
+  await t.db.query('UPDATE users SET alli_balance = 10000 WHERE id = ?', [u]);
+  const req = (amount, currency = 'ALLI') => requestWithdrawal(t.ctx, { userId: u, toAddress: EXTERNAL, amount, currency });
+  await settings({ withdrawalsEnabled: true, alliWithdrawalsEnabled: true, minAlliWithdrawal: '1000', alliWithdrawalFee: '0', dailyAlliWithdrawalLimit: '5000', autoApproveBelow: '0', freeTierWithdrawals: true, alliAutoWithdraw: false });
+  assert.equal((await req('1000')).status, 'pending_review', 'off by default: staff review it');
+
+  await settings({ alliAutoWithdraw: true });
+  assert.equal((await currentSettings(t.db)).config.alliAutoWithdraw, true);
+  assert.equal((await req('3000')).status, 'approved', 'on: straight to the payout queue');
+  await assert.rejects(req('2000'), /daily withdrawal limit of 5000 ALLI/, 'the checks still apply');
+  assert.equal((await req('20', 'USDT')).status, 'pending_review', 'USDT withdrawals keep autoApproveBelow');
+  await settings({ alliAutoWithdraw: false });
+});
