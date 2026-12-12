@@ -42,3 +42,9 @@ test('the Garden referral program shows by default and the switch is kept', () =
   assert.equal(validateSettings(base).gardenReferralVisible, true);
   assert.equal(validateSettings({ ...base, gardenReferralVisible: false }).gardenReferralVisible, false);
 });
+
+test('reward decimals: 6 by default, staff choose 1 to 18, anything else is refused', () => {
+  assert.equal(validateSettings(base).gardenRewardDecimals, 6);
+  assert.equal(validateSettings({ ...base, gardenRewardDecimals: 10 }).gardenRewardDecimals, 10);
+  for (const bad of [0, 19, 2.5, '8']) assert.throws(() => validateSettings({ ...base, gardenRewardDecimals: bad }), /Reward decimals/);
+});

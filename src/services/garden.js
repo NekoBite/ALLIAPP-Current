@@ -472,6 +472,7 @@ export async function gardenView(db, userId, { now = new Date() } = {}) {
   return {
     enabled: cfg.gardenEnabled,
     lockMonths: cfg.gardenLockMonths,
+    rewardDecimals: cfg.gardenRewardDecimals ?? 6,
     membershipPrice: cfg.membershipPrice,
     alliPriceUsdt: cfg.alliPriceUsdt,
     alliBalance: fromUnits(toUnits(u?.alli_balance ?? '0')),

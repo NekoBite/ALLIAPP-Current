@@ -263,6 +263,7 @@ test('the USDT tree is off until staff switch it on; then seeds cost USDT, pay c
   const sponsor = await user({ activeDays: 30, balance: '0' });
   const b = await user({ balance: '500', sponsorId: sponsor });
   assert.equal((await gardenView(t.db, b)).usdtBalance, '500', 'the stake screen shows the in-app USDT a seed is paid from');
+  assert.equal((await gardenView(t.db, b)).rewardDecimals, 6, 'the app is told how many decimals to show');
   await settings({ gardenPools: pools({ usdt: { pctOfSale: '2' } }), gardenCommission: { levels: [{ type: 'percent', value: '10' }], requireActiveMembership: true, onStaffPlantings: false } });
   const k = key();
   const r = await buyUsdtSeeds(t.ctx, b, { seeds: 2, idempotencyKey: k });

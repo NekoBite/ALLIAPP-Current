@@ -1408,6 +1408,8 @@ async function pageGarden(el) {
         <label class="field">Team: app development + marketing (%)<input id="g-team" value="${esc(c.gardenTeamPct ?? '6')}" inputmode="decimal" ${dm}></label>
         <label class="field">Lock for new stakes (months)<input id="g-lock" type="number" min="1" max="60" value="${c.gardenLockMonths}" ${dOther}></label>
       </div>
+      <label class="field" style="margin-top:12px;max-width:320px">Reward decimals in the app (1–18)<input id="g-dec" type="number" min="1" max="18" value="${c.gardenRewardDecimals ?? 6}" ${dOther}></label>
+      <p class="note">How members see a Garden reward below 0.1 USDT, such as fruit they pick up: rounded to this many decimals (6: 0.000123). One too small for that reads "&lt; 0.000001"; add decimals to show it. From 0.1 USDT up a reward shows one decimal. Nothing is rounded in the books.</p>
       <label class="field" style="margin-top:12px;max-width:320px">Collect-all fee (ALLI per tap, 0 = free)<input id="g-fee" value="${esc(c.gardenCollectAllFeeAlli ?? '0')}" inputmode="decimal" ${dm}></label>
       <p class="note">Charged from the member's ALLI balance when they collect the fruit of more than one tree in one tap. Picking up one tree at a time is always free.</p>
       <p class="note" id="g-sum"></p>
@@ -1467,6 +1469,7 @@ async function pageGarden(el) {
     if (other) {
       next.gardenEnabled = $('#g-on', el).checked;
       next.gardenLockMonths = Number($('#g-lock', el).value);
+      next.gardenRewardDecimals = Number($('#g-dec', el).value);
       next.gardenPlantApproval = $('#g-appr', el).checked;
       next.gardenReferralVisible = $('#g-ref', el).checked;
       next.gardenOwnerView = $('#g-ownerview', el).value;
