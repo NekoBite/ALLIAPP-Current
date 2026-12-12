@@ -42,6 +42,8 @@
   .side2 { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; margin-top: 12px; } @media (max-width: 700px) { .side2 { grid-template-columns: 1fr; } }
   button:disabled { opacity: .5; cursor: default; }
   label.field { display: flex; flex-direction: column; gap: 4px; font-size: 12px; color: var(--muted); }
+  .pw { position: relative; display: flex; } .pw input { flex: 1; padding-right: 60px; }
+  .pw button { position: absolute; right: 10px; top: 50%; transform: translateY(-50%); font-size: 12px; }
   [hidden] { display: none !important; }
 
   /* Layout */
@@ -378,6 +380,19 @@ async function route() {
 }
 window.addEventListener('hashchange', route);
 
+/** Gives every password box a Show / Hide button, so staff can check what they typed. */
+function revealable(root) {
+  for (const input of root.querySelectorAll('input[type=password]')) {
+    if (input.parentElement.classList.contains('pw')) continue;
+    const wrap = document.createElement('span'); wrap.className = 'pw';
+    input.replaceWith(wrap); wrap.append(input);
+    const b = document.createElement('button'); b.type = 'button'; b.className = 'link'; b.textContent = 'Show';
+    b.setAttribute('aria-label', 'Show password');
+    b.onclick = () => { const on = input.type === 'password'; input.type = on ? 'text' : 'password'; b.textContent = on ? 'Hide' : 'Show'; b.setAttribute('aria-label', on ? 'Hide password' : 'Show password'); };
+    wrap.append(b);
+  }
+}
+
 function header(title, sub, actions = '') {
   return `<div class="head"><div><h1>${esc(title)}</h1><p>${esc(sub)}</p></div><div class="row">${actions}</div></div>`;
 }
@@ -401,6 +416,7 @@ function renderAuth(app) {
       <p><button type="button" class="link" id="a-skip">Skip for now</button></p></form>
     <p class="error" id="a-err"></p>
   </div></div>`;
+  revealable(app);
   const err = (m) => { $('#a-err').textContent = m || ''; };
   const show = (id) => { for (const f of ['f-email', 'f-pass', 'f-code', 'f-newpw']) $('#' + f).hidden = f !== id; err(); };
   const toCode = () => { $('#a-to').textContent = email; $('#a-code').value = ''; show('f-code'); $('#a-code').focus(); };
@@ -1492,12 +1508,13 @@ async function pageSettings(el) {
           <label class="field">Limit per member per 24 h (USDT, 0 = none)<input id="s-limit" value="${esc(c.dailyWithdrawalLimit)}" ${editable ? '' : 'disabled'}></label>
           <label class="field">Auto-approve up to (USDT, 0 = review all)<input id="s-auto" value="${esc(c.autoApproveBelow)}" ${editable ? '' : 'disabled'}></label>
         </div>
-        <div class="toggle" style="margin-top:14px"><div><h3 style="margin:0">ALLI withdrawals</h3><p class="note">Members send ALLI held in ALLI APP (from stars, or deposited) to their own wallet. The hot wallet pays them in the ALLI token, so it needs ALLI and BNB for gas. Every ALLI withdrawal waits for review on <a href="#/withdrawals">Withdrawals</a>.${s.alliEnabled === false ? ' <span class="warn">No ALLI contract is set on this network.</span>' : ''}</p></div>${sw('s-awd', c.alliWithdrawalsEnabled)}</div>
+        <div class="toggle" style="margin-top:14px"><div><h3 style="margin:0">ALLI withdrawals</h3><p class="note">Members send ALLI held in ALLI APP (from stars, or deposited) to their own wallet. The hot wallet pays them in the ALLI token, so it needs ALLI and BNB for gas. Unless auto-withdraw is on, every ALLI withdrawal waits for review on <a href="#/withdrawals">Withdrawals</a>.${s.alliEnabled === false ? ' <span class="warn">No ALLI contract is set on this network.</span>' : ''}</p></div>${sw('s-awd', c.alliWithdrawalsEnabled)}</div>
         <div class="grid g4" style="margin-top:12px">
           <label class="field">Minimum (ALLI)<input id="s-amin" value="${esc(c.minAlliWithdrawal ?? '1000')}" ${editable ? '' : 'disabled'}></label>
           <label class="field">Fee per withdrawal (ALLI)<input id="s-afee" value="${esc(c.alliWithdrawalFee ?? '0')}" ${editable ? '' : 'disabled'}></label>
           <label class="field">Limit per member per 24 h (ALLI, 0 = none)<input id="s-alimit" value="${esc(c.dailyAlliWithdrawalLimit ?? '0')}" ${editable ? '' : 'disabled'}></label>
         </div>
+        <div class="toggle" style="margin-top:14px"><div><h3 style="margin:0">Auto-withdraw ALLI</h3><p class="note">On: an ALLI withdrawal that passes every check (minimum, fee, the 24 h limit above, the free-tier rule) goes straight to the payout queue and is sent without staff review. Off: each one waits on <a href="#/withdrawals">Withdrawals</a>. Set a 24 h limit before turning this on.</p></div>${sw('s-aauto', c.alliAutoWithdraw === true)}</div>
         <div class="toggle" style="margin-top:14px"><div><h3 style="margin:0">Free tier may withdraw credit they did not deposit</h3><p class="note">Free tier: members with no active membership: they never bought one, or it ran out because they did not renew. Off: they may withdraw only USDT they deposited themselves. Commission, staff adjustments and old-account credit stay in their balance until they buy or renew a membership, so accounts made only to farm free credit cannot cash it out. On: no difference from paying members.</p></div>${sw('s-freewd', c.freeTierWithdrawals !== false)}</div></div>
       <div class="card"><div class="toggle"><div><h3 style="margin:0">Member-to-member transfers</h3><p class="note">Members send USDT from their balance, or ALLI held in the app, to another member by username or deposit address. Instant and final: no fee, no chain transaction, no review. Off at launch: turn on when you are ready.</p></div>${sw('s-tr', c.transfersEnabled === true)}</div>
         <div class="grid g4" style="margin-top:12px">
@@ -1521,7 +1538,7 @@ async function pageSettings(el) {
     withdrawalsEnabled: $('#s-wd', el).checked, freeTierWithdrawals: $('#s-freewd', el).checked,
     transfersEnabled: $('#s-tr', el).checked, minTransferUsdt: $('#s-trmin', el).value.trim(), dailyTransferUsdt: $('#s-trlimit', el).value.trim(),
     minTransferAlli: $('#s-tramin', el).value.trim(), dailyTransferAlli: $('#s-tralimit', el).value.trim(),
-    alliWithdrawalsEnabled: $('#s-awd', el).checked, minAlliWithdrawal: $('#s-amin', el).value.trim(), alliWithdrawalFee: $('#s-afee', el).value.trim(),
+    alliWithdrawalsEnabled: $('#s-awd', el).checked, alliAutoWithdraw: $('#s-aauto', el).checked, minAlliWithdrawal: $('#s-amin', el).value.trim(), alliWithdrawalFee: $('#s-afee', el).value.trim(),
     dailyAlliWithdrawalLimit: $('#s-alimit', el).value.trim(), minWithdrawal: $('#s-min', el).value.trim(), withdrawalFee: $('#s-fee', el).value.trim(),
     dailyWithdrawalLimit: $('#s-limit', el).value.trim(), autoApproveBelow: $('#s-auto', el).value.trim(),
     maxRunCycleAdjustment: Number($('#s-maxrc', el).value), webTestRun: $('#s-testrun', el).checked,

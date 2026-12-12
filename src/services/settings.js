@@ -34,8 +34,10 @@ export const SETTING_DEFAULTS = Object.freeze({
   // (the member's own same-email move, or staff approving it). 0 = off.
   legacyFreeMembershipDays: 30,
   withdrawalsEnabled: false,
-  // ALLI withdrawals (ALLI held in ALLI APP, sent as the ALLI token from the hot wallet). Always reviewed by staff.
+  // ALLI withdrawals (ALLI held in ALLI APP, sent as the ALLI token from the hot wallet).
   alliWithdrawalsEnabled: false,
+  // On: ALLI withdrawals that pass every check go straight to the payout queue, with no staff review. Off: staff review each one.
+  alliAutoWithdraw: false,
   minAlliWithdrawal: '1000',
   alliWithdrawalFee: '0',
   dailyAlliWithdrawalLimit: '0',
@@ -251,6 +253,7 @@ export function validateSettings(cfg) {
   if (toUnits(out.minTransferUsdt) <= 0n) throw new ValidationError('The minimum USDT transfer must be more than 0');
   if (toUnits(out.minTransferAlli) <= 0n) throw new ValidationError('The minimum ALLI transfer must be more than 0');
   out.alliWithdrawalsEnabled = w.alliWithdrawalsEnabled === true;
+  out.alliAutoWithdraw = w.alliAutoWithdraw === true;
   for (const key of ['minAlliWithdrawal', 'alliWithdrawalFee', 'dailyAlliWithdrawalLimit']) {
     let v;
     try { v = toUnits(w[key]); } catch { throw new ValidationError(`${key} must be a number`); }
