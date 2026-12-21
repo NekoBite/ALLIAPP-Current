@@ -17,6 +17,10 @@ already built). The next free migration is **031**._
 
 ### What changed since the last full verification (22 Nov)
 
+- **21 Dec: seasonal themes** (SITE-5, CR-017). The front page has no runner photos and an animated hero; holiday
+  themes are chosen in Back office › System › Seasonal theme (settings `siteSeason`, `siteSeasonUntil`,
+  `siteSeasonsOff`). The calendar is in `src/services/season.js` **and** alli-app's `src/features/landing/season.ts`:
+  change both together (the tests list the same dates). Lunar New Year dates are a table that ends in 2036.
 - **30 Nov to 2 Dec: the Garden and the back-office regroup** (#91 to #95; alli-app #78 to #81).
   - **Garden:** ALLI staking in **five pools** (OTC stakers / Apple, ALLI RUN members / Orange, investors / Mango, owner /
     Diamond, USDT tree / Cherry). Every sale pays each pool a % of its price straight into stakers' wallets in the

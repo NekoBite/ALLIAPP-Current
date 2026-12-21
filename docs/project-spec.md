@@ -362,6 +362,12 @@ is tracked as GitHub issues in both repositories (`docs/GITHUB-ISSUES.md`).
 - **SITE-4** Each member list (team, history, withdrawals, run cycles, stars) loads on its own. One that fails shows
   "Couldn't load this list. Try again"; an account that cannot load shows "We couldn't load your account" with Try again
   and Sign out. A 401 shows the landing page; maintenance mode shows its own screen.
+- **SITE-5** The front page wears a seasonal theme (Christmas, New Year, Lunar New Year, Valentine's Day, Easter,
+  Mother's Day, Father's Day, Summer, Autumn, Halloween, Thanksgiving): words, decoration and an accessory on the logo,
+  never a promise of a reward. Staff choose Automatic (the calendar in `src/services/season.js`, the same as alli-app's
+  `src/features/landing/season.ts`), Off, or one theme until an end date, and can skip themes (`siteSeason`,
+  `siteSeasonUntil`, `siteSeasonsOff`). `/api/public/info` carries the choice; `/api/public/season` gives it to any site.
+  Reduced motion shows the decoration still.
 
 ### 4.11 Transfers between members
 
@@ -492,6 +498,9 @@ Edited in the back office; versioned and audited (ADM-5). Source: `src/services/
 | `legacyStepAtSignup` | on | Whether new members are asked "Were you an AURA RUN member?" right after sign-up; off: they are sent a notice that opens it (LEG-7) |
 | `oldTeamVisible` | on | Whether the app may show a member their old AURA RUN team (hidden until the member ticks "Show my old AURA RUN team"); off: never sent |
 | `webTestRun` | on | Free test run button on `/classic` |
+| `siteSeason` | `auto` | The front page's seasonal theme: `auto` follows the calendar in `src/services/season.js`, `off` shows none, a theme's id (`newyear`, `christmas`, `valentines`, `lunarnewyear`, `easter`, `mothersday`, `fathersday`, `halloween`, `thanksgiving`, `summer`, `fall`) shows it now. Back office › Seasonal theme |
+| `siteSeasonUntil` | empty | Last day (UTC) a chosen theme stays on before going back to `auto`; empty = until changed. Cleared for `auto` and `off` |
+| `siteSeasonsOff` | none | Themes the calendar skips in `auto` |
 | `maxRunCycleAdjustment`, `maxStarAdjustment` | 300, 100 | Largest single staff adjustment |
 
 Environment (`.env`, `.env.payout`): see `.env.example` and the README for `DB_*`, `PUBLIC_URL`, `ADMIN_HOST`,
@@ -773,6 +782,7 @@ history, and the back office showed the address held more ALLI than had been cre
 | 2 Dec 2026 | Whitelists, trees given by staff, the admin-set ALLI for OTC trees and collect all with an ALLI fee (migrations 029, 030; `garden.whitelist`). #94 |
 | 2 Dec 2026 | The back office regrouped (RUN, Garden, Members, Finance, System), the RUN, Garden and Finance reports, shoe tiers and sorting on Members (ADM-8, ADM-9). #95 |
 | 2 Dec 2026 | The specification, the handover and the handoff brought up to date (CR-016). This change |
+| 21 Dec 2026 | The front page without the runner photos, an animated hero, and seasonal themes switched from the back office (SITE-5, CR-017); the web app rebuilt |
 
 ---
 
@@ -833,6 +843,7 @@ before this section existed were reconstructed from the pull requests and say so
 | CR-014 | 2 Dec 2026 | Owner, chat | OTC users can unstake the amount admin set for them; many trees of one or several kinds; a button to collect all fruit with an admin-set fee in ALLI | GAR-7, GAR-9, GAR-11 | Done (#94; alli-app #81) |
 | CR-015 | 2 Dec 2026 | Owner, chat | Regroup the admin side (RUN, Garden, Members, Finance, System) with executive report dashboards; shoe tier on Members with sorting; the USDT and ALLI to keep for withdrawals | ADM-8, ADM-9, DEC-18 | Done (#95) |
 | CR-016 | 2 Dec 2026 | Owner, chat | Update handoff, handover and project spec to be up to date | This document, `docs/HANDOVER.md`, `docs/handoff/live-site.md` | Done (this change) |
+| CR-017 | 21 Dec 2026 | Owner, chat | Remove the two people from the front page and make its header catch the eye; holiday themes (Christmas, New Year, Lunar New Year, Valentine's, Easter, Mother's Day, Father's Day, Summer, Autumn, Halloween, Thanksgiving) switched from the back office | SITE-5 | In progress (this change; alli-app branch `claude/dreamy-mccarthy-7zqz66`) |
 
 ### 15.4 What `npm run docs:check` verifies
 

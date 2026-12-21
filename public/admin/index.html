@@ -322,6 +322,7 @@ const PAGES = [
   { id: 'withdrawals', label: 'Withdrawals', icon: '⇪', allow: () => can('withdrawals.process') || can('finance.view'), render: pageWithdrawals },
   { group: 'System' },
   { id: 'settings', label: 'Settings', icon: '⚙', allow: () => true, render: pageSettings },
+  { id: 'season', label: 'Seasonal theme', icon: '❄', allow: () => true, render: pageSeason },
   { id: 'staff', label: 'Staff & Roles', icon: '⛨', allow: () => isSuper(), render: pageStaff },
   { id: 'audit', label: 'Admin Logs', icon: '☰', allow: () => can('audit.view'), render: pageAudit },
 ];
@@ -1479,6 +1480,55 @@ async function pageGarden(el) {
     pageGarden(el);
   };
   $('#g-save', el).onclick = ((fn) => () => fn().catch(fail))($('#g-save', el).onclick);
+}
+
+// ============================== Seasonal theme ==============================
+// The front page's holiday decoration (snow, hearts, falling leaves…). Automatic follows the calendar below; a chosen
+// theme stays on until its end date, then the calendar takes over again. Saved as settings: versioned and logged.
+async function pageSeason(el) {
+  const s = await api('/admin/season');
+  const editable = can('settings.edit');
+  const dis = editable ? '' : 'disabled';
+  const names = Object.fromEntries(s.calendar.map((x) => [x.id, x.name]));
+  const ids = [...new Set(s.calendar.map((x) => x.id))];
+  const mode = s.setting.siteSeason;
+  const off = new Set(s.setting.siteSeasonsOff);
+  const nowLabel = s.now.active === 'none' ? 'The normal front page (no theme)' : `${esc(names[s.now.active] || s.now.active)}`;
+  const why = s.now.mode === 'off' ? 'themes are switched off' : s.now.mode === 'auto' ? 'by the calendar' : `chosen by staff${s.setting.siteSeasonUntil ? `, until ${esc(s.setting.siteSeasonUntil)}` : ''}`;
+  const preview = (id) => `<a href="${esc(s.previewUrl)}/?season=${esc(id)}" target="_blank" rel="noopener">Preview</a>`;
+  el.innerHTML = header('Seasonal theme', 'Holiday decoration on the front page of the member site. Changes show the next time a visitor opens the page.') + `
+    <div class="grid" style="gap:14px">
+      <div class="card"><h3 style="margin:0">Visitors see now</h3>
+        <p style="font-size:18px;margin:8px 0"><b>${nowLabel}</b> <span class="note">(${why})</span></p>
+        <p class="note">The site uses each visitor's own date, so near midnight a visitor in another time zone may see the next or the last theme. Preview links show a theme only to you.</p></div>
+      <div class="card"><h3 style="margin:0">Which theme to show</h3>
+        <div class="grid g4" style="margin-top:12px">
+          <label class="field">Mode<select id="se-mode" ${dis}>
+            <option value="auto" ${mode === 'auto' ? 'selected' : ''}>Automatic (follow the calendar)</option>
+            <option value="off" ${mode === 'off' ? 'selected' : ''}>Off (normal front page)</option>
+            ${ids.map((id) => `<option value="${esc(id)}" ${mode === id ? 'selected' : ''}>Always: ${esc(names[id])}</option>`).join('')}
+          </select></label>
+          <label class="field" id="se-until-f">Until (last day, then back to Automatic; empty = until changed)<input id="se-until" type="date" value="${esc(s.setting.siteSeasonUntil || '')}" ${dis}></label>
+        </div>
+        <p class="note">Use "Always" to start a theme early, keep it on longer, or show one on a different date (e.g. Mother's Day on 12 August). Off hides every theme.</p></div>
+      <div class="card"><h3 style="margin:0">Calendar</h3><p class="note">In Automatic mode each theme turns on and off by itself on these dates. Untick a theme to skip it. When two overlap, the holiday wins over the season (Halloween over Autumn), and Lunar New Year wins its first week (New Year's Day to the 7th day) over Valentine's Day. Lunar New Year dates are listed up to 2036.</p>
+        <table><thead><tr><th>Show</th><th>Theme</th><th>From</th><th>To</th><th></th></tr></thead><tbody>
+        ${s.calendar.map((x) => `<tr><td><input type="checkbox" class="se-on" data-id="${esc(x.id)}" ${off.has(x.id) ? '' : 'checked'} ${dis}></td><td>${esc(x.name)}</td><td>${esc(x.from)}</td><td>${esc(x.to)}</td><td>${preview(x.id)}</td></tr>`).join('')}
+        </tbody></table></div>
+      <div class="row"><input id="se-note" placeholder="Note for the audit log (optional)" style="flex:1"><button class="primary" id="se-save" ${editable ? '' : 'disabled title="Needs the settings permission"'}>Save</button></div>
+    </div>`;
+  const syncUntil = () => { $('#se-until-f', el).style.display = ['auto', 'off'].includes($('#se-mode', el).value) ? 'none' : ''; };
+  $('#se-mode', el).onchange = syncUntil;
+  syncUntil();
+  // Each theme appears twice in the calendar (this year and next): both boxes are one switch.
+  el.querySelectorAll('.se-on').forEach((box) => { box.onchange = () => el.querySelectorAll(`.se-on[data-id="${box.dataset.id}"]`).forEach((b) => { b.checked = box.checked; }); });
+  $('#se-save', el).onclick = () => {
+    const m = $('#se-mode', el).value;
+    const skip = ids.filter((id) => !el.querySelector(`.se-on[data-id="${id}"]`).checked);
+    api('/admin/settings', { method: 'PUT', body: { note: $('#se-note', el).value || 'Seasonal theme', config: {
+      siteSeason: m, siteSeasonUntil: ['auto', 'off'].includes(m) ? '' : $('#se-until', el).value, siteSeasonsOff: skip,
+    } } }).then(() => { toast('Seasonal theme saved'); pageSeason(el); }).catch(fail);
+  };
 }
 
 // ============================== Settings ==============================
