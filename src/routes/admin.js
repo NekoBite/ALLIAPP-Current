@@ -26,6 +26,7 @@ import { shoeTierOf } from '../services/shoes.js';
 import { runReport, gardenReport, financeReport, membersByTier, TIER_RANK_SQL, tierRankArgs } from '../services/reports.js';
 import { plantForMember, approvePlant, rejectPlant, adminTrees, adminPools, dryRun, listWhitelist, addToWhitelist, removeFromWhitelist, searchMembers } from '../services/garden.js';
 import { toUnits, fromUnits } from '../lib/money.js';
+import { publicSeason, seasonCalendar } from '../services/season.js';
 import {
   PERMISSIONS, STAFF_ROLES, permissionsOf, can, listStaff, addStaff, updateStaff, setSuspended,
 } from '../services/staff.js';
@@ -581,6 +582,18 @@ export default async function adminRoutes(app) {
       if (s.suspended_at) throw new ValidationError('That member is suspended');
     }
     return saveSettings(db, { config: merged, note: req.body?.note ?? null, actorId: req.user.id, ip: req.ip });
+  });
+
+  // The seasonal-theme page: what visitors get today, and this year's and next year's calendar. Saved through /settings.
+  app.get('/season', need(null), async () => {
+    const { config } = await currentSettings(db);
+    const year = new Date().getUTCFullYear();
+    return {
+      setting: { siteSeason: config.siteSeason, siteSeasonUntil: config.siteSeasonUntil, siteSeasonsOff: config.siteSeasonsOff },
+      now: publicSeason(config),
+      calendar: [...seasonCalendar(year), ...seasonCalendar(year + 1)].filter((s) => s.to >= new Date().toISOString().slice(0, 10)).slice(0, 12),
+      previewUrl: cfg.publicUrl.replace(/\/+$/, ''),
+    };
   });
 
   app.get('/settings/history', need('finance.view'), async () => {

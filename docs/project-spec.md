@@ -492,6 +492,9 @@ Edited in the back office; versioned and audited (ADM-5). Source: `src/services/
 | `legacyStepAtSignup` | on | Whether new members are asked "Were you an AURA RUN member?" right after sign-up; off: they are sent a notice that opens it (LEG-7) |
 | `oldTeamVisible` | on | Whether the app may show a member their old AURA RUN team (hidden until the member ticks "Show my old AURA RUN team"); off: never sent |
 | `webTestRun` | on | Free test run button on `/classic` |
+| `siteSeason` | `auto` | The front page's seasonal theme: `auto` follows the calendar in `src/services/season.js`, `off` shows none, a theme's id (`newyear`, `christmas`, `valentines`, `lunarnewyear`, `easter`, `mothersday`, `fathersday`, `halloween`, `thanksgiving`, `summer`, `fall`) shows it now. Back office › Seasonal theme |
+| `siteSeasonUntil` | empty | Last day (UTC) a chosen theme stays on before going back to `auto`; empty = until changed. Cleared for `auto` and `off` |
+| `siteSeasonsOff` | none | Themes the calendar skips in `auto` |
 | `maxRunCycleAdjustment`, `maxStarAdjustment` | 300, 100 | Largest single staff adjustment |
 
 Environment (`.env`, `.env.payout`): see `.env.example` and the README for `DB_*`, `PUBLIC_URL`, `ADMIN_HOST`,

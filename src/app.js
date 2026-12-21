@@ -7,6 +7,7 @@ import path from 'node:path';
 import { existsSync } from 'node:fs';
 import { sessionUser } from './services/auth.js';
 import { currentSettings } from './services/settings.js';
+import { publicSeason } from './services/season.js';
 import { can, STAFF_ROLES } from './services/staff.js';
 import authRoutes from './routes/auth.js';
 import meRoutes from './routes/me.js';
@@ -119,7 +120,15 @@ export async function buildApp(ctx, { logger = true } = {}) {
       googleEnabled: googleEnabled(ctx.cfg),
       maintenance: config.maintenanceMode,
       maintenanceMessage: config.maintenanceMode ? config.maintenanceMessage : null,
+      // The front page's seasonal theme: the mode and the themes the calendar skips; the app works out the date itself.
+      season: publicSeason(config),
     };
+  });
+  // The same switch for the group's other websites: any origin may read it (it is public and holds nothing private).
+  app.get('/api/public/season', async (req, reply) => {
+    const { config } = await currentSettings(ctx.db);
+    reply.header('access-control-allow-origin', '*').header('cache-control', 'public, max-age=300');
+    return publicSeason(config);
   });
   app.get('/api/status', async () => {
     const { config } = await currentSettings(ctx.db);

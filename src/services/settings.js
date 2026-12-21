@@ -1,5 +1,6 @@
 import { toUnits, fromUnits } from '../lib/money.js';
 import { audit } from './audit.js';
+import { SEASON_IDS } from './season.js';
 
 export class ValidationError extends Error {
   constructor(message) { super(message); this.statusCode = 400; }
@@ -78,6 +79,12 @@ export const SETTING_DEFAULTS = Object.freeze({
   // The "Start test run" button on the member site (for accounts without a membership). Off removes it and refuses web test
   // runs; the app's endpoint is unaffected.
   webTestRun: true,
+  // The front page's seasonal theme (src/services/season.js): 'auto' follows the calendar, 'off' never shows one, a theme's
+  // id shows it now. `siteSeasonUntil` ('YYYY-MM-DD', UTC) is the last day a chosen theme stays on before going back to
+  // 'auto' ('' = until changed). `siteSeasonsOff` lists themes the calendar skips.
+  siteSeason: 'auto',
+  siteSeasonUntil: '',
+  siteSeasonsOff: [],
   // Step rewards, per shoe tier (the NFT shoe model): every `stepsPerReward` steps is one reward, which uses one run cycle
   // and pays `starsPerReward` stars. `dailyStarLimit` caps the stars a member can earn per day (UTC); 0 = no limit.
   // `runsPerRenewal` run cycles are added with every membership purchase or renewal. An inactive tier cannot start runs.
@@ -301,6 +308,15 @@ export function validateSettings(cfg) {
   }
   out.maxStarAdjustment = w.maxStarAdjustment;
   out.webTestRun = w.webTestRun !== false;
+  const seasonMode = String(w.siteSeason ?? 'auto');
+  if (!['auto', 'off', ...SEASON_IDS].includes(seasonMode)) throw new ValidationError(`siteSeason must be auto, off or one of: ${SEASON_IDS.join(', ')}`);
+  out.siteSeason = seasonMode;
+  const until = String(w.siteSeasonUntil ?? '').trim();
+  if (until && !(/^\d{4}-\d{2}-\d{2}$/.test(until) && !Number.isNaN(Date.parse(`${until}T00:00:00Z`)))) throw new ValidationError('siteSeasonUntil must be a date (YYYY-MM-DD) or empty');
+  out.siteSeasonUntil = SEASON_IDS.includes(seasonMode) ? until : '';
+  const off = Array.isArray(w.siteSeasonsOff) ? w.siteSeasonsOff : [];
+  if (off.some((id) => !SEASON_IDS.includes(id))) throw new ValidationError(`siteSeasonsOff may only list: ${SEASON_IDS.join(', ')}`);
+  out.siteSeasonsOff = SEASON_IDS.filter((id) => off.includes(id));
   out.shoeTiers = validateShoeTiers(w.shoeTiers);
   if (!Number.isInteger(w.goldDirectReferrals) || w.goldDirectReferrals < 1 || w.goldDirectReferrals > 1000) {
     throw new ValidationError('Gold needs a whole number of direct referrals from 1 to 1000');

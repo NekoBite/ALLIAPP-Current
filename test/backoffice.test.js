@@ -212,3 +212,33 @@ test('the members list names a sponsor without a username by their email, and th
   const d = (await req('GET', `/api/admin/members/${member}`, cookie)).json();
   assert.equal(d.upline[0].email, 'nameless.sponsor@x.com');
 });
+
+test('seasonal theme: staff with the settings permission choose it, and the public endpoints report it', async () => {
+  await makeUser(t, { email: 'season@x.com', username: 'seasonops' });
+  const { cookie: viewer } = await staffLogin(t, 'viewer@x.com', { permissions: ['members.view'] });
+  const { cookie: ops } = await staffLogin(t, 'season@x.com', { permissions: ['settings.edit'] });
+
+  const page = (await req('GET', '/api/admin/season', viewer)).json();
+  assert.equal(page.setting.siteSeason, 'auto');
+  assert.ok(page.calendar.length > 0 && page.calendar.every((c) => c.from && c.to && c.name));
+  assert.equal((await req('PUT', '/api/admin/settings', viewer, { config: { siteSeason: 'off' } })).statusCode, 403);
+
+  assert.equal((await req('PUT', '/api/admin/settings', ops, { config: { siteSeason: 'easter', siteSeasonUntil: '2099-01-31', siteSeasonsOff: ['fall', 'summer'] } })).statusCode, 200);
+  const info = (await req('GET', '/api/public/info')).json();
+  assert.deepEqual(info.season, { mode: 'easter', skip: ['summer', 'fall'], active: 'easter' });
+  const open = await req('GET', '/api/public/season');
+  assert.equal(open.headers['access-control-allow-origin'], '*');
+  assert.equal(open.json().active, 'easter');
+
+  // A chosen theme whose end date has passed goes back to the calendar.
+  await patchSettings({ siteSeasonUntil: '2000-01-01' });
+  assert.equal((await req('GET', '/api/public/season')).json().mode, 'auto');
+
+  for (const bad of [{ siteSeason: 'diwali' }, { siteSeasonsOff: ['nope'] }, { siteSeason: 'easter', siteSeasonUntil: '31/01/2099' }]) {
+    assert.equal((await req('PUT', '/api/admin/settings', ops, { config: bad })).statusCode, 400, JSON.stringify(bad));
+  }
+  // Automatic and Off clear the end date.
+  await req('PUT', '/api/admin/settings', ops, { config: { siteSeason: 'off', siteSeasonUntil: '2099-01-31' } });
+  assert.equal((await currentSettings(t.db)).config.siteSeasonUntil, '');
+  await patchSettings({ siteSeason: 'auto', siteSeasonsOff: [] });
+});
