@@ -144,6 +144,42 @@ test('live deposits: new members are watched, a dropped or silent socket reconne
   assert.equal(sockets.length, count, 'stopped: no more reconnects');
 });
 
+test('live deposits: a short drop raises no warning; a feed that stays down raises one', async () => {
+  const { FakeWS, sockets } = fakeSockets();
+  let down = false;
+  // While `down`, a new socket closes instead of opening.
+  class Flaky extends FakeWS {
+    constructor(url) {
+      super(url);
+      if (down) {
+        Object.defineProperty(this, 'onopen', { get: () => null, set() {} });
+        setTimeout(() => this.onclose?.(), 0);
+      }
+    }
+  }
+  const warnings = [];
+  const log = { info() {}, error() {}, warn: (o, m) => warnings.push(m) };
+  const provider = { async getBlockNumber() { return 1; }, async getTransactionReceipt() { return null; } };
+  const live = startLiveDeposits({
+    db: t.db, url: 'wss://rpc.example/ws', chain: t.cfg.chain, provider, log, WebSocketImpl: Flaky,
+    reconnectMs: 10, outageMs: 150,
+  });
+  try {
+    await until(() => live.status().connected, 'connected');
+    sockets[0].onclose();
+    await until(() => live.status().connected, 'reconnected');
+    await sleep(250);
+    assert.deepEqual(warnings, []);
+
+    down = true;
+    sockets.at(-1).onclose();
+    await sleep(500);
+    assert.deepEqual(warnings, ['live deposits: still disconnected']);
+  } finally {
+    live.stop();
+  }
+});
+
 test('deposit status: warns in plain words when deposits are not being credited promptly', async () => {
   await t.db.query("DELETE FROM worker_state WHERE name IN ('deposits.status', 'deposits.last_block')");
   assert.match((await depositStatus(t.db)).warning, /has not reported yet/);

@@ -352,6 +352,7 @@ is tracked as GitHub issues in both repositories (`docs/GITHUB-ISSUES.md`).
   addresses are removed before saving. Rows are kept 90 days: 2,000 at most, and 500 from apps. The app (alli-app
   `ERR-1`) reports to `POST /api/client-errors`, public and limited: 16 KB a report, 20 per address in 10 minutes, 60 a
   minute in total; wallet keys are removed.
+  The live deposit feed reconnecting is not an entry unless it stays down for 2 minutes.
 - **ADM-11** Members report a problem from the screen they are on (alli-app `ERR-2`, `POST /api/me/issues`): 5 to 2,000
   characters, an optional PNG, JPEG or WebP screenshot up to 2 MB, five reports an hour. The screen, platform, app
   version, device and what had just failed in their app come with it. Staff with `members.reports` read them under
@@ -802,6 +803,7 @@ history, and the back office showed the address held more ALLI than had been cre
 | 2 Dec 2026 | The back office regrouped (RUN, Garden, Members, Finance, System), the RUN, Garden and Finance reports, shoe tiers and sorting on Members (ADM-8, ADM-9). #95 |
 | 2 Dec 2026 | The specification, the handover and the handoff brought up to date (CR-016). This change |
 | 21 Dec 2026 | The front page without the runner photos, an animated hero, and seasonal themes switched from the back office (SITE-5, CR-017); the web app rebuilt |
+| 22 Dec 2026 | A brief drop of the live deposit feed no longer raises a warning (ADM-10) |
 | 22 Dec 2026 | The membership popups, join and expired (SITE-6, CR-021); the web app rebuilt |
 
 ---
