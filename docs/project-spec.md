@@ -381,6 +381,10 @@ is tracked as GitHub issues in both repositories (`docs/GITHUB-ISSUES.md`).
   `src/features/landing/season.ts`), Off, or one theme until an end date, and can skip themes (`siteSeason`,
   `siteSeasonUntil`, `siteSeasonsOff`). `/api/public/info` carries the choice; `/api/public/season` gives it to any site.
   Reduced motion shows the decoration still.
+- **SITE-6** A signed-in member with no running membership sees a popup on the app's home screen: **join** (never had one:
+  benefits and price) or **expired** (the end date, what stops without it, the run cycles they keep). Its button opens
+  the Buy tab of the USDT balance. It shows once per launch, and "Don't show this again today" hides it until the next
+  day. Everything in it comes from `GET /api/me`, so it follows the settings (alli-app `ACC-6`).
 
 ### 4.11 Transfers between members
 
@@ -798,6 +802,7 @@ history, and the back office showed the address held more ALLI than had been cre
 | 2 Dec 2026 | The back office regrouped (RUN, Garden, Members, Finance, System), the RUN, Garden and Finance reports, shoe tiers and sorting on Members (ADM-8, ADM-9). #95 |
 | 2 Dec 2026 | The specification, the handover and the handoff brought up to date (CR-016). This change |
 | 21 Dec 2026 | The front page without the runner photos, an animated hero, and seasonal themes switched from the back office (SITE-5, CR-017); the web app rebuilt |
+| 22 Dec 2026 | The membership popups, join and expired (SITE-6, CR-021); the web app rebuilt |
 
 ---
 
@@ -862,6 +867,7 @@ before this section existed were reconstructed from the pull requests and say so
 | CR-018 | 22 Dec 2026 | Owner, chat | Collect error logs and show them in the back office, under System | ADM-10 | Done (this change) |
 | CR-019 | 22 Dec 2026 | Owner, chat | Collect errors from the member app too | ADM-10 (alli-app ERR-1) | Done (this change) |
 | CR-020 | 22 Dec 2026 | Owner, chat | Members report a problem from the page they are on, for staff to investigate | ADM-11 (alli-app ERR-2) | Done (this change) |
+| CR-021 | 22 Dec 2026 | Owner, chat | A popup for people who are not members (benefits, price, link to buy) and for expired memberships (what they lose, link to renew) | SITE-6 (alli-app ACC-6) | Done (this change) |
 
 ### 15.4 What `npm run docs:check` verifies
 
