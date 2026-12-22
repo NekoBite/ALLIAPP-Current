@@ -23,6 +23,7 @@ import { shoeTierOf, shoeTierFrom } from '../services/shoes.js';
 import {
   memberLegacyStatus, claimByEmail, createLegacyRequest, memberLegacyMessage, dismissLegacyPrompt, markLegacyRead, oldTeam,
 } from '../services/legacy.js';
+import { createIssue } from '../services/issues.js';
 
 // Rate limits counted per signed-in member rather than per IP address: runners on one mobile network often share an IP,
 // and a run saves its steps every 30 seconds.
@@ -33,6 +34,10 @@ const perMember = (max) => ({
 export default async function meRoutes(app) {
   const { ctx } = app;
   app.addHook('preHandler', app.requireUser);
+
+  // Report a problem, with an optional screenshot (base64, so the body limit is above the 2 MB picture's).
+  app.post('/issues', { bodyLimit: 3 * 1024 * 1024, config: perMember(5) }, async (req) =>
+    createIssue(ctx.db, req.user.id, req.body));
 
   app.get('/', async (req) => {
     const u = req.user;
