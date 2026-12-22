@@ -1006,9 +1006,9 @@ function errorBadge(open) {
 async function pageErrors(el) {
   const rid = routeId;
   const f = { status: 'open', source: '', level: '', q: '', page: 1 };
-  const SOURCES = { web: 'Web server', deposits: 'Deposit watcher', payouts: 'Treasury worker' };
+  const SOURCES = { web: 'Web server', deposits: 'Deposit watcher', payouts: 'Treasury worker', app: 'Member app' };
   const options = (list) => list.map(([v, l]) => `<option value="${v}">${l}</option>`).join('');
-  el.innerHTML = header('Error Logs', 'What failed in the web server and the workers. A repeating problem is one line with a count. Kept for 90 days.', '<button id="er-ref">Refresh</button>') + `
+  el.innerHTML = header('Error Logs', 'What failed in the web server, the workers and members\' apps. A repeating problem is one line with a count. Kept for 90 days.', '<button id="er-ref">Refresh</button>') + `
     <form class="filters" id="ef">
       <label class="field">Show<select name="status">${options([['open', 'Open'], ['resolved', 'Resolved'], ['all', 'All']])}</select></label>
       <label class="field">Where<select name="source">${options([['', 'Everywhere'], ...Object.entries(SOURCES)])}</select></label>

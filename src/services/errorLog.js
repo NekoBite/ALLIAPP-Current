@@ -2,9 +2,12 @@
 // log, so staff see failures without SSH. Recording never throws: a broken database must not turn one error into two.
 import { createHash } from 'node:crypto';
 
-export const ERROR_SOURCES = Object.freeze(['web', 'deposits', 'payouts']);
+export const ERROR_SOURCES = Object.freeze(['web', 'deposits', 'payouts', 'app']);
 const KEEP_DAYS = 90;
 const KEEP_ROWS = 2000;
+// Reports from members' apps come from a public address, so they have their own limit: a flood of them can never push
+// the server's own errors out.
+const KEEP_APP_ROWS = 500;
 const PRUNE_EVERY_MS = 60 * 60_000;
 
 // Values that must never reach a page: RPC and SMTP addresses carry API keys and passwords.
@@ -37,11 +40,13 @@ const shape = (message) => message
 let prunedAt = 0;
 export async function pruneErrors(db) {
   await db.query('DELETE FROM error_logs WHERE last_seen_at < UTC_TIMESTAMP() - INTERVAL ? DAY', [KEEP_DAYS]);
-  await db.query(
-    `DELETE FROM error_logs WHERE id IN
-       (SELECT id FROM (SELECT id FROM error_logs ORDER BY last_seen_at DESC, id DESC LIMIT 100000 OFFSET ?) old)`,
-    [KEEP_ROWS],
-  );
+  for (const [test, keep] of [["source <> 'app'", KEEP_ROWS], ["source = 'app'", KEEP_APP_ROWS]]) {
+    await db.query(
+      `DELETE FROM error_logs WHERE id IN
+         (SELECT id FROM (SELECT id FROM error_logs WHERE ${test} ORDER BY last_seen_at DESC, id DESC LIMIT 100000 OFFSET ?) old)`,
+      [keep],
+    );
+  }
 }
 
 /**
@@ -85,6 +90,39 @@ export async function recordResult(db, what, r) {
   await recordError(db, {
     source: 'payouts', level, context: what,
     message: `${what}${r.id ? ` #${r.id}` : ''}: ${r.action.replace(/_/g, ' ')}${reason ? `: ${reason}` : ''}`,
+  });
+}
+
+const APP_PLATFORMS = ['web', 'ios', 'android'];
+const APP_KINDS = { crash: 'Crash', render: 'Screen failed to draw', unhandled: 'Unhandled error', handled: 'Recovered from' };
+
+const oneLine = (v, max) => (typeof v === 'string' ? v.replace(/\s+/g, ' ').trim().slice(0, max) : '');
+// A wallet key is 64 hex characters. Nothing the app reports needs one, so none is ever stored.
+const noKeys = (s) => s.replace(/\b(0x)?[0-9a-f]{64}\b/gi, '[hex]');
+
+/**
+ * A report sent by the member app (POST /api/client-errors). Everything in it is untrusted: each field is cut to size,
+ * unknown values are replaced, and it goes through the same redaction as the server's own errors.
+ */
+export async function recordAppError(db, body, userId = null) {
+  const b = body && typeof body === 'object' ? body : {};
+  const message = noKeys(oneLine(b.message, 500));
+  if (!message) return;
+  const platform = APP_PLATFORMS.includes(b.platform) ? b.platform : 'unknown';
+  // The app sends the route's pattern (/market/product/[id]); ids are dropped here too.
+  const screen = oneLine(b.screen, 100).split(/[?#]/)[0].replace(/\/r\/[^/]+/, '/r/[code]').replace(/\d+/g, '#') || '/';
+  const version = oneLine(b.version, 30);
+  // The site's own script addresses keep their file and line: they are what makes a web stack trace readable.
+  const stack = typeof b.stack === 'string'
+    ? noKeys(b.stack.slice(0, 6000)).replace(/https?:\/\/[^\s/)]+(?=\/(?:demo\/)?_expo\/)/g, '')
+    : '';
+  await recordError(db, {
+    source: 'app',
+    level: b.kind === 'handled' ? 'warn' : 'error',
+    context: `${platform} ${screen}`,
+    message: APP_KINDS[b.kind] ?? APP_KINDS.unhandled,
+    err: { message, stack: [version && `App version ${version}`, stack].filter(Boolean).join('\n') || undefined },
+    userId,
   });
 }
 

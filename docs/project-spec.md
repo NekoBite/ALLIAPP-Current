@@ -346,10 +346,12 @@ is tracked as GitHub issues in both repositories (`docs/GITHUB-ISSUES.md`).
     shortfall: what has to be kept for every withdrawal to be paid. Also what the hot wallet needs for the approved
     queue, gas, and 30 days of money in and out.
 - **ADM-10** Error Logs (System, `audit.view`) shows what failed in the web server (every 500, sign-in with Google,
-  email, background jobs, crashes), the deposit watcher and the treasury worker (`src/services/errorLog.js`,
-  `GET /api/admin/errors`). One row per distinct problem with a count and first and last time; staff mark it resolved
-  (audited), and it opens again if it recurs. Configured secrets, URL paths and logins, and full email addresses are
-  removed before saving. Rows are kept 90 days, 2,000 at most. Errors in the member's app or browser are not collected.
+  email, background jobs, crashes), the deposit watcher, the treasury worker (`src/services/errorLog.js`,
+  `GET /api/admin/errors`) and members' apps. One row per distinct problem with a count and first and last time; staff
+  mark it resolved (audited), and it opens again if it recurs. Configured secrets, URL paths and logins, and full email
+  addresses are removed before saving. Rows are kept 90 days: 2,000 at most, and 500 from apps. The app (alli-app
+  `ERR-1`) reports to `POST /api/client-errors`, public and limited: 16 KB a report, 20 per address in 10 minutes, 60 a
+  minute in total; wallet keys are removed.
 - **ADM-9** Members shows each member's shoe tier (worked out in SQL with the rule in `src/services/shoes.js`), their ALLI
   in the app and staked in the Garden, and a summary by tier (members, active memberships, ALLI in the app, staked and in
   total, USDT). The list filters by tier and sorts by any column (click a column title; again to reverse) or from the
@@ -851,6 +853,7 @@ before this section existed were reconstructed from the pull requests and say so
 | CR-016 | 2 Dec 2026 | Owner, chat | Update handoff, handover and project spec to be up to date | This document, `docs/HANDOVER.md`, `docs/handoff/live-site.md` | Done (this change) |
 | CR-017 | 21 Dec 2026 | Owner, chat | Remove the two people from the front page and make its header catch the eye; holiday themes (Christmas, New Year, Lunar New Year, Valentine's, Easter, Mother's Day, Father's Day, Summer, Autumn, Halloween, Thanksgiving) switched from the back office | SITE-5 | In progress (this change; alli-app branch `claude/dreamy-mccarthy-7zqz66`) |
 | CR-018 | 22 Dec 2026 | Owner, chat | Collect error logs and show them in the back office, under System | ADM-10 | Done (this change) |
+| CR-019 | 22 Dec 2026 | Owner, chat | Collect errors from the member app too | ADM-10 (alli-app ERR-1) | Done (this change) |
 
 ### 15.4 What `npm run docs:check` verifies
 
