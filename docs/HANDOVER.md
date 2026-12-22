@@ -89,7 +89,7 @@ is in **Admin Logs**. What failed (the website and both workers) is in **Error L
 - Old accounts: answer requests (the badge shows how many wait).
 - The back-up folder (`$HOME/allirun-backups`) has recent files. `scripts/deploy.sh` makes one before every deploy; take
   a daily one as well (cheat sheet, "Database backup") and copy it off the server.
-- NodeReal's dashboard: daily compute use under about 300,000 units keeps the free plan enough.
+- NodeReal's dashboard: daily compute use should stay well under 16M units (the paid plan is about 500M a month).
 - Move surplus from the hot wallet to the treasury.
 - Look at the **RUN report** (revenue, memberships, runs) and **Members**, which now shows each member's shoe tier and the
   ALLI each tier holds (click a column title to sort).

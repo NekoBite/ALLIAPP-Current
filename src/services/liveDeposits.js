@@ -16,13 +16,15 @@ const ADDRESS_BATCH = 200;
  *
  * The socket is kept honest: a heartbeat (eth_blockNumber) that gets no answer drops and reopens it, a closed socket
  * reopens with backoff, and the address list is re-read so new members' deposit addresses are watched within
- * `refreshMs`.
+ * `refreshMs`. Providers close sockets now and then, so a drop is only a line in the process log; a warning (and with it
+ * an Error Logs entry) is raised when the feed is still down `outageMs` later.
  *
  * Returns { status(), stop() }. `WebSocketImpl` is the browser-style WebSocket (Node 22's global); tests pass a fake.
  */
 export function startLiveDeposits({
   db, url, chain, provider, log = console, WebSocketImpl = globalThis.WebSocket,
   refreshMs = 30_000, heartbeatMs = 20_000, requestTimeoutMs = 10_000, retryMs = 2_000, maxTries = 90, reconnectMs = 1_000,
+  outageMs = 120_000,
   onCredited = () => {},
 }) {
   if (!WebSocketImpl) throw new Error('No WebSocket in this Node.js (needs Node 22 or later).');
@@ -36,6 +38,7 @@ export function startLiveDeposits({
   let lastMessageAt = null;
   let connectedAt = null;
   let reconnectTimer = null;
+  let outageTimer = null; // runs from the first drop until connected again
   let refreshing = false;
   const pending = new Map();
   const inflight = new Set();
@@ -155,7 +158,9 @@ export function startLiveDeposits({
     }
     pending.clear();
     if (stopped) return;
-    if (wasConnected) log.warn?.({ reason }, 'live deposits: disconnected; reconnecting');
+    if (wasConnected) log.info?.({ reason }, 'live deposits: disconnected; reconnecting');
+    // Also covers a feed that never connects. Once per outage.
+    outageTimer ??= setTimeout(() => log.warn?.({ reason }, 'live deposits: still disconnected'), outageMs);
     reconnectTimer = setTimeout(connect, backoff);
     backoff = Math.min(backoff * 2, 30_000);
   }
@@ -181,6 +186,8 @@ export function startLiveDeposits({
         await watch(true);
         if (ws !== socket) return;
         connected = true;
+        clearTimeout(outageTimer);
+        outageTimer = null;
         connectedAt = new Date();
         backoff = reconnectMs;
         log.info?.('live deposits: connected');
@@ -214,6 +221,7 @@ export function startLiveDeposits({
       stopped = true;
       clearInterval(heartbeat);
       clearInterval(refresh);
+      clearTimeout(outageTimer);
       if (reconnectTimer) clearTimeout(reconnectTimer);
       drop('stopped');
     },

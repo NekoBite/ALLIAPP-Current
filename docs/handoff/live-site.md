@@ -196,22 +196,24 @@ npm run make-superadmin -- you@example.com
 
 ## Decisions already made
 
-- **The blockchain connection (RPC) is NodeReal's free MegaNode plan** (since 2026-11-23).
+- **The blockchain connection (RPC) is NodeReal MegaNode** (since 2026-11-23; a paid plan since December 2026).
   - `.env` on the server: `BSC_RPC_URL=https://bsc-mainnet.nodereal.io/v1/<key>` and
     `BSC_WS_URL=wss://bsc-mainnet.nodereal.io/ws/v1/<key>`, the same key in both. The key is only in the server's
     `.env`, never in git. It was once pasted into a chat, so the owner may replace it: create a new key in NodeReal and
     put it in both lines, then restart both workers.
-  - The plan, as the owner's NodeReal dashboard shows it: **10M CU a month, 150 CU a second**. `eth_getLogs` costs 50
-    CU, so at most 3 a second.
+  - The plan, as the owner's NodeReal dashboard showed on 2026-12-22: **about 500M CU a month, 700 CU a second**. The
+    free plan before it (10M CU a month) ran out. `eth_getLogs` costs 50 CU.
   - Both workers use `BSC_RPC_URL`: the deposit watcher and the payout worker (balances, withdrawals, sweeps). Only the
     deposit watcher uses `BSC_WS_URL`.
   - `DEPOSIT_BLOCK_CHUNK` is **not set** (default 1,000 blocks per `eth_getLogs`). Leave it unset on NodeReal: a small
     value made catching up take hours and cost far more CU.
-  - Budget: the deposit backstop check (once a minute while the live feed is up) is about 2.2M CU a month. The payout
-    worker's use was not measured yet. To stay within 10M a month, daily **CU Usage** on the NodeReal dashboard should
-    stay under about 300,000. If it is higher: `PAYOUT_POLL_MS=30000` and `WALLETS_POLL_MS=120000` in `.env`, then
-    `pm2 restart allirun-payouts --update-env`. Upgrade only if that is not enough (NodeReal Growth was $39 a month
-    for 500M CU in Nov 2026).
+  - Budget: the deposit backstop check asks `eth_getLogs` once per 200 deposit addresses every minute (4 calls at 644
+    addresses, about 9M CU a month), and grows with the member count. If daily **CU Usage** on the dashboard nears 16M,
+    raise `DEPOSIT_BACKSTOP_POLL_MS` (under 300000, or the back office reports the watcher as late).
+  - Providers close the live WebSocket now and then. A warning reaches Error Logs only when it stays down for 2 minutes;
+    every drop is still in `pm2 logs allirun-deposits`.
+  - If CU use climbs: `PAYOUT_POLL_MS=30000` and `WALLETS_POLL_MS=120000` in `.env`, then
+    `pm2 restart allirun-payouts --update-env`.
   - Rejected: 1rpc.io free (ran out), BNB Chain's public `bsc-dataseed` (refuses `eth_getLogs`), QuickNode's free plan
     (5 blocks per `eth_getLogs`; its webhooks need the $49 Build plan), and paid webhook services (Moralis, GetBlock):
     the WebSocket subscription is as fast and costs nothing extra.
