@@ -9,7 +9,7 @@ import { sessionUser } from './services/auth.js';
 import { currentSettings } from './services/settings.js';
 import { publicSeason } from './services/season.js';
 import { can, STAFF_ROLES } from './services/staff.js';
-import { recordError } from './services/errorLog.js';
+import { recordError, recordAppError } from './services/errorLog.js';
 import authRoutes from './routes/auth.js';
 import meRoutes from './routes/me.js';
 import adminRoutes from './routes/admin.js';
@@ -108,6 +108,18 @@ export async function buildApp(ctx, { logger = true } = {}) {
   await app.register(meRoutes, { prefix: '/api/me' });
   await app.register(adminRoutes, { prefix: '/api/admin' });
   app.get('/api/health', async () => ({ ok: true }));
+  // Errors from the member app (web and phone), for the back office's Error Logs. Public, because the app also fails
+  // before sign-in, so it is limited per address and in total, and the body is capped.
+  const reports = { since: 0, count: 0 };
+  app.post('/api/client-errors', {
+    bodyLimit: 16 * 1024,
+    config: { rateLimit: { max: 20, timeWindow: '10 minutes' } },
+  }, async (req, reply) => {
+    if (Date.now() - reports.since > 60_000) Object.assign(reports, { since: Date.now(), count: 0 });
+    reports.count += 1;
+    if (reports.count <= 60) await recordAppError(ctx.db, req.body, req.user?.id ?? null);
+    return reply.code(204).send();
+  });
   // Numbers the public sign-up page shows. Read from the live settings so the page can never
   // advertise a price or commission rate that is not what the system actually pays.
   app.get('/api/public/info', async () => {

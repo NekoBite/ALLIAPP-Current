@@ -82,6 +82,47 @@ test('secrets, URL keys and email addresses are removed before saving', () => {
   } finally { delete process.env.SMTP_URL; }
 });
 
+const report = (payload, cookie) => t.app.inject({ method: 'POST', url: '/api/client-errors', headers: cookie ? { cookie } : {}, payload });
+
+test('the member app can report an error, signed in or not; it is cut to size and cleaned', async () => {
+  const key = `0x${'ab'.repeat(32)}`;
+  const body = {
+    message: `boom with ${key} for bob@example.com`, kind: 'render', platform: 'web', version: '0.1.0', screen: '/r/somebody?x=1',
+    stack: 'Error: boom\n at f (https://alliapp.io/_expo/static/js/web/entry-abc.js:1:234)',
+  };
+  assert.equal((await report(body, member)).statusCode, 204);
+  assert.equal((await report({ message: 'x', platform: '<img>', kind: 'handled' })).statusCode, 204);
+  assert.equal((await report({ nothing: true })).statusCode, 204);
+  assert.equal((await report({ message: 'y'.repeat(20_000) })).statusCode, 413);
+  const rows = (await list('?source=app')).rows;
+  assert.equal(rows.length, 2);
+  const first = rows.find((r) => r.level === 'error');
+  assert.equal(first.context, 'web /r/[code]');
+  assert.equal(first.user, 'member@x.com');
+  assert.match(first.message, /^Screen failed to draw: boom with \[hex\] for bo\*\*\*@example\.com$/);
+  assert.match(first.detail, /App version 0\.1\.0\n.*\n at f \(\/_expo\/static\/js\/web\/entry-abc\.js:1:234\)/);
+  assert.equal(rows.find((r) => r.level === 'warn').context, 'unknown /');
+});
+
+test('one address cannot report without limit', async () => {
+  let last;
+  for (let i = 0; i < 25; i += 1) last = await report({ message: 'again' });
+  assert.equal(last.statusCode, 429);
+});
+
+test('a flood of app reports does not push out server errors', async () => {
+  await t.db.query(
+    `INSERT INTO error_logs (fingerprint, source, level, context, message)
+     SELECT SHA2(CONCAT('flood', seq), 256), 'app', 'error', 'web /', 'flood' FROM seq_1_to_600`,
+  );
+  const [[before]] = await t.db.query("SELECT COUNT(*) AS n FROM error_logs WHERE source <> 'app'");
+  await pruneErrors(t.db);
+  const [[app]] = await t.db.query("SELECT COUNT(*) AS n FROM error_logs WHERE source = 'app'");
+  const [[after]] = await t.db.query("SELECT COUNT(*) AS n FROM error_logs WHERE source <> 'app'");
+  assert.equal(Number(app.n), 500);
+  assert.equal(after.n, before.n);
+});
+
 test('old entries are pruned', async () => {
   await t.db.query("UPDATE error_logs SET last_seen_at = UTC_TIMESTAMP() - INTERVAL 91 DAY WHERE source = 'payouts'");
   await pruneErrors(t.db);
