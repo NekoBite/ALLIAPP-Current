@@ -9,6 +9,7 @@ import { sessionUser } from './services/auth.js';
 import { currentSettings } from './services/settings.js';
 import { publicSeason } from './services/season.js';
 import { can, STAFF_ROLES } from './services/staff.js';
+import { recordError } from './services/errorLog.js';
 import authRoutes from './routes/auth.js';
 import meRoutes from './routes/me.js';
 import adminRoutes from './routes/admin.js';
@@ -86,10 +87,15 @@ export async function buildApp(ctx, { logger = true } = {}) {
     }
   });
 
-  app.setErrorHandler((err, req, reply) => {
+  app.setErrorHandler(async (err, req, reply) => {
     const status = err.statusCode && err.statusCode < 500 ? err.statusCode : 500;
-    if (status === 500) req.log.error(err);
-    reply.code(status).send({
+    if (status === 500) {
+      req.log.error(err);
+      // The route's pattern, not the address asked for: no ids, query strings or emails.
+      const route = req.routeOptions?.url ?? req.url.split('?')[0];
+      await recordError(ctx.db, { context: `${req.method} ${route}`, err, userId: req.user?.id ?? null });
+    }
+    return reply.code(status).send({
       error: status === 500 ? 'Something went wrong' : err.message,
       ...(status === 429 && err.retryAfter ? { retryAfter: err.retryAfter } : {}),
       // A locked password sign-in says how long the lock lasts, so the screen can offer the emailed code instead of

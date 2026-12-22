@@ -6,6 +6,7 @@ import { isAppClient } from '../lib/session.js';
 import { CHALLENGE_RE, issueAppCode, exchangeAppCode } from '../services/appAuth.js';
 import { audit } from '../services/audit.js';
 import { STAFF_ROLES } from '../services/staff.js';
+import { recordError } from '../services/errorLog.js';
 
 const GOOGLE_COOKIE = 'g_oauth';
 const REF_RE = /^[A-Za-z0-9_]{3,20}$/;
@@ -119,6 +120,7 @@ export default async function authRoutes(app) {
     } catch (err) {
       if (GOOGLE_FAIL[err.reason]) return back(reply, GOOGLE_FAIL[err.reason], forApp);
       req.log.warn({ err: err.message }, 'google sign-in failed');
+      await recordError(ctx.db, { level: 'warn', context: 'google sign-in', err });
       return back(reply, 'google_failed', forApp);
     }
   });

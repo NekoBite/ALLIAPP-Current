@@ -16,6 +16,7 @@ import { processNextPayout } from '../services/payouts.js';
 import { processNextSweep, takeSweepRequest } from '../services/sweeps.js';
 import { processNextTransfer, recordWallets } from '../services/hotwallet.js';
 import { toUnits } from '../lib/money.js';
+import { recordCrashes, recordError, recordResult } from '../services/errorLog.js';
 
 const cfg = loadConfig();
 const key = process.env.PAYOUT_PRIVATE_KEY || process.env.TREASURY_PRIVATE_KEY;
@@ -25,6 +26,8 @@ if (!cfg.chain.rpcUrl || !key) {
 }
 
 const db = createPool(cfg.db);
+recordCrashes(db, 'payouts');
+const failed = (context, err) => recordError(db, { source: 'payouts', context, err });
 const ctx = { cfg, db, mailer: createMailer(cfg.smtp, console, { publicUrl: cfg.publicUrl }), log: console };
 const hot = createPayoutWallet({
   rpcUrl: cfg.chain.rpcUrl, privateKey: key, usdtAddress: cfg.chain.usdtAddress, alliAddress: cfg.chain.alliAddress, chainId: cfg.chain.chainId,
@@ -36,6 +39,7 @@ if (!mnemonic) {
   console.log('DEPOSIT_MNEMONIC is not set: sweeping is off.');
 } else if (!seedMatchesXpub(mnemonic, cfg.depositXpub)) {
   console.error('DEPOSIT_MNEMONIC does not give the same deposit addresses as DEPOSIT_XPUB: sweeping is off.');
+  await failed('sweeping', 'DEPOSIT_MNEMONIC does not give the same deposit addresses as DEPOSIT_XPUB: sweeping is off');
 } else {
   sweeper = createSweepChain({
     rpcUrl: cfg.chain.rpcUrl, mnemonic, usdtAddress: cfg.chain.usdtAddress, alliAddress: cfg.chain.alliAddress, chainId: cfg.chain.chainId,
@@ -70,11 +74,15 @@ async function loop() {
     try {
       // Balances of the hot wallet and the treasury for the back office, and the low-BNB alert.
       if (Date.now() >= nextWalletsLook) {
-        await recordWallets(ctx, hot).catch((err) => console.error('reading wallet balances failed', err.shortMessage || err.message));
+        await recordWallets(ctx, hot).catch(async (err) => {
+          console.error('reading wallet balances failed', err.shortMessage || err.message);
+          await failed('reading wallet balances', err);
+        });
         nextWalletsLook = Date.now() + WALLETS_MS;
       }
       const r = await processNextPayout(ctx, hot, opts);
       if (r.action !== 'idle') console.log(JSON.stringify(r));
+      await recordResult(db, 'withdrawal', r);
       if (['sent', 'failed', 'dropped', 'broadcast', 'skipped'].includes(r.action)) wait = 1_000;
       if (['confirming', 'waiting'].includes(r.action)) wait = 3_000;
       // Moves to the treasury, when no withdrawal is on its way.
@@ -82,6 +90,7 @@ async function loop() {
         const t = await processNextTransfer(ctx, hot, opts);
         if (t.action !== 'idle') {
           console.log(JSON.stringify({ transfer: t }));
+          await recordResult(db, 'treasury move', t);
           wait = Math.min(wait, ['confirming', 'waiting', 'waiting_hot_wallet'].includes(t.action) ? 3_000 : 1_000);
           nextWalletsLook = Math.min(nextWalletsLook, Date.now() + 5_000);
         }
@@ -94,12 +103,14 @@ async function loop() {
         if (busy || Date.now() >= nextSweepLook) {
           const s = await processNextSweep(ctx, hot, sweeper, { ...sweepOpts, hotWalletAddress: hot.address });
           if (s.action !== 'idle') console.log(JSON.stringify({ sweep: s }));
+          await recordResult(db, 'sweep', s);
           if (['idle', 'insufficient_gas', 'seed_mismatch', 'failed'].includes(s.action)) nextSweepLook = Date.now() + SWEEP_IDLE_MS;
           else if (s.action !== 'waiting_treasury') wait = Math.min(wait, ['confirming', 'confirming_gas', 'waiting', 'waiting_gas'].includes(s.action) ? 3_000 : 1_000);
         }
       }
     } catch (err) {
       console.error('treasury worker step failed; will retry', err);
+      await failed('treasury worker step', err);
     }
     await new Promise((res) => setTimeout(res, wait));
   }

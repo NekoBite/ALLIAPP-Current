@@ -4,6 +4,7 @@ import { createMailer } from './lib/mailer.js';
 import { buildApp } from './app.js';
 import { createChainReader } from './lib/chainReader.js';
 import { startNotificationJobs } from './services/notify.js';
+import { recordCrashes, recordingLog } from './services/errorLog.js';
 
 const cfg = loadConfig();
 if (cfg.isProd && !cfg.depositXpub) {
@@ -12,8 +13,12 @@ if (cfg.isProd && !cfg.depositXpub) {
 }
 
 const db = createPool(cfg.db);
+recordCrashes(db, 'web');
 // Read-only chain access (members' own-wallet ALLI, crediting a missed deposit from the back office). Null without an RPC.
-const chainReader = createChainReader({ rpcUrl: cfg.chain.rpcUrl, chainId: cfg.chain.chainId, usdtAddress: cfg.chain.usdtAddress, alliAddress: cfg.chain.alliAddress });
+const chainReader = createChainReader({
+  rpcUrl: cfg.chain.rpcUrl, chainId: cfg.chain.chainId, usdtAddress: cfg.chain.usdtAddress, alliAddress: cfg.chain.alliAddress,
+  log: recordingLog(db, 'web', 'reading the chain', console),
+});
 const ctx = { cfg, db, mailer: null, chainReader };
 const app = await buildApp(ctx);
 ctx.mailer = createMailer(cfg.smtp, app.log, { publicUrl: cfg.publicUrl });

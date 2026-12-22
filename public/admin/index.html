@@ -325,6 +325,7 @@ const PAGES = [
   { id: 'season', label: 'Seasonal theme', icon: '❄', allow: () => true, render: pageSeason },
   { id: 'staff', label: 'Staff & Roles', icon: '⛨', allow: () => isSuper(), render: pageStaff },
   { id: 'audit', label: 'Admin Logs', icon: '☰', allow: () => can('audit.view'), render: pageAudit },
+  { id: 'errors', label: 'Error Logs', icon: '⚠', allow: () => can('audit.view'), render: pageErrors },
 ];
 
 // A page that keeps itself current: calls `fn` every `ms` while the tab is visible, and never while the person is typing, has a
@@ -364,7 +365,7 @@ async function route() {
     <aside>
       <div class="brand"><img src="/logo.svg" alt="" width="28" height="28" style="border-radius:8px;vertical-align:middle;margin-right:8px">ALLI <span>RUN</span><small>BACK OFFICE</small></div>${testnet}
       <nav>${PAGES.map((p) => (p.group ? `<h6>${p.group.toUpperCase()}</h6>`
-        : p.allow() ? `<a href="#/${p.id}" class="${p.id === page.id ? 'on' : ''}"><span>${p.icon}</span>${p.label}${p.id === 'withdrawals' ? '<span class="badge" id="w-badge" hidden></span>' : p.id === 'legacy' ? '<span class="badge" id="l-badge" hidden></span>' : ''}</a>` : '')).join('')}</nav>
+        : p.allow() ? `<a href="#/${p.id}" class="${p.id === page.id ? 'on' : ''}"><span>${p.icon}</span>${p.label}${p.id === 'withdrawals' ? '<span class="badge" id="w-badge" hidden></span>' : p.id === 'legacy' ? '<span class="badge" id="l-badge" hidden></span>' : p.id === 'errors' ? '<span class="badge" id="e-badge" hidden></span>' : ''}</a>` : '')).join('')}</nav>
       <div class="me"><div class="who"><b>${esc(state.me.email)}</b><small>${esc(state.me.role)}</small></div>
         <button class="link" id="logout" title="Sign out">Sign out</button></div>
     </aside>
@@ -377,6 +378,7 @@ async function route() {
   if (can('members.legacy')) {
     api('/admin/legacy').then((r) => { const b = $('#l-badge'); const n = r.requests.open + r.requests.needsInfo; if (b && n) { b.hidden = false; b.textContent = n; } }).catch(() => {});
   }
+  if (can('audit.view')) api('/admin/errors').then((r) => errorBadge(r.open)).catch(() => {});
   try { await page.render($('#page')); } catch (err) { $('#main').innerHTML = `<div class="card error">${esc(err.message)}</div>`; }
 }
 window.addEventListener('hashchange', route);
@@ -993,6 +995,53 @@ async function pageAudit(el) {
   };
   $('#af', el).onsubmit = (e) => { e.preventDefault(); Object.assign(f, Object.fromEntries(new FormData(e.target)), { page: 1 }); draw().catch(fail); };
   await draw();
+}
+
+// ============================== Error logs ==============================
+function errorBadge(open) {
+  const b = $('#e-badge');
+  if (b) { b.hidden = !open; b.textContent = open; }
+}
+
+async function pageErrors(el) {
+  const rid = routeId;
+  const f = { status: 'open', source: '', level: '', q: '', page: 1 };
+  const SOURCES = { web: 'Web server', deposits: 'Deposit watcher', payouts: 'Treasury worker' };
+  const options = (list) => list.map(([v, l]) => `<option value="${v}">${l}</option>`).join('');
+  el.innerHTML = header('Error Logs', 'What failed in the web server and the workers. A repeating problem is one line with a count. Kept for 90 days.', '<button id="er-ref">Refresh</button>') + `
+    <form class="filters" id="ef">
+      <label class="field">Show<select name="status">${options([['open', 'Open'], ['resolved', 'Resolved'], ['all', 'All']])}</select></label>
+      <label class="field">Where<select name="source">${options([['', 'Everywhere'], ...Object.entries(SOURCES)])}</select></label>
+      <label class="field">Level<select name="level">${options([['', 'Errors and warnings'], ['error', 'Errors'], ['warn', 'Warnings']])}</select></label>
+      <label class="field">Search<input name="q" placeholder="e.g. sweep, /api/me/buy"></label>
+      <button class="primary">Search</button></form><div id="et"></div>`;
+  const draw = async () => {
+    const r = await api(`/admin/errors?${new URLSearchParams(Object.entries(f).filter(([, v]) => v))}`);
+    if (rid !== routeId) return;
+    errorBadge(r.open);
+    const wrap = $('#et', el);
+    // Keep the details a person has open while the page refreshes itself.
+    const opened = new Set([...wrap.querySelectorAll('details[open]')].map((d) => d.dataset.id));
+    wrap.innerHTML = `<div class="table-wrap"><table><thead><tr><th>Last seen</th><th>Where</th><th>Level</th><th>Error</th><th>Times</th><th></th></tr></thead><tbody>
+      ${r.rows.map((e) => `<tr><td>${dt(e.last_seen_at)}<br><span class="note">first ${dt(e.first_seen_at)}</span></td>
+        <td>${esc(SOURCES[e.source] || e.source)}<br><span class="note mono">${esc(e.context)}</span></td>
+        <td><span class="pill ${e.level === 'error' ? 'p-red' : 'p-amber'}">${e.level === 'error' ? 'error' : 'warning'}</span></td>
+        <td class="mono" style="max-width:520px;word-break:break-word">${esc(e.message)}
+          ${e.user ? `<div class="note">Signed in: ${esc(e.user)}</div>` : ''}
+          ${e.detail ? `<details data-id="${e.id}" ${opened.has(String(e.id)) ? 'open' : ''}><summary>Details</summary><pre style="white-space:pre-wrap">${esc(e.detail)}</pre></details>` : ''}</td>
+        <td class="num">${num(e.occurrences, 0)}</td>
+        <td>${e.resolved_at ? `<span class="pill p-green">Resolved</span><br><span class="note">${esc(e.resolved_by || '')}</span>` : `<button data-resolve="${e.id}">Resolve</button>`}</td></tr>`).join('')
+        || `<tr><td colspan="6" class="empty">${f.status === 'open' && !f.q && !f.source && !f.level ? 'No open errors' : 'Nothing matches'}</td></tr>`}
+      </tbody></table></div>`;
+    wrap.appendChild(pager(r, (p) => { f.page = p; draw().catch(fail); }));
+    wrap.querySelectorAll('[data-resolve]').forEach((b) => b.onclick = async () => {
+      try { await api(`/admin/errors/${b.dataset.resolve}/resolve`, { method: 'POST' }); toast('Marked as resolved'); await draw(); } catch (x) { fail(x); }
+    });
+  };
+  $('#ef', el).onsubmit = (e) => { e.preventDefault(); Object.assign(f, Object.fromEntries(new FormData(e.target)), { page: 1 }); draw().catch(fail); };
+  $('#er-ref', el).onclick = () => draw().catch(fail);
+  await draw();
+  autoRefresh(draw, rid);
 }
 
 // ============================== Commission config ==============================

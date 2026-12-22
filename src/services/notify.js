@@ -3,6 +3,7 @@ import { noticeEmail } from '../lib/emails.js';
 import { normaliseEmail } from './users.js';
 import { ValidationError } from './settings.js';
 import { audit } from './audit.js';
+import { recordError } from './errorLog.js';
 
 /**
  * Notifications (see migrations/017_notifications.sql). `notify` is the one way to tell a member something: a row for
@@ -210,6 +211,7 @@ export async function sendOutbox(ctx, { batch = 20, maxAttempts = 3 } = {}) {
       sent += 1;
     } catch (err) {
       const failed = Number(r.attempts) + 1 >= maxAttempts;
+      if (failed) await recordError(db, { level: 'warn', context: 'sending email', err, message: `Gave up after ${maxAttempts} attempts` });
       await db.query('UPDATE email_outbox SET status = ?, error = ? WHERE id = ?', [failed ? 'failed' : 'pending', String(err?.message || err).slice(0, 500), r.id]);
     }
   }
@@ -261,6 +263,7 @@ export function startNotificationJobs(ctx, { everyMs = Number(process.env.EMAIL_
       }
     } catch (err) {
       ctx.log?.error?.({ err: err.message }, 'notification jobs failed; will retry');
+      await recordError(ctx.db, { context: 'notification jobs', err });
     }
     if (!stopped) timer = setTimeout(tick, everyMs);
   };
