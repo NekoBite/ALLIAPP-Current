@@ -4,6 +4,7 @@ import { withTx } from '../db.js';
 import { normaliseAddress } from '../lib/wallet.js';
 import { ValidationError } from './settings.js';
 import { audit } from './audit.js';
+import { recordError } from './errorLog.js';
 
 class Forbidden extends Error {
   constructor(m) { super(m); this.statusCode = 403; }
@@ -172,6 +173,9 @@ export async function notifySuperadmins({ db, mailer, log }, msg) {
   const [admins] = await db.query("SELECT email FROM users WHERE role = 'superadmin'");
   const extra = (process.env.TREASURY_ALERT_EMAILS || '').split(',').map((s) => s.trim()).filter(Boolean);
   for (const to of new Set([...admins.map((a) => a.email), ...extra])) {
-    try { await mailer.send({ to, ...msg }); } catch (err) { log?.error?.({ err, to }, 'treasury alert email failed'); }
+    try { await mailer.send({ to, ...msg }); } catch (err) {
+      log?.error?.({ err, to }, 'treasury alert email failed');
+      await recordError(db, { context: 'treasury alert email', err });
+    }
   }
 }

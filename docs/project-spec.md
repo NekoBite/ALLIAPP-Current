@@ -84,7 +84,7 @@ shoe tier through the old-account move (LEG-1 to LEG-6); old balances and old wa
 | Component | Technology | Source |
 |---|---|---|
 | Web app, API, back office host | Node 22+, Fastify 5, plain JS (ESM) | `src/app.js`, `src/routes/`, `src/services/` |
-| Database | MariaDB through mysql2; migrations `001` to `030` | `migrations/`, `src/migrate.js` |
+| Database | MariaDB through mysql2; migrations `001` to `031` | `migrations/`, `src/migrate.js` |
 | Deposit watcher | Node process: `eth_getLogs` plus live WebSocket, and the deposit check that backs them up | `src/workers/deposits.js`, `src/services/deposits.js`, `liveDeposits.js`, `reconcile.js` |
 | Treasury worker | Node process with the keys | `src/workers/payouts.js`, `src/services/payouts.js`, `sweeps.js`, `hotwallet.js` |
 | Member site | The alli-app Expo web build, committed as `web/app` (and `web/demo`) | `web/`, built by `scripts/build-web.sh` |
@@ -335,7 +335,7 @@ is tracked as GitHub issues in both repositories (`docs/GITHUB-ISSUES.md`).
 - **ADM-8** The back-office menu is grouped by area (2 Dec 2026): **RUN** (RUN report, Quests & Rewards, Commission
   Config), **Garden** (Garden report, Garden trees, Whitelist, Garden settings), **Members** (Members, Commissions, Old
   accounts, Announcements), **Finance** (Finance report, System Wallet & Gas, Withdrawals) and **System** (Settings,
-  Staff & Roles, Admin Logs), under the overview Dashboard. Each report is one page for executives
+  Staff & Roles, Admin Logs, Error Logs), under the overview Dashboard. Each report is one page for executives
   (`src/services/reports.js`, `GET /api/admin/reports/run | garden | finance`):
   - RUN: members, active memberships, revenue and net after commission (today, 7 and 30 days), memberships, extra runs,
     runs, steps and stars, 30 days day by day, members by shoe tier, top runners.
@@ -345,6 +345,11 @@ is tracked as GitHub issues in both repositories (`docs/GITHUB-ISSUES.md`).
     be taken out) against what the system holds (hot wallet, treasury, unswept deposits), with the surplus or the
     shortfall: what has to be kept for every withdrawal to be paid. Also what the hot wallet needs for the approved
     queue, gas, and 30 days of money in and out.
+- **ADM-10** Error Logs (System, `audit.view`) shows what failed in the web server (every 500, sign-in with Google,
+  email, background jobs, crashes), the deposit watcher and the treasury worker (`src/services/errorLog.js`,
+  `GET /api/admin/errors`). One row per distinct problem with a count and first and last time; staff mark it resolved
+  (audited), and it opens again if it recurs. Configured secrets, URL paths and logins, and full email addresses are
+  removed before saving. Rows are kept 90 days, 2,000 at most. Errors in the member's app or browser are not collected.
 - **ADM-9** Members shows each member's shoe tier (worked out in SQL with the rule in `src/services/shoes.js`), their ALLI
   in the app and staked in the Garden, and a summary by tier (members, active memberships, ALLI in the app, staked and in
   total, USDT). The list filters by tier and sorts by any column (click a column title; again to reverse) or from the
@@ -523,6 +528,7 @@ Migrations are additive and numbered. The ledgers are append-only: a balance is 
 | Deposits | `deposits` (001), `alli_deposits` (021), `worker_state` (001; `value` is TEXT since 026) |
 | Withdrawals | `withdrawals` (002, 018) |
 | Settings and audit | `config_versions` (versioned settings), `audit_log` (003) |
+| Error log | `error_logs` (031) |
 | Run cycles | `run_cycle_entries` (008), `run_cycle_batches` (011) |
 | Stars, ALLI | `star_entries`, `alli_entries` (009, 021) |
 | Runs | `runs` (010, 012, 013), `users.step_carry` |
@@ -534,7 +540,7 @@ Migrations are additive and numbered. The ledgers are append-only: a balance is 
 | Sweeps, treasury | `sweeps` (015, 022), `hot_wallet_transfers`, `treasury_challenges`, `treasury_changes` (016) |
 | Notifications | `notifications`, `broadcasts`, `email_outbox` (017) |
 
-Garden v2 migrations start at **031** (027 to 030 are the Garden and are already in).
+Garden v2 migrations start at **032** (027 to 030 are the Garden and 031 the error log; all are already in).
 
 ---
 
@@ -844,6 +850,7 @@ before this section existed were reconstructed from the pull requests and say so
 | CR-015 | 2 Dec 2026 | Owner, chat | Regroup the admin side (RUN, Garden, Members, Finance, System) with executive report dashboards; shoe tier on Members with sorting; the USDT and ALLI to keep for withdrawals | ADM-8, ADM-9, DEC-18 | Done (#95) |
 | CR-016 | 2 Dec 2026 | Owner, chat | Update handoff, handover and project spec to be up to date | This document, `docs/HANDOVER.md`, `docs/handoff/live-site.md` | Done (this change) |
 | CR-017 | 21 Dec 2026 | Owner, chat | Remove the two people from the front page and make its header catch the eye; holiday themes (Christmas, New Year, Lunar New Year, Valentine's, Easter, Mother's Day, Father's Day, Summer, Autumn, Halloween, Thanksgiving) switched from the back office | SITE-5 | In progress (this change; alli-app branch `claude/dreamy-mccarthy-7zqz66`) |
+| CR-018 | 22 Dec 2026 | Owner, chat | Collect error logs and show them in the back office, under System | ADM-10 | Done (this change) |
 
 ### 15.4 What `npm run docs:check` verifies
 

@@ -7,6 +7,7 @@ import { requestTransfer, cancelTransfer, listTransfers, walletsStatus } from '.
 import { previewBroadcast, sendBroadcast, listBroadcasts } from '../services/notify.js';
 import { sweepOverview, requestSweep } from '../services/sweeps.js';
 import { audit } from '../services/audit.js';
+import { ERROR_SOURCES } from '../services/errorLog.js';
 import { approveWithdrawals, rejectWithdrawal } from '../services/withdrawals.js';
 import { payoutStatus } from '../services/payouts.js';
 import { depositStatus, creditDepositTx } from '../services/deposits.js';
@@ -691,6 +692,37 @@ export default async function adminRoutes(app) {
   app.post('/staff/:id/restore', need('superadmin'), async (req) => setSuspended(ctx, req.user, {
     id: Number(req.params.id), suspended: false, ip: req.ip,
   }));
+
+  // ======================= Error log =======================
+  // What failed in the web server and the workers (services/errorLog.js). `open` counts unresolved problems, for the menu.
+  app.get('/errors', need('audit.view'), async (req) => {
+    const q = req.query;
+    const where = ['1 = 1'];
+    const args = [];
+    if (q.status === 'resolved') where.push('e.resolved_at IS NOT NULL');
+    else if (q.status !== 'all') where.push('e.resolved_at IS NULL');
+    if (ERROR_SOURCES.includes(q.source)) { where.push('e.source = ?'); args.push(q.source); }
+    if (q.level === 'error' || q.level === 'warn') { where.push('e.level = ?'); args.push(q.level); }
+    if (q.q) { where.push('(e.message LIKE ? OR e.context LIKE ?)'); args.push(like(q.q), like(q.q)); }
+    const p = page(q);
+    const [[{ total }]] = await db.query(`SELECT COUNT(*) AS total FROM error_logs e WHERE ${where.join(' AND ')}`, args);
+    const [rows] = await db.query(
+      `SELECT e.id, e.source, e.level, e.context, e.message, e.detail, e.occurrences, e.first_seen_at, e.last_seen_at, e.resolved_at,
+              u.email AS user, r.email AS resolved_by
+         FROM error_logs e LEFT JOIN users u ON u.id = e.user_id LEFT JOIN users r ON r.id = e.resolved_by
+        WHERE ${where.join(' AND ')} ORDER BY e.last_seen_at DESC, e.id DESC LIMIT ? OFFSET ?`,
+      [...args, PAGE_SIZE, (p - 1) * PAGE_SIZE],
+    );
+    const [[{ open }]] = await db.query('SELECT COUNT(*) AS open FROM error_logs WHERE resolved_at IS NULL');
+    return { rows, total, open, page: p, pageSize: PAGE_SIZE };
+  });
+  app.post('/errors/:id/resolve', need('audit.view'), async (req) => {
+    const id = Number(req.params.id);
+    const [r] = await db.query('UPDATE error_logs SET resolved_at = UTC_TIMESTAMP(), resolved_by = ? WHERE id = ? AND resolved_at IS NULL', [req.user.id, id]);
+    if (!r.affectedRows) throw Object.assign(new Error('That error is not open'), { statusCode: 404 });
+    await audit(db, { actorId: req.user.id, ip: req.ip, action: 'errors.resolve', details: { errorId: id } });
+    return { ok: true };
+  });
 
   // ======================= Audit log =======================
   function auditQuery(q) {

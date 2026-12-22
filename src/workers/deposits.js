@@ -13,6 +13,7 @@ import { startLiveDeposits } from '../services/liveDeposits.js';
 import { reconcileDeposits, unexplainedEmail } from '../services/reconcile.js';
 import { notifySuperadmins } from '../services/treasury.js';
 import { createMailer } from '../lib/mailer.js';
+import { recordCrashes, recordError, recordingLog } from '../services/errorLog.js';
 
 const cfg = loadConfig();
 if (!cfg.chain.rpcUrl) {
@@ -21,6 +22,8 @@ if (!cfg.chain.rpcUrl) {
 }
 
 const db = createPool(cfg.db);
+recordCrashes(db, 'deposits');
+const failed = (context, err) => recordError(db, { source: 'deposits', context, err });
 const provider = new JsonRpcProvider(cfg.chain.rpcUrl, cfg.chain.chainId, { staticNetwork: true });
 const INTERVAL_MS = Number(process.env.DEPOSIT_POLL_MS || 15_000);
 const BACKSTOP_MS = Number(process.env.DEPOSIT_BACKSTOP_POLL_MS || 60_000);
@@ -35,7 +38,7 @@ const log = {
 let stopping = false;
 
 const live = cfg.chain.wsUrl
-  ? startLiveDeposits({ db, url: cfg.chain.wsUrl, chain: cfg.chain, provider, log })
+  ? startLiveDeposits({ db, url: cfg.chain.wsUrl, chain: cfg.chain, provider, log: recordingLog(db, 'deposits', 'live deposits', log) })
   : null;
 if (!live) console.log('BSC_WS_URL is not set: deposits are found by polling only (every', INTERVAL_MS / 1000, 's).');
 
@@ -44,7 +47,7 @@ let nextReconcile = Date.now() + 30_000; // the first check soon after start, on
 const reconcileMemory = {};
 async function reconcile() {
   const r = await reconcileDeposits({
-    db, provider, chain: cfg.chain, log, memory: reconcileMemory,
+    db, provider, chain: cfg.chain, log: recordingLog(db, 'deposits', 'deposit check', log), memory: reconcileMemory,
     alert: (items) => notifySuperadmins({ db, mailer, log: console }, unexplainedEmail(items)),
   });
   if (r.credited.length || r.unexplained.length) {
@@ -64,17 +67,24 @@ async function loop() {
       okAt = new Date().toISOString();
       if (RECONCILE_MS > 0 && Date.now() >= nextReconcile) {
         nextReconcile = Date.now() + RECONCILE_MS;
-        await reconcile().catch((err) => console.error('deposit check failed; will retry', err.shortMessage || err.message));
+        await reconcile().catch(async (err) => {
+          console.error('deposit check failed; will retry', err.shortMessage || err.message);
+          await failed('deposit check', err);
+        });
       }
     } catch (err) {
       error = String(err?.shortMessage || err?.message || err).slice(0, 300);
       // A provider that refuses eth_getLogs outright gets one clear line, not a stack trace every poll.
       if (err?.code === 'RPC_REFUSES_GETLOGS') console.error(`deposit scan failed; will retry. ${err.message}`);
       else console.error('deposit scan failed; will retry', err);
+      await failed('deposit scan', err);
     }
     const liveOn = live ? live.status().connected : null;
     await recordDepositStatus(db, { okAt, error, head: seen.head ?? null, confirmations: cfg.chain.confirmations, live: liveOn, tokens })
-      .catch((err) => console.error('could not save the deposit status', err.message));
+      .catch(async (err) => {
+        console.error('could not save the deposit status', err.message);
+        await failed('saving the deposit status', err);
+      });
     await new Promise((res) => setTimeout(res, liveOn ? BACKSTOP_MS : INTERVAL_MS));
   }
   live?.stop();

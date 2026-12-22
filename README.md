@@ -53,7 +53,7 @@ or undefined, a link is broken, the migration number is out of date, or a script
 | **Member site is the ALLI app** (web build of NekoBite/alli-app at `/`, demo at `/demo/`, previous page at `/classic`), see "The member site is the ALLI app" | Done |
 | Withdrawals: request → admin approval → payout worker sends, with refunds on reject/cancel/failure | Done |
 | **Sweeper**: moves deposits from members' deposit addresses to the hot wallet, sending each address its BNB gas from the hot wallet first (see **The hot wallet, the treasury, and sweeping**) | Done |
-| Back office (dashboard, members, withdrawals, commissions, old accounts, announcements, logs, commission config, settings, system wallet & gas, staff & roles) | Done |
+| Back office (dashboard, members, withdrawals, commissions, old accounts, announcements, admin logs, error logs, commission config, settings, system wallet & gas, staff & roles) | Done |
 | Maintenance mode, invite-only sign-up, member suspension, superadmin balance adjustment | Done |
 | Step rewards: 1 star per 200 steps (per shoe tier), one run cycle per reward, leftover steps saved, auto-stop when cycles or the daily star limit run out (see **Runs and step rewards**) | Done |
 | Alli stars: earned by runs, changed by staff with the `members.stars` permission, swapped for ALLI held in ALLI APP at a staff-set rate (see **Alli stars and the ALLI swap**) | Done |
