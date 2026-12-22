@@ -8,6 +8,7 @@ import { previewBroadcast, sendBroadcast, listBroadcasts } from '../services/not
 import { sweepOverview, requestSweep } from '../services/sweeps.js';
 import { audit } from '../services/audit.js';
 import { ERROR_SOURCES } from '../services/errorLog.js';
+import { listIssues, getIssue, issueScreenshot, setIssueStatus, replyIssue } from '../services/issues.js';
 import { approveWithdrawals, rejectWithdrawal } from '../services/withdrawals.js';
 import { payoutStatus } from '../services/payouts.js';
 import { depositStatus, creditDepositTx } from '../services/deposits.js';
@@ -692,6 +693,22 @@ export default async function adminRoutes(app) {
   app.post('/staff/:id/restore', need('superadmin'), async (req) => setSuspended(ctx, req.user, {
     id: Number(req.params.id), suspended: false, ip: req.ip,
   }));
+
+  // ======================= Members' problem reports =======================
+  app.get('/issues', need('members.reports'), async (req) =>
+    listIssues(db, { status: req.query.status, q: req.query.q, page: page(req.query), pageSize: PAGE_SIZE }));
+  app.get('/issues/:id', need('members.reports'), async (req) =>
+    getIssue(db, Number(req.params.id), { withErrors: can(req.user, 'audit.view') }));
+  // A picture from a member: served as exactly the image type its bytes say, and never as anything that can run.
+  app.get('/issues/:id/screenshot', need('members.reports'), async (req, reply) => {
+    const shot = await issueScreenshot(db, Number(req.params.id));
+    return reply.header('content-type', shot.type).header('x-content-type-options', 'nosniff')
+      .header('content-security-policy', "default-src 'none'").header('cache-control', 'private, no-store').send(shot.data);
+  });
+  app.post('/issues/:id/status', need('members.reports'), async (req) =>
+    setIssueStatus(db, req.user, { id: Number(req.params.id), status: req.body?.status, ip: req.ip }));
+  app.post('/issues/:id/reply', need('members.reports'), async (req) =>
+    replyIssue(db, req.user, { id: Number(req.params.id), body: req.body?.body, ip: req.ip }));
 
   // ======================= Error log =======================
   // What failed in the web server and the workers (services/errorLog.js). `open` counts unresolved problems, for the menu.

@@ -313,6 +313,7 @@ const PAGES = [
   { id: 'garden', label: 'Garden settings', icon: '⚙', allow: () => true, render: pageGarden },
   { group: 'Members' },
   { id: 'members', label: 'Members', icon: '◉', allow: () => can('members.view'), render: pageMembers },
+  { id: 'issues', label: 'Issue reports', icon: '✎', allow: () => can('members.reports'), render: pageIssues },
   { id: 'commissions', label: 'Commissions', icon: '⑂', allow: () => can('finance.view'), render: pageCommissions },
   { id: 'legacy', label: 'Old accounts', icon: '⟲', allow: () => can('members.legacy'), render: pageLegacy },
   { id: 'announcements', label: 'Announcements', icon: '✉', allow: () => can('notifications.send'), render: pageAnnouncements },
@@ -365,7 +366,7 @@ async function route() {
     <aside>
       <div class="brand"><img src="/logo.svg" alt="" width="28" height="28" style="border-radius:8px;vertical-align:middle;margin-right:8px">ALLI <span>RUN</span><small>BACK OFFICE</small></div>${testnet}
       <nav>${PAGES.map((p) => (p.group ? `<h6>${p.group.toUpperCase()}</h6>`
-        : p.allow() ? `<a href="#/${p.id}" class="${p.id === page.id ? 'on' : ''}"><span>${p.icon}</span>${p.label}${p.id === 'withdrawals' ? '<span class="badge" id="w-badge" hidden></span>' : p.id === 'legacy' ? '<span class="badge" id="l-badge" hidden></span>' : p.id === 'errors' ? '<span class="badge" id="e-badge" hidden></span>' : ''}</a>` : '')).join('')}</nav>
+        : p.allow() ? `<a href="#/${p.id}" class="${p.id === page.id ? 'on' : ''}"><span>${p.icon}</span>${p.label}${p.id === 'withdrawals' ? '<span class="badge" id="w-badge" hidden></span>' : p.id === 'legacy' ? '<span class="badge" id="l-badge" hidden></span>' : p.id === 'errors' ? '<span class="badge" id="e-badge" hidden></span>' : p.id === 'issues' ? '<span class="badge" id="i-badge" hidden></span>' : ''}</a>` : '')).join('')}</nav>
       <div class="me"><div class="who"><b>${esc(state.me.email)}</b><small>${esc(state.me.role)}</small></div>
         <button class="link" id="logout" title="Sign out">Sign out</button></div>
     </aside>
@@ -378,6 +379,7 @@ async function route() {
   if (can('members.legacy')) {
     api('/admin/legacy').then((r) => { const b = $('#l-badge'); const n = r.requests.open + r.requests.needsInfo; if (b && n) { b.hidden = false; b.textContent = n; } }).catch(() => {});
   }
+  if (can('members.reports')) api('/admin/issues').then((r) => issueBadge(r.fresh)).catch(() => {});
   if (can('audit.view')) api('/admin/errors').then((r) => errorBadge(r.open)).catch(() => {});
   try { await page.render($('#page')); } catch (err) { $('#main').innerHTML = `<div class="card error">${esc(err.message)}</div>`; }
 }
@@ -995,6 +997,73 @@ async function pageAudit(el) {
   };
   $('#af', el).onsubmit = (e) => { e.preventDefault(); Object.assign(f, Object.fromEntries(new FormData(e.target)), { page: 1 }); draw().catch(fail); };
   await draw();
+}
+
+// ============================== Issue reports ==============================
+function issueBadge(fresh) {
+  const b = $('#i-badge');
+  if (b) { b.hidden = !fresh; b.textContent = fresh; }
+}
+const ISSUE_STATUS = { new: ['New', 'p-amber'], investigating: ['Investigating', 'p-accent'], resolved: ['Resolved', 'p-green'] };
+const issuePill = (s) => `<span class="pill ${ISSUE_STATUS[s][1]}">${ISSUE_STATUS[s][0]}</span>`;
+
+async function issueDrawer(id, refresh) {
+  const ov = $('#overlay');
+  const { report: r, replies, errors } = await api(`/admin/issues/${id}`);
+  ov.innerHTML = `<div class="drawer-bg"></div><div class="drawer">
+    <div class="row" style="justify-content:space-between"><h2 style="margin:0">Report #${r.id} ${issuePill(r.status)}</h2><button data-close>Close</button></div>
+    <p class="note">${esc(r.username || '(no username)')} · <span class="mono">${esc(r.email)}</span> · ${dt(r.created_at)}</p>
+    <div class="card"><div style="white-space:pre-wrap">${esc(r.message)}</div></div>
+    <p class="note">Screen <span class="mono">${esc(r.screen)}</span> · ${esc(r.platform)}${r.app_version ? ` · app ${esc(r.app_version)}` : ''}${r.device ? `<br>${esc(r.device)}` : ''}</p>
+    ${r.has_screenshot ? `<h3>Screenshot</h3><a href="/api/admin/issues/${r.id}/screenshot" target="_blank" rel="noopener"><img src="/api/admin/issues/${r.id}/screenshot" alt="Member's screenshot" style="max-width:100%;max-height:420px;border:1px solid var(--line);border-radius:8px"></a>` : ''}
+    <h3>Failed in their app just before</h3>
+    ${r.recent_errors.map((e) => `<div class="mono" style="word-break:break-word">${dt(e.at)} · ${esc(e.what)}</div>`).join('') || '<p class="note">Nothing was recorded.</p>'}
+    ${errors ? `<h3>Error Logs for this member around then</h3>${errors.map((e) => `<div class="mono" style="word-break:break-word">${dt(e.last_seen_at)} · ${esc(e.context)} · ${esc(e.message)}</div>`).join('') || '<p class="note">None.</p>'}${errors.length ? '<p><a href="#/errors">Open Error Logs</a></p>' : ''}` : ''}
+    <h3>Replies</h3>
+    ${replies.map((x) => `<div class="card"><div class="note">${esc(x.staff || 'Staff')} · ${dt(x.created_at)}</div><div style="white-space:pre-wrap">${esc(x.body)}</div></div>`).join('') || '<p class="note">No reply yet.</p>'}
+    <textarea id="i-reply" rows="3" maxlength="2000" style="width:100%" placeholder="The member gets this as a notification and an email"></textarea>
+    <div class="row" style="margin-top:8px"><button class="primary" id="i-send">Send reply</button>
+      ${Object.keys(ISSUE_STATUS).filter((s) => s !== r.status).map((s) => `<button data-status="${s}">Mark ${ISSUE_STATUS[s][0].toLowerCase()}</button>`).join('')}</div>
+  </div>`;
+  const close = () => { ov.innerHTML = ''; };
+  $('.drawer-bg', ov).onclick = close; $('[data-close]', ov).onclick = close;
+  const again = async () => { await refresh(); await issueDrawer(id, refresh); };
+  $('#i-send', ov).onclick = async (ev) => {
+    ev.target.disabled = true;
+    try { await api(`/admin/issues/${id}/reply`, { method: 'POST', body: { body: $('#i-reply', ov).value } }); toast('Reply sent'); await again(); }
+    catch (x) { ev.target.disabled = false; fail(x); }
+  };
+  ov.querySelectorAll('[data-status]').forEach((b) => b.onclick = async () => {
+    try { await api(`/admin/issues/${id}/status`, { method: 'POST', body: { status: b.dataset.status } }); await again(); } catch (x) { fail(x); }
+  });
+}
+
+async function pageIssues(el) {
+  const rid = routeId;
+  const f = { status: 'open', q: '', page: 1 };
+  el.innerHTML = header('Issue reports', 'Problems members reported from a screen of the app', '<button id="ir-ref">Refresh</button>') + `
+    <form class="filters" id="irf">
+      <label class="field">Show<select name="status"><option value="open">Not resolved</option><option value="new">New</option><option value="investigating">Investigating</option><option value="resolved">Resolved</option><option value="all">All</option></select></label>
+      <label class="field">Search<input name="q" placeholder="Words, screen, email or username"></label>
+      <button class="primary">Search</button></form><div id="irt"></div>`;
+  const draw = async () => {
+    const r = await api(`/admin/issues?${new URLSearchParams(Object.entries(f).filter(([, v]) => v))}`);
+    if (rid !== routeId) return;
+    issueBadge(r.fresh);
+    const wrap = $('#irt', el);
+    wrap.innerHTML = `<div class="table-wrap"><table><thead><tr><th>Reported</th><th>Member</th><th>Problem</th><th>Screen</th><th>Status</th><th></th></tr></thead><tbody>
+      ${r.rows.map((i) => `<tr><td>${dt(i.created_at)}</td><td>${esc(i.username || '(no username)')}<br><span class="note mono">${esc(i.email)}</span></td>
+        <td style="max-width:420px;word-break:break-word">${esc(i.message.slice(0, 140))}${i.message.length > 140 ? '…' : ''}${Number(i.has_screenshot) ? '<div class="note">Has a screenshot</div>' : ''}</td>
+        <td><span class="mono">${esc(i.screen)}</span><br><span class="note">${esc(i.platform)}</span></td><td>${issuePill(i.status)}</td>
+        <td><button data-open="${i.id}">Open</button></td></tr>`).join('') || `<tr><td colspan="6" class="empty">${f.status === 'open' && !f.q ? 'No open reports' : 'Nothing matches'}</td></tr>`}
+      </tbody></table></div>`;
+    wrap.appendChild(pager(r, (p) => { f.page = p; draw().catch(fail); }));
+    wrap.querySelectorAll('[data-open]').forEach((b) => b.onclick = () => issueDrawer(Number(b.dataset.open), draw).catch(fail));
+  };
+  $('#irf', el).onsubmit = (e) => { e.preventDefault(); Object.assign(f, Object.fromEntries(new FormData(e.target)), { page: 1 }); draw().catch(fail); };
+  $('#ir-ref', el).onclick = () => draw().catch(fail);
+  await draw();
+  autoRefresh(draw, rid);
 }
 
 // ============================== Error logs ==============================

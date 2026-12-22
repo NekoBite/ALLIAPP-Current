@@ -21,6 +21,7 @@ export const PERMISSIONS = Object.freeze({
   'garden.plant': 'Give members seeds in any Garden pool (OTC and manual stakes)',
   'garden.approve': 'Approve or reject seeds given by staff (a second staff member)',
   'garden.whitelist': 'Add members to and remove them from each Garden pool\'s whitelist',
+  'members.reports': 'View and answer members\' problem reports',
   'audit.view': 'View audit logs and error logs',
 });
 

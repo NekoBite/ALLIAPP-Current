@@ -84,7 +84,7 @@ shoe tier through the old-account move (LEG-1 to LEG-6); old balances and old wa
 | Component | Technology | Source |
 |---|---|---|
 | Web app, API, back office host | Node 22+, Fastify 5, plain JS (ESM) | `src/app.js`, `src/routes/`, `src/services/` |
-| Database | MariaDB through mysql2; migrations `001` to `031` | `migrations/`, `src/migrate.js` |
+| Database | MariaDB through mysql2; migrations `001` to `032` | `migrations/`, `src/migrate.js` |
 | Deposit watcher | Node process: `eth_getLogs` plus live WebSocket, and the deposit check that backs them up | `src/workers/deposits.js`, `src/services/deposits.js`, `liveDeposits.js`, `reconcile.js` |
 | Treasury worker | Node process with the keys | `src/workers/payouts.js`, `src/services/payouts.js`, `sweeps.js`, `hotwallet.js` |
 | Member site | The alli-app Expo web build, committed as `web/app` (and `web/demo`) | `web/`, built by `scripts/build-web.sh` |
@@ -319,7 +319,7 @@ is tracked as GitHub issues in both repositories (`docs/GITHUB-ISSUES.md`).
   open the member site.
 - **ADM-2** Permissions: `members.view`, `members.manage`, `members.run_cycles`, `members.stars`, `members.legacy`,
   `withdrawals.process`, `finance.view`, `commission.edit`, `settings.edit`, `wallet.view`, `deposits.credit`,
-  `notifications.send`, `audit.view`, `garden.view`, `garden.plant`, `garden.approve`, `garden.whitelist` (Garden trees and pools; staff give seeds in any pool and a second staff member approves; staff manage each pool's whitelist). SUPERADMIN has all of them plus staff management, treasury and balance
+  `notifications.send`, `members.reports`, `audit.view`, `garden.view`, `garden.plant`, `garden.approve`, `garden.whitelist` (Garden trees and pools; staff give seeds in any pool and a second staff member approves; staff manage each pool's whitelist). SUPERADMIN has all of them plus staff management, treasury and balance
   adjustment. A superadmin cannot demote or suspend themselves, and the last superadmin cannot be removed.
 - **ADM-3** Staff can adjust a member's USDT balance (superadmin only, reason required, through the ledger), run cycles
   (a number to add or remove, reason required, bounded by `maxRunCycleAdjustment`, optimistic `expected` check; in bulk
@@ -334,7 +334,7 @@ is tracked as GitHub issues in both repositories (`docs/GITHUB-ISSUES.md`).
   sponsor in one step.
 - **ADM-8** The back-office menu is grouped by area (2 Dec 2026): **RUN** (RUN report, Quests & Rewards, Commission
   Config), **Garden** (Garden report, Garden trees, Whitelist, Garden settings), **Members** (Members, Commissions, Old
-  accounts, Announcements), **Finance** (Finance report, System Wallet & Gas, Withdrawals) and **System** (Settings,
+  accounts, Announcements, Issue reports), **Finance** (Finance report, System Wallet & Gas, Withdrawals) and **System** (Settings,
   Staff & Roles, Admin Logs, Error Logs), under the overview Dashboard. Each report is one page for executives
   (`src/services/reports.js`, `GET /api/admin/reports/run | garden | finance`):
   - RUN: members, active memberships, revenue and net after commission (today, 7 and 30 days), memberships, extra runs,
@@ -352,6 +352,12 @@ is tracked as GitHub issues in both repositories (`docs/GITHUB-ISSUES.md`).
   addresses are removed before saving. Rows are kept 90 days: 2,000 at most, and 500 from apps. The app (alli-app
   `ERR-1`) reports to `POST /api/client-errors`, public and limited: 16 KB a report, 20 per address in 10 minutes, 60 a
   minute in total; wallet keys are removed.
+- **ADM-11** Members report a problem from the screen they are on (alli-app `ERR-2`, `POST /api/me/issues`): 5 to 2,000
+  characters, an optional PNG, JPEG or WebP screenshot up to 2 MB, five reports an hour. The screen, platform, app
+  version, device and what had just failed in their app come with it. Staff with `members.reports` read them under
+  Members, Issue reports (`src/services/issues.js`), set new / investigating / resolved, and reply; a reply reaches the
+  member as a notification and an email. Status changes and replies are audited. With `audit.view` a report also shows
+  that member's Error Logs entries from the day before. A member cannot answer a reply; they send a new report.
 - **ADM-9** Members shows each member's shoe tier (worked out in SQL with the rule in `src/services/shoes.js`), their ALLI
   in the app and staked in the Garden, and a summary by tier (members, active memberships, ALLI in the app, staked and in
   total, USDT). The list filters by tier and sorts by any column (click a column title; again to reverse) or from the
@@ -531,6 +537,7 @@ Migrations are additive and numbered. The ledgers are append-only: a balance is 
 | Withdrawals | `withdrawals` (002, 018) |
 | Settings and audit | `config_versions` (versioned settings), `audit_log` (003) |
 | Error log | `error_logs` (031) |
+| Members' problem reports | `issue_reports`, `issue_replies` (032) |
 | Run cycles | `run_cycle_entries` (008), `run_cycle_batches` (011) |
 | Stars, ALLI | `star_entries`, `alli_entries` (009, 021) |
 | Runs | `runs` (010, 012, 013), `users.step_carry` |
@@ -542,7 +549,7 @@ Migrations are additive and numbered. The ledgers are append-only: a balance is 
 | Sweeps, treasury | `sweeps` (015, 022), `hot_wallet_transfers`, `treasury_challenges`, `treasury_changes` (016) |
 | Notifications | `notifications`, `broadcasts`, `email_outbox` (017) |
 
-Garden v2 migrations start at **032** (027 to 030 are the Garden and 031 the error log; all are already in).
+Garden v2 migrations start at **033** (027 to 030 are the Garden, 031 the error log and 032 problem reports; all are already in).
 
 ---
 
@@ -854,6 +861,7 @@ before this section existed were reconstructed from the pull requests and say so
 | CR-017 | 21 Dec 2026 | Owner, chat | Remove the two people from the front page and make its header catch the eye; holiday themes (Christmas, New Year, Lunar New Year, Valentine's, Easter, Mother's Day, Father's Day, Summer, Autumn, Halloween, Thanksgiving) switched from the back office | SITE-5 | In progress (this change; alli-app branch `claude/dreamy-mccarthy-7zqz66`) |
 | CR-018 | 22 Dec 2026 | Owner, chat | Collect error logs and show them in the back office, under System | ADM-10 | Done (this change) |
 | CR-019 | 22 Dec 2026 | Owner, chat | Collect errors from the member app too | ADM-10 (alli-app ERR-1) | Done (this change) |
+| CR-020 | 22 Dec 2026 | Owner, chat | Members report a problem from the page they are on, for staff to investigate | ADM-11 (alli-app ERR-2) | Done (this change) |
 
 ### 15.4 What `npm run docs:check` verifies
 
