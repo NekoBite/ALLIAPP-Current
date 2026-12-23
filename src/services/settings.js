@@ -112,14 +112,16 @@ export const SETTING_DEFAULTS = Object.freeze({
   // members (pool 1): the client's OTC stakers, whitelist only; public (pool 2): ALLI RUN members; investors and owner:
   // given by staff; usdt: anyone buys seeds with USDT (off at launch). Staff can give seeds in any pool.
   // `seedCurrency` is what `seedSize` is in and what a member pays a new seed with, 'ALLI' or 'USDT', on any pool. Seeds
-  // already planted keep what they were bought with.
+  // already planted keep what they were bought with. `returnCurrency` is what a seed comes out as after the lock, and
+  // `returnSize` how much of it per seed, fixed on planting day ('' = what was paid in: the same amount in the same
+  // currency, or its worth in the other at that day's ALLI price).
   gardenEnabled: false,
   gardenPools: {
-    members: { active: false, pctOfSale: '4', seedSize: '1000000', seedCurrency: 'ALLI', capSeeds: 1000, memberStaking: true, whitelistOnly: true, requireMembership: false },
-    public: { active: false, pctOfSale: '4', seedSize: '1000000', seedCurrency: 'ALLI', capSeeds: 1000, memberStaking: true, whitelistOnly: false, requireMembership: true },
-    investors: { active: false, pctOfSale: '4', seedSize: '1000000', seedCurrency: 'ALLI', capSeeds: 1000, memberStaking: false, whitelistOnly: false, requireMembership: false },
-    owner: { active: false, pctOfSale: '12', seedSize: '1000000', seedCurrency: 'ALLI', capSeeds: 1000, memberStaking: false, whitelistOnly: false, requireMembership: false },
-    usdt: { active: false, pctOfSale: '0', seedSize: '100', seedCurrency: 'USDT', capSeeds: 1000, memberStaking: true, whitelistOnly: false, requireMembership: false },
+    members: { active: false, pctOfSale: '4', seedSize: '1000000', seedCurrency: 'ALLI', returnSize: '', returnCurrency: 'ALLI', capSeeds: 1000, memberStaking: true, whitelistOnly: true, requireMembership: false },
+    public: { active: false, pctOfSale: '4', seedSize: '1000000', seedCurrency: 'ALLI', returnSize: '', returnCurrency: 'ALLI', capSeeds: 1000, memberStaking: true, whitelistOnly: false, requireMembership: true },
+    investors: { active: false, pctOfSale: '4', seedSize: '1000000', seedCurrency: 'ALLI', returnSize: '', returnCurrency: 'ALLI', capSeeds: 1000, memberStaking: false, whitelistOnly: false, requireMembership: false },
+    owner: { active: false, pctOfSale: '12', seedSize: '1000000', seedCurrency: 'ALLI', returnSize: '', returnCurrency: 'ALLI', capSeeds: 1000, memberStaking: false, whitelistOnly: false, requireMembership: false },
+    usdt: { active: false, pctOfSale: '0', seedSize: '100', seedCurrency: 'USDT', returnSize: '', returnCurrency: 'ALLI', capSeeds: 1000, memberStaking: true, whitelistOnly: false, requireMembership: false },
   },
   // Recorded for every sale while the Garden is on (the back office reports them; nothing is sent on-chain yet).
   // ALLI charged each time a member collects the fruit of more than one tree in one tap. 0 = free. One tree at a time is free.
@@ -394,8 +396,16 @@ function validateGarden(w, out) {
       throw new ValidationError(`${name}: the pool size must be a whole number of seeds from 1 to 1,000,000,000`);
     }
     if (!GARDEN_SEED_CURRENCIES.includes(p.seedCurrency)) throw new ValidationError(`${name}: the seed currency must be ALLI or USDT`);
+    if (!GARDEN_SEED_CURRENCIES.includes(p.returnCurrency)) throw new ValidationError(`${name}: the withdrawal currency must be ALLI or USDT`);
+    let returnSize = '';
+    if (String(p.returnSize ?? '').trim() !== '') {
+      let r;
+      try { r = toUnits(p.returnSize); } catch { throw new ValidationError(`${name}: the withdrawal per seed must be a number, or blank`); }
+      if (r <= 0n) throw new ValidationError(`${name}: the withdrawal per seed must be more than 0, or blank`);
+      returnSize = fromUnits(r);
+    }
     out.gardenPools[key] = {
-      active: p.active === true, pctOfSale: pct(p.pctOfSale, `${name}: the share of each sale`), seedSize: fromUnits(seed), seedCurrency: p.seedCurrency, capSeeds: p.capSeeds,
+      active: p.active === true, pctOfSale: pct(p.pctOfSale, `${name}: the share of each sale`), seedSize: fromUnits(seed), seedCurrency: p.seedCurrency, returnSize, returnCurrency: p.returnCurrency, capSeeds: p.capSeeds,
       memberStaking: p.memberStaking === true, whitelistOnly: p.whitelistOnly === true, requireMembership: p.requireMembership === true,
     };
   }

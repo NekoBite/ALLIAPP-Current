@@ -259,10 +259,10 @@ export default async function meRoutes(app) {
   app.get('/garden', { config: perMember(60) }, async (req) => gardenView(ctx.db, req.user.id));
   app.get('/garden/picks', { config: perMember(30) }, async (req) => picksHistory(ctx.db, req.user.id, { cursor: req.query?.cursor, limit: req.query?.limit }));
   app.post('/garden/stake', { config: perMember(10) }, async (req) => stakeAlli(ctx, req.user.id, {
-    pool: req.body?.pool, seeds: req.body?.seeds, idempotencyKey: req.headers['idempotency-key'], ip: req.ip,
+    pool: req.body?.pool, seeds: req.body?.seeds, terms: req.body?.terms, idempotencyKey: req.headers['idempotency-key'], ip: req.ip,
   }));
   app.post('/garden/usdt', { config: perMember(10) }, async (req) => buyUsdtSeeds(ctx, req.user.id, {
-    pool: req.body?.pool || 'usdt', seeds: req.body?.seeds, idempotencyKey: req.headers['idempotency-key'], ip: req.ip,
+    pool: req.body?.pool || 'usdt', seeds: req.body?.seeds, terms: req.body?.terms, idempotencyKey: req.headers['idempotency-key'], ip: req.ip,
   }));
   app.post('/garden/stakes/:id/unstake', { config: perMember(10) }, async (req) => unstake(ctx, req.user.id, Number(req.params.id), {
     seeds: req.body?.seeds, idempotencyKey: req.headers['idempotency-key'], ip: req.ip,

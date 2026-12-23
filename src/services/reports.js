@@ -130,11 +130,12 @@ export async function gardenReport(db, { now = new Date() } = {}) {
   const pools = gardenPoolsOf(cfg);
   const today = dayStart(now);
   const d30 = new Date(today.getTime() - 29 * DAY);
+  const soon = new Date(now.getTime() + 30 * DAY);
   const out = [];
   for (const key of GARDEN_POOLS) {
     const [[p]] = await db.query('SELECT seeds_staked, paid_total, kept_total FROM garden_pools WHERE pool = ?', [key]);
     const [[s]] = await db.query(
-      `SELECT COUNT(DISTINCT user_id) AS stakers, COUNT(*) AS plantings, COALESCE(SUM(alli_returned_on_sale), 0) AS alli
+      `SELECT COUNT(DISTINCT user_id) AS stakers, COUNT(*) AS plantings, COALESCE(SUM(alli_returned_on_sale), 0) AS alli, COALESCE(SUM(usdt_returned_on_sale), 0) AS usdt
          FROM garden_stakes WHERE tree = ? AND status = 'active'`, [key],
     );
     const [[i]] = await db.query(
@@ -146,7 +147,7 @@ export async function gardenReport(db, { now = new Date() } = {}) {
     out.push({
       pool: key, name: GARDEN_POOL_NAMES[key], active: pools[key].active, pctOfSale: pools[key].pctOfSale,
       seedsStaked: Number(p.seeds_staked), capSeeds: pools[key].capSeeds, filled: Number(p.seeds_staked) / pools[key].capSeeds,
-      stakers: Number(s.stakers), plantings: Number(s.plantings), alliStaked: dec(s.alli), whitelist: Number(w.n),
+      stakers: Number(s.stakers), plantings: Number(s.plantings), alliStaked: dec(s.alli), usdtToReturn: dec(s.usdt), whitelist: Number(w.n),
       paidToday: dec(i.paid_today), paid30Days: dec(i.paid_30d), kept30Days: dec(i.kept_30d), paidTotal: dec(p.paid_total), keptTotal: dec(p.kept_total),
     });
   }
@@ -154,9 +155,12 @@ export async function gardenReport(db, { now = new Date() } = {}) {
     `SELECT COALESCE(SUM(CASE WHEN lock_until <= ? THEN alli_returned_on_sale END), 0) AS unlocked,
             COALESCE(SUM(CASE WHEN lock_until > ? AND lock_until <= ? THEN alli_returned_on_sale END), 0) AS next_30d,
             COALESCE(SUM(CASE WHEN lock_until > ? THEN alli_returned_on_sale END), 0) AS later,
+            COALESCE(SUM(CASE WHEN lock_until <= ? THEN usdt_returned_on_sale END), 0) AS usdt_unlocked,
+            COALESCE(SUM(CASE WHEN lock_until > ? AND lock_until <= ? THEN usdt_returned_on_sale END), 0) AS usdt_next_30d,
+            COALESCE(SUM(CASE WHEN lock_until > ? THEN usdt_returned_on_sale END), 0) AS usdt_later,
             COUNT(DISTINCT user_id) AS stakers
        FROM garden_stakes WHERE status = 'active'`,
-    [now, now, new Date(now.getTime() + 30 * DAY), new Date(now.getTime() + 30 * DAY)],
+    [now, now, soon, soon, now, now, soon, soon],
   );
   const [[pending]] = await db.query("SELECT COUNT(*) AS n, COALESCE(SUM(trees), 0) AS trees FROM garden_stakes WHERE status = 'pending_approval'");
   const [alloc] = await db.query(
@@ -178,7 +182,7 @@ export async function gardenReport(db, { now = new Date() } = {}) {
       stakers: Number(unlock.stakers), alliStaked: sum('alliStaked'), paidToday: sum('paidToday'), paid30Days: sum('paid30Days'),
       kept30Days: sum('kept30Days'), paidTotal: sum('paidTotal'), keptTotal: sum('keptTotal'),
     },
-    unlocking: { unlockedNow: dec(unlock.unlocked), next30Days: dec(unlock.next_30d), later: dec(unlock.later) },
+    unlocking: { unlockedNow: dec(unlock.unlocked), next30Days: dec(unlock.next_30d), later: dec(unlock.later), usdt: { unlockedNow: dec(unlock.usdt_unlocked), next30Days: dec(unlock.usdt_next_30d), later: dec(unlock.usdt_later) } },
     pendingApprovals: { plantings: Number(pending.n), trees: Number(pending.trees) },
     allocations,
     collectFees: { alli: dec(fees.total), count: Number(fees.n) },
@@ -191,12 +195,13 @@ export async function gardenReport(db, { now = new Date() } = {}) {
 
 /**
  * What the system owes members and what it holds, in USDT and ALLI, and the difference: how much has to be kept for
- * every withdrawal to be paid. Owed = members' balances + withdrawals on their way (+ for ALLI, Garden stakes that can
- * be taken out). Held = the hot wallet, the treasury and deposits not yet swept, as the workers last read the chain.
+ * every withdrawal to be paid. Owed = members' balances + withdrawals on their way (+ Garden stakes that can be
+ * taken out, in the currency they return). Held = the hot wallet, the treasury and deposits not yet swept, as the workers last read the chain.
  */
 export async function financeReport(db, { now = new Date() } = {}) {
   const today = dayStart(now);
   const d30 = new Date(today.getTime() - 29 * DAY);
+  const soon = new Date(now.getTime() + 30 * DAY);
   const [[o]] = await db.query(
     `SELECT (SELECT COALESCE(SUM(available), 0) FROM balances) AS usdt_balances,
             (SELECT COALESCE(SUM(alli_balance), 0) FROM users) AS alli_balances,
@@ -209,9 +214,12 @@ export async function financeReport(db, { now = new Date() } = {}) {
             (SELECT COALESCE(SUM(alli_returned_on_sale), 0) FROM garden_stakes WHERE status = 'active' AND lock_until <= ?) AS garden_unlocked,
             (SELECT COALESCE(SUM(alli_returned_on_sale), 0) FROM garden_stakes WHERE status = 'active' AND lock_until > ? AND lock_until <= ?) AS garden_30d,
             (SELECT COALESCE(SUM(alli_returned_on_sale), 0) FROM garden_stakes WHERE status = 'active' AND lock_until > ?) AS garden_later,
+            (SELECT COALESCE(SUM(usdt_returned_on_sale), 0) FROM garden_stakes WHERE status = 'active' AND lock_until <= ?) AS garden_usdt_unlocked,
+            (SELECT COALESCE(SUM(usdt_returned_on_sale), 0) FROM garden_stakes WHERE status = 'active' AND lock_until > ? AND lock_until <= ?) AS garden_usdt_30d,
+            (SELECT COALESCE(SUM(usdt_returned_on_sale), 0) FROM garden_stakes WHERE status = 'active' AND lock_until > ?) AS garden_usdt_later,
             (SELECT COALESCE(SUM(amount), 0) FROM deposits WHERE swept_at IS NULL) AS usdt_unswept,
             (SELECT COALESCE(SUM(amount), 0) FROM alli_deposits WHERE swept_at IS NULL) AS alli_unswept`,
-    [now, now, new Date(now.getTime() + 30 * DAY), new Date(now.getTime() + 30 * DAY)],
+    [now, now, soon, soon, now, now, soon, soon],
   );
   const wallets = await walletsStatus(db);
   const payout = await payoutStatus(db);
@@ -222,7 +230,8 @@ export async function financeReport(db, { now = new Date() } = {}) {
   };
   const u = held('usdt');
   const a = held('alli');
-  const usdtOwed = toUnits(o.usdt_balances) + toUnits(o.usdt_queue);
+  const usdtOwed = toUnits(o.usdt_balances) + toUnits(o.usdt_queue) + toUnits(o.garden_usdt_unlocked);
+  const usdtOwedAll = usdtOwed + toUnits(o.garden_usdt_30d) + toUnits(o.garden_usdt_later);
   const usdtHeld = u.hot + u.treasury + toUnits(o.usdt_unswept);
   const alliWithdrawable = toUnits(o.alli_balances) + toUnits(o.alli_queue);
   const gardenNow = toUnits(o.garden_unlocked);
@@ -244,9 +253,11 @@ export async function financeReport(db, { now = new Date() } = {}) {
   return {
     walletsReadAt: wallets?.at ?? null,
     usdt: {
-      owed: { memberBalances: dec(o.usdt_balances), withdrawalsOnTheirWay: dec(o.usdt_queue), withdrawalsCount: Number(o.usdt_queue_n), total: fromUnits(usdtOwed) },
+      owed: { memberBalances: dec(o.usdt_balances), withdrawalsOnTheirWay: dec(o.usdt_queue), withdrawalsCount: Number(o.usdt_queue_n),
+        gardenUnlocked: dec(o.garden_usdt_unlocked), gardenNext30Days: dec(o.garden_usdt_30d), gardenLater: dec(o.garden_usdt_later), total: fromUnits(usdtOwed), totalWithGarden: fromUnits(usdtOwedAll) },
       held: { hotWallet: fromUnits(u.hot), treasury: fromUnits(u.treasury), unsweptDeposits: dec(o.usdt_unswept), total: fromUnits(usdtHeld) },
       coverage: cover(usdtHeld, usdtOwed),
+      coverageWithGarden: cover(usdtHeld, usdtOwedAll),
       // What the hot wallet itself must hold for the approved queue to go out now.
       hotWalletNeededNow: dec(o.usdt_approved), hotWalletShortNow: u.hot < toUnits(o.usdt_approved) ? fromUnits(toUnits(o.usdt_approved) - u.hot) : '0',
     },

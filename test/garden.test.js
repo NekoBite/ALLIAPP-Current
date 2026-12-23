@@ -6,6 +6,7 @@ import { buyMembership, buyExtraRuns } from '../src/services/purchase.js';
 import {
   addToWhitelist, removeFromWhitelist, listWhitelist, dividendReport, stakeAlli, buyUsdtSeeds, plantForMember, approvePlant, rejectPlant, unstake, pickUp, morningDew, gardenView, adminPools, dryRun,
 } from '../src/services/garden.js';
+import { financeReport, gardenReport } from '../src/services/reports.js';
 import { toUnits } from '../src/lib/money.js';
 import { withTx } from '../src/db.js';
 
@@ -343,6 +344,66 @@ test('seeds staff give follow the pool\'s currency, and pay their commission in 
   assert.deepEqual([v.portfolio.alliStaked, v.portfolio.usdtTreeAlli], ['3000000', '0'], 'each seed is counted once');
   assert.equal(await alli(sponsor), toUnits('300000'));
   assert.equal(await usdt(sponsor), 0n);
+  await assertBooksBalance();
+});
+
+test('a seed can go in as one token and come out as another, at an amount staff fix: 50 USDT in, 500,000 ALLI out', async () => {
+  await settings({ alliPriceUsdt: '0', gardenPools: pools({ public: { seedCurrency: 'USDT', seedSize: '50', returnCurrency: 'ALLI', returnSize: '500000' } }) });
+  const a = await user({ balance: '500' });
+  const p = (await gardenView(t.db, a)).pools.find((x) => x.pool === 'public');
+  assert.deepEqual([p.open, p.currency, p.seedSize, p.returnCurrency, p.returnPerSeed], [true, 'USDT', '50', 'ALLI', '500000'], 'a fixed amount needs no ALLI price');
+  const r = await buyUsdtSeeds(t.ctx, a, { pool: 'public', seeds: 3, terms: p.terms, idempotencyKey: key() });
+  assert.deepEqual([r.usdtPaid, r.returned, r.returnCurrency], ['150', '1500000', 'ALLI']);
+  // Later changes, to the terms or the price, touch new seeds only, and a screen showing the old terms is refused.
+  await settings({ alliPriceUsdt: '1', gardenPools: pools({ public: { seedCurrency: 'USDT', seedSize: '50', returnCurrency: 'ALLI', returnSize: '10' } }) });
+  await assert.rejects(() => buyUsdtSeeds(t.ctx, a, { pool: 'public', seeds: 1, terms: p.terms, idempotencyKey: key() }), /terms of this tree have just changed/);
+  assert.equal(await usdt(a), toUnits('350'));
+  const part = await unstake(t.ctx, a, r.stakeId, { seeds: 1, idempotencyKey: key(), now: later(95) });
+  assert.deepEqual([part.returned, part.returnCurrency, part.seedsLeft], ['500000', 'ALLI', 2]);
+  assert.equal((await unstake(t.ctx, a, r.stakeId, { idempotencyKey: key(), now: later(95) })).returned, '1000000');
+  assert.equal(await alli(a), toUnits('1500000'));
+  await assertBooksBalance();
+});
+
+test('seeds can come out as USDT: paid once into the USDT balance, in proportion, and reported as USDT owed', async () => {
+  const usdtOut = { seedCurrency: 'USDT', seedSize: '50', returnCurrency: 'USDT', returnSize: '55.01' };
+  await settings({ gardenPools: pools({ public: usdtOut, usdt: { seedCurrency: 'ALLI', seedSize: '1000000', returnCurrency: 'USDT' } }) });
+  const a = await user({ balance: '500' });
+  await giveAlli(a, 2);
+  const r = await buyUsdtSeeds(t.ctx, a, { pool: 'public', seeds: 3, idempotencyKey: key() });
+  await stake(a, 'usdt', 2); // ALLI in, blank amount: its worth in USDT today, 2,000,000 x 0.0001
+  const v = await gardenView(t.db, a);
+  assert.deepEqual([v.portfolio.alliStaked, v.portfolio.usdtTreeAlli, v.portfolio.usdtReturned], ['0', '0', '365.03']);
+  assert.deepEqual(v.groves.map((g) => [g.returnCurrency, g.returned, g.alliReturned]), [['USDT', '200', null], ['USDT', '165.03', null]]);
+  const fin = await financeReport(t.db);
+  assert.equal(fin.usdt.owed.gardenLater, '365.03');
+  assert.equal(toUnits(fin.usdt.owed.totalWithGarden) - toUnits(fin.usdt.owed.total), toUnits('365.03'));
+  const due = await financeReport(t.db, { now: later(95) });
+  assert.equal(due.usdt.owed.gardenUnlocked, '365.03');
+  assert.equal((await gardenReport(t.db)).unlocking.usdt.later, '365.03');
+
+  await assert.rejects(() => unstake(t.ctx, a, r.stakeId, { idempotencyKey: key() }), /locked until/);
+  const k = key();
+  const out = await unstake(t.ctx, a, r.stakeId, { seeds: 1, idempotencyKey: k, now: later(95) });
+  assert.deepEqual([out.returned, out.returnCurrency, out.alliReturned, out.usdtBalance], ['55.01', 'USDT', '0', '405.01']);
+  const again = await unstake(t.ctx, a, r.stakeId, { seeds: 1, idempotencyKey: k, now: later(95) });
+  assert.deepEqual([again.repeated, again.returned, again.returnCurrency], [true, '55.01', 'USDT']);
+  await unstake(t.ctx, a, r.stakeId, { idempotencyKey: key(), now: later(95) });
+  assert.equal(await usdt(a), toUnits('515.03'));
+  assert.equal(await alli(a), 0n);
+  await assertBooksBalance();
+});
+
+test('seeds staff give return what the pool returns, unless the OTC deal says how much ALLI', async () => {
+  await settings({ gardenPools: pools({ investors: { seedCurrency: 'USDT', seedSize: '50', returnCurrency: 'USDT', returnSize: '60' } }), gardenCommission: { levels: [{ type: 'percent', value: '10' }], requireActiveMembership: true, onStaffPlantings: true } });
+  const sponsor = await user({ balance: '0' });
+  const m = await user({ balance: '0', sponsorId: sponsor });
+  for (const alliAmount of [null, '700000']) {
+    const q = await plantForMember(t.ctx, { id: staffA }, { pool: 'investors', userId: m, seeds: 2, alliAmount, otcRef: 'OTC', reason: 'deal' });
+    await approvePlant(t.ctx, { id: staffB }, q.id);
+  }
+  assert.deepEqual((await gardenView(t.db, m)).groves.map((g) => [g.returned, g.returnCurrency]), [['700000', 'ALLI'], ['120', 'USDT']]);
+  assert.equal(await alli(sponsor), toUnits('70000'), 'ALLI commission on the ALLI deal only');
   await assertBooksBalance();
 });
 
