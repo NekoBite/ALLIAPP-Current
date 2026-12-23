@@ -65,3 +65,12 @@ test('fixed Garden commission may not exceed the seed price of any pool that sel
   assert.throws(() => validateSettings(cfg({ public: { seedCurrency: 'USDT', seedSize: '50' } })), /seed price of ALLI RUN members/);
   assert.doesNotThrow(() => validateSettings(cfg({ usdt: { seedCurrency: 'ALLI', seedSize: '50' } })));
 });
+
+test('what a seed comes out as: ALLI and the worth of what was paid unless staff fix an amount', () => {
+  const pool = (patch) => validateSettings({ ...base, gardenPools: { public: patch } }).gardenPools.public;
+  assert.deepEqual([pool({}).returnSize, pool({}).returnCurrency], ['', 'ALLI']);
+  const p = pool({ seedCurrency: 'USDT', seedSize: '50', returnSize: ' 500000 ', returnCurrency: 'ALLI' });
+  assert.deepEqual([p.returnSize, p.returnCurrency], ['500000', 'ALLI']);
+  for (const bad of ['0', '-1', 'lots']) assert.throws(() => pool({ returnSize: bad }), /withdrawal per seed/);
+  assert.throws(() => pool({ returnCurrency: 'BNB' }), /withdrawal currency/);
+});

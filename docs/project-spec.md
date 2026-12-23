@@ -84,7 +84,7 @@ shoe tier through the old-account move (LEG-1 to LEG-6); old balances and old wa
 | Component | Technology | Source |
 |---|---|---|
 | Web app, API, back office host | Node 22+, Fastify 5, plain JS (ESM) | `src/app.js`, `src/routes/`, `src/services/` |
-| Database | MariaDB through mysql2; migrations `001` to `032` | `migrations/`, `src/migrate.js` |
+| Database | MariaDB through mysql2; migrations `001` to `033` | `migrations/`, `src/migrate.js` |
 | Deposit watcher | Node process: `eth_getLogs` plus live WebSocket, and the deposit check that backs them up | `src/workers/deposits.js`, `src/services/deposits.js`, `liveDeposits.js`, `reconcile.js` |
 | Treasury worker | Node process with the keys | `src/workers/payouts.js`, `src/services/payouts.js`, `sweeps.js`, `hotwallet.js` |
 | Member site | The alli-app Expo web build, committed as `web/app` (and `web/demo`) | `web/`, built by `scripts/build-web.sh` |
@@ -337,14 +337,15 @@ is tracked as GitHub issues in both repositories (`docs/GITHUB-ISSUES.md`).
 - **ADM-8** The back-office menu is grouped by area (2 Dec 2026): **RUN** (RUN report, Quests & Rewards, Commission
   Config), **Garden** (Garden report, Garden trees, Whitelist, Garden settings), **Members** (Members, Commissions, Old
   accounts, Announcements, Issue reports), **Finance** (Finance report, System Wallet & Gas, Withdrawals) and **System** (Settings,
-  Staff & Roles, Admin Logs, Error Logs), under the overview Dashboard. Each report is one page for executives
+  Staff & Roles, Admin Logs, Error Logs), under the overview Dashboard. A button beside the logo hides and shows the menu;
+  the choice is remembered in that browser. Each report is one page for executives
   (`src/services/reports.js`, `GET /api/admin/reports/run | garden | finance`):
   - RUN: members, active memberships, revenue and net after commission (today, 7 and 30 days), memberships, extra runs,
     runs, steps and stars, 30 days day by day, members by shoe tier, top runners.
   - Garden: each pool's fill, stakers, ALLI staked, whitelist size, paid and kept; ALLI unlocked now, in 30 days and later;
     buyback and team; fruit not picked up and collect-all fees; largest stakers.
-  - Finance: USDT and ALLI owed to members (balances, withdrawals on their way, and for ALLI the Garden stakes that can
-    be taken out) against what the system holds (hot wallet, treasury, unswept deposits), with the surplus or the
+  - Finance: USDT and ALLI owed to members (balances, withdrawals on their way, and the Garden stakes that can be
+    taken out, in the currency they return) against what the system holds (hot wallet, treasury, unswept deposits), with the surplus or the
     shortfall: what has to be kept for every withdrawal to be paid. Also what the hot wallet needs for the approved
     queue, gas, and 30 days of money in and out.
 - **ADM-10** Error Logs (System, `audit.view`) shows what failed in the web server (every 500, sign-in with Google,
@@ -450,15 +451,25 @@ Design and reasoning: [`garden-design.md`](garden-design.md) (section 0 is what 
   `commission.edit`). It applies to new seeds: a stake keeps what it was bought with. A purchase in the other currency,
   from a screen loaded before the change, is refused (409) and takes nothing. Who may stake (GAR-4) does not change.
   Switching the currency in the back office empties the seed size, so a size in ALLI is never saved as USDT.
+- **GAR-19** **Staff choose what each pool's trees come out as** (23 Dec 2026; Garden settings, "Withdraw per seed", between
+  the seed size and the pool size; `commission.edit`): a currency, ALLI or USDT (`returnCurrency`), and an amount per seed
+  (`returnSize`), apart from what the seed is paid with. Example: 50 USDT in, 500,000 ALLI out. Blank gives back what was
+  paid in: the same amount in the same currency, or its worth in the other at that day's `alliPriceUsdt`. The amount is
+  **fixed on the stake on planting day** (`garden_stakes.return_currency` with `alli_returned_on_sale` or
+  `usdt_returned_on_sale`), so later changes to the pool or the ALLI price touch new seeds only. A pool needs an ALLI price
+  to be open only when it converts (blank, and the two currencies differ). A purchase carries the terms the member was
+  shown (`terms`) and is refused with 409 if they have changed. The page warns when an amount gives back more than is paid
+  in at today's price: the platform covers that difference. Seeds planted before this return the ALLI they were sold with.
 - **GAR-7** **Staff give trees in any pool** (a manual stake; `garden.plant`): nothing is taken from the member, they need
   not be whitelisted, and a **second staff member approves** (`garden.approve`) before the trees count. Staff may set the
-  ALLI the member takes out for an OTC deal (`alliAmount`; blank is what the seeds are worth). Planting, approval and rejection
+  ALLI the member takes out for an OTC deal (`alliAmount`; blank is what the pool's seeds return, GAR-19). Planting, approval and rejection
   are audited.
 - **GAR-8** **Whitelists** (`garden_whitelist`; `garden.whitelist`) list who may stake in a pool set to whitelist only.
   Taking a member off stops new stakes and leaves the trees they hold.
-- **GAR-9** **Taking ALLI out** (`POST /api/me/garden/stakes/:id/unstake`, `Idempotency-Key`) is possible after the stake's
-  lock, for any number of its trees. The ALLI returned is what the stake holds, in proportion (the last trees take the
-  rest, so nothing is lost to rounding), to the in-app balance (`garden_unstake`). The member's share falls with the
+- **GAR-9** **Taking trees out** (`POST /api/me/garden/stakes/:id/unstake`, `Idempotency-Key`) is possible after the stake's
+  lock, for any number of its trees. What comes back is what the stake returns (GAR-19), in proportion (the last trees take the
+  rest, so nothing is lost to rounding), to the in-app balance of that currency: ALLI (`alli_entries`) or USDT (through the
+  ledger), kind `garden_unstake`. The member's share falls with the
   trees and the room opens. It stays open when the Garden is switched off.
 - **GAR-10** **Fruit.** What a sale paid a staker is already in their wallet; **picking up the fruit** only shows it
   (`POST /api/me/garden/pick-up`, no money moves), with a popup in the app, and the member is told once ("Your fruit is
@@ -468,8 +479,8 @@ Design and reasoning: [`garden-design.md`](garden-design.md) (section 0 is what 
 - **GAR-11** **Collect all.** Picking up one planting is free. Picking up every planting at once, when more than one has
   fruit, costs `gardenCollectAllFeeAlli` ALLI (0 at the start) from the in-app ALLI balance (`garden_collect_fee`), and is
   refused, with a pointer to the free way, when the balance is short.
-- **GAR-12** **Trees given for a USDT-tree seed** hold the ALLI their USDT price buys on the day they are approved, fixed
-  then.
+- **GAR-12** **Trees given by staff** return what the pool's seeds return on the day they are approved (GAR-19), fixed then,
+  unless staff gave an ALLI amount for the deal.
 - **GAR-13** **Garden referral commission** (`gardenCommission`) is paid in the planting's own transaction up the sponsor
   chain, at each sponsor's own position (no roll-up): USDT on USDT-tree seeds, and, if switched on, ALLI (percent levels
   only) on staff-given trees. Staking ALLI from the balance pays none. Run's levels never apply to it.
@@ -507,7 +518,7 @@ Edited in the back office; versioned and audited (ADM-5). Source: `src/services/
 | `maxStepsPerMinute` | 0 | 0 = no limit |
 | `starValue`, `alliPriceUsdt`, `swapEnabled`, `swapMinStars` | 1, 0, off, 1 | Star to ALLI swap (closed until priced) |
 | `gardenEnabled` | off | The Garden pays stakers and takes new stakes. Off: no sale pays the pools, but members can still take ALLI out and pick up fruit |
-| `gardenPools` | pool 1 OTC stakers 4 % (whitelist only), pool 2 ALLI RUN members 4 % (active membership), investors 4 % and owner 12 % (given by staff), USDT tree 0 %; all closed; seeds of 1,000,000 ALLI (USDT tree: 100 USDT); 1,000 seeds per pool | The five staking pools: each one's switch, % of every sale it gets, seed size and what it is in (`seedCurrency`, `ALLI` or `USDT`), pool size in seeds, and who may stake themselves (`memberStaking`, `whitelistOnly`, `requireMembership`). A staker's share is their seeds ÷ the pool size; the unstaked part stays with the platform. Needs `commission.edit` |
+| `gardenPools` | pool 1 OTC stakers 4 % (whitelist only), pool 2 ALLI RUN members 4 % (active membership), investors 4 % and owner 12 % (given by staff), USDT tree 0 %; all closed; seeds of 1,000,000 ALLI (USDT tree: 100 USDT); 1,000 seeds per pool | The five staking pools: each one's switch, % of every sale it gets, seed size and what it is in (`seedCurrency`, `ALLI` or `USDT`), what a seed comes out as (`returnSize`, blank = what was paid in, and `returnCurrency`, `ALLI`), pool size in seeds, and who may stake themselves (`memberStaking`, `whitelistOnly`, `requireMembership`). A staker's share is their seeds ÷ the pool size; the unstaked part stays with the platform. Needs `commission.edit` |
 | `gardenCollectAllFeeAlli` | 0 | ALLI charged when a member collects the fruit of more than one tree in one tap; one tree at a time is free. Needs `commission.edit` |
 | `gardenBuybackPct` | 20 | % of every sale recorded as buyback (reported in the back office). Needs `commission.edit` |
 | `gardenTeamPct` | 6 | % of every sale recorded for the team (app development and marketing). Needs `commission.edit` |
@@ -565,7 +576,7 @@ Migrations are additive and numbered. The ledgers are append-only: a balance is 
 | Sweeps, treasury | `sweeps` (015, 022), `hot_wallet_transfers`, `treasury_challenges`, `treasury_changes` (016) |
 | Notifications | `notifications`, `broadcasts`, `email_outbox` (017) |
 
-Garden v2 migrations start at **033** (027 to 030 are the Garden, 031 the error log and 032 problem reports; all are already in).
+Garden v2 migrations start at **034** (027 to 030 are the Garden, 031 the error log, 032 problem reports and 033 what seeds come out as; all are already in).
 
 ---
 
@@ -818,6 +829,7 @@ history, and the back office showed the address held more ALLI than had been cre
 | 22 Dec 2026 | The membership popups, join and expired (SITE-6, CR-021); the web app rebuilt |
 | 23 Dec 2026 | Error Logs can be kept to named tech operators (ADM-10, CR-022) |
 | 23 Dec 2026 | A way out of other apps' browsers for Google sign-in (CR-023); the web app rebuilt |
+| 23 Dec 2026 | What a Garden tree comes out as, in ALLI or USDT, set per pool (GAR-19, CR-025); a button that hides the back-office menu (CR-026); the web app rebuilt |
 
 ---
 
@@ -886,6 +898,8 @@ before this section existed were reconstructed from the pull requests and say so
 | CR-022 | 23 Dec 2026 | Owner, chat | Error Logs only for the tech operator, not for other superadmins | ADM-10 | Done (this change) |
 | CR-023 | 23 Dec 2026 | Owner, chat | Google sign-in for people who open links in LINE, Facebook, Instagram and X | AUTH-3 (alli-app ONB-7) | Done (this change) |
 | CR-024 | 23 Dec 2026 | Owner, chat | A dropdown on each Garden pool to choose whether its trees are sold for ALLI or USDT | GAR-18, GAR-1, GAR-5, GAR-6 (alli-app GAR-4) | Done (this change) |
+| CR-025 | 23 Dec 2026 | Owner, chat | Garden trees can be paid for in one token and come out as another, at an amount staff set (Orange: 50 USDT in, 500,000 ALLI out) | GAR-19, GAR-7, GAR-9, GAR-12 (alli-app GAR-4, GAR-8) | Done (this change) |
+| CR-026 | 23 Dec 2026 | Owner, chat | A button to hide and show the back-office sidebar | ADM-8 | Done (this change) |
 
 ### 15.4 What `npm run docs:check` verifies
 
