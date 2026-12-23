@@ -352,7 +352,9 @@ is tracked as GitHub issues in both repositories (`docs/GITHUB-ISSUES.md`).
   addresses are removed before saving. Rows are kept 90 days: 2,000 at most, and 500 from apps. The app (alli-app
   `ERR-1`) reports to `POST /api/client-errors`, public and limited: 16 KB a report, 20 per address in 10 minutes, 60 a
   minute in total; wallet keys are removed.
-  The live deposit feed reconnecting is not an entry unless it stays down for 2 minutes.
+  The live deposit feed reconnecting is not an entry unless it stays down for 2 minutes. When `TECH_OPERATOR_EMAILS` is
+  set, only those staff see Error Logs (the page, its badge and the entries on a problem report); other superadmins do
+  not. Dashboard warnings are not affected.
 - **ADM-11** Members report a problem from the screen they are on (alli-app `ERR-2`, `POST /api/me/issues`): 5 to 2,000
   characters, an optional PNG, JPEG or WebP screenshot up to 2 MB, five reports an hour. The screen, platform, app
   version, device and what had just failed in their app come with it. Staff with `members.reports` read them under
@@ -805,6 +807,7 @@ history, and the back office showed the address held more ALLI than had been cre
 | 21 Dec 2026 | The front page without the runner photos, an animated hero, and seasonal themes switched from the back office (SITE-5, CR-017); the web app rebuilt |
 | 22 Dec 2026 | A brief drop of the live deposit feed no longer raises a warning (ADM-10) |
 | 22 Dec 2026 | The membership popups, join and expired (SITE-6, CR-021); the web app rebuilt |
+| 23 Dec 2026 | Error Logs can be kept to named tech operators (ADM-10, CR-022) |
 
 ---
 
@@ -870,6 +873,7 @@ before this section existed were reconstructed from the pull requests and say so
 | CR-019 | 22 Dec 2026 | Owner, chat | Collect errors from the member app too | ADM-10 (alli-app ERR-1) | Done (this change) |
 | CR-020 | 22 Dec 2026 | Owner, chat | Members report a problem from the page they are on, for staff to investigate | ADM-11 (alli-app ERR-2) | Done (this change) |
 | CR-021 | 22 Dec 2026 | Owner, chat | A popup for people who are not members (benefits, price, link to buy) and for expired memberships (what they lose, link to renew) | SITE-6 (alli-app ACC-6) | Done (this change) |
+| CR-022 | 23 Dec 2026 | Owner, chat | Error Logs only for the tech operator, not for other superadmins | ADM-10 | Done (this change) |
 
 ### 15.4 What `npm run docs:check` verifies
 

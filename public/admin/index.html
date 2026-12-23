@@ -326,7 +326,7 @@ const PAGES = [
   { id: 'season', label: 'Seasonal theme', icon: '❄', allow: () => true, render: pageSeason },
   { id: 'staff', label: 'Staff & Roles', icon: '⛨', allow: () => isSuper(), render: pageStaff },
   { id: 'audit', label: 'Admin Logs', icon: '☰', allow: () => can('audit.view'), render: pageAudit },
-  { id: 'errors', label: 'Error Logs', icon: '⚠', allow: () => can('audit.view'), render: pageErrors },
+  { id: 'errors', label: 'Error Logs', icon: '⚠', allow: () => state.me.errorLogs, render: pageErrors },
 ];
 
 // A page that keeps itself current: calls `fn` every `ms` while the tab is visible, and never while the person is typing, has a
@@ -380,7 +380,7 @@ async function route() {
     api('/admin/legacy').then((r) => { const b = $('#l-badge'); const n = r.requests.open + r.requests.needsInfo; if (b && n) { b.hidden = false; b.textContent = n; } }).catch(() => {});
   }
   if (can('members.reports')) api('/admin/issues').then((r) => issueBadge(r.fresh)).catch(() => {});
-  if (can('audit.view')) api('/admin/errors').then((r) => errorBadge(r.open)).catch(() => {});
+  if (state.me.errorLogs) api('/admin/errors').then((r) => errorBadge(r.open)).catch(() => {});
   try { await page.render($('#page')); } catch (err) { $('#main').innerHTML = `<div class="card error">${esc(err.message)}</div>`; }
 }
 window.addEventListener('hashchange', route);

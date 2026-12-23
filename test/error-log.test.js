@@ -133,3 +133,25 @@ test('recording never throws, even without a database', async () => {
   const broken = { query: async () => { throw new Error('gone'); } };
   await recordError(broken, { context: 'x', err: new Error('y') });
 });
+
+test('with tech operators named, only they see error logs: other superadmins do not', async () => {
+  await makeUser(t, { email: 'owner@x.com', username: 'owner' });
+  const boss = (await staffLogin(t, 'owner@x.com', { role: 'superadmin' })).cookie;
+  await t.db.query("UPDATE users SET role = 'superadmin' WHERE email = 'owner@x.com'");
+  const id = (await list('?status=all')).rows[0].id;
+  const status = async (cookie) => (await req('GET', '/api/admin/errors', cookie)).statusCode;
+  const flag = async (cookie) => (await req('GET', '/api/admin/me', cookie)).json().errorLogs;
+  assert.equal(await status(boss), 200);
+  t.cfg.techOperators = ['staff@x.com', 'member@x.com'];
+  try {
+    assert.equal(await status(boss), 403);
+    assert.equal((await req('POST', `/api/admin/errors/${id}/resolve`, boss)).statusCode, 403);
+    assert.equal(await flag(boss), false);
+    assert.equal(await status(staff), 200);
+    assert.equal(await flag(staff), true);
+    assert.equal(await status(member), 403); // named, but not staff
+    assert.equal(await status(null), 401);
+  } finally {
+    t.cfg.techOperators = [];
+  }
+});

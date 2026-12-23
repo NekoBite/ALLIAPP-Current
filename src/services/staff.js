@@ -22,7 +22,7 @@ export const PERMISSIONS = Object.freeze({
   'garden.approve': 'Approve or reject seeds given by staff (a second staff member)',
   'garden.whitelist': 'Add members to and remove them from each Garden pool\'s whitelist',
   'members.reports': 'View and answer members\' problem reports',
-  'audit.view': 'View audit logs and error logs',
+  'audit.view': 'View system logs',
 });
 
 export const STAFF_ROLES = ['admin', 'superadmin'];
@@ -35,6 +35,14 @@ export function permissionsOf(user) {
 }
 
 export const can = (user, permission) => permissionsOf(user).includes(permission);
+
+/**
+ * Error Logs are technical, so the server's settings can keep them to the people who run it (TECH_OPERATOR_EMAILS).
+ * It is not a permission, because a superadmin has every permission and can hand them out.
+ */
+export const canSeeErrors = (user, cfg) => (cfg.techOperators.length
+  ? STAFF_ROLES.includes(user?.role) && cfg.techOperators.includes(String(user.email).toLowerCase())
+  : can(user, 'audit.view'));
 
 function cleanPermissions(list) {
   if (!Array.isArray(list)) throw new ValidationError('permissions must be a list');
