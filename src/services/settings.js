@@ -111,13 +111,15 @@ export const SETTING_DEFAULTS = Object.freeze({
   // that to the pool's whitelist (garden_whitelist); `requireMembership` to members with an active ALLI RUN membership.
   // members (pool 1): the client's OTC stakers, whitelist only; public (pool 2): ALLI RUN members; investors and owner:
   // given by staff; usdt: anyone buys seeds with USDT (off at launch). Staff can give seeds in any pool.
+  // `seedCurrency` is what `seedSize` is in and what a member pays a new seed with, 'ALLI' or 'USDT', on any pool. Seeds
+  // already planted keep what they were bought with.
   gardenEnabled: false,
   gardenPools: {
-    members: { active: false, pctOfSale: '4', seedSize: '1000000', capSeeds: 1000, memberStaking: true, whitelistOnly: true, requireMembership: false },
-    public: { active: false, pctOfSale: '4', seedSize: '1000000', capSeeds: 1000, memberStaking: true, whitelistOnly: false, requireMembership: true },
-    investors: { active: false, pctOfSale: '4', seedSize: '1000000', capSeeds: 1000, memberStaking: false, whitelistOnly: false, requireMembership: false },
-    owner: { active: false, pctOfSale: '12', seedSize: '1000000', capSeeds: 1000, memberStaking: false, whitelistOnly: false, requireMembership: false },
-    usdt: { active: false, pctOfSale: '0', seedSize: '100', capSeeds: 1000, memberStaking: true, whitelistOnly: false, requireMembership: false },
+    members: { active: false, pctOfSale: '4', seedSize: '1000000', seedCurrency: 'ALLI', capSeeds: 1000, memberStaking: true, whitelistOnly: true, requireMembership: false },
+    public: { active: false, pctOfSale: '4', seedSize: '1000000', seedCurrency: 'ALLI', capSeeds: 1000, memberStaking: true, whitelistOnly: false, requireMembership: true },
+    investors: { active: false, pctOfSale: '4', seedSize: '1000000', seedCurrency: 'ALLI', capSeeds: 1000, memberStaking: false, whitelistOnly: false, requireMembership: false },
+    owner: { active: false, pctOfSale: '12', seedSize: '1000000', seedCurrency: 'ALLI', capSeeds: 1000, memberStaking: false, whitelistOnly: false, requireMembership: false },
+    usdt: { active: false, pctOfSale: '0', seedSize: '100', seedCurrency: 'USDT', capSeeds: 1000, memberStaking: true, whitelistOnly: false, requireMembership: false },
   },
   // Recorded for every sale while the Garden is on (the back office reports them; nothing is sent on-chain yet).
   // ALLI charged each time a member collects the fruit of more than one tree in one tap. 0 = free. One tree at a time is free.
@@ -352,6 +354,8 @@ export function validateSettings(cfg) {
 }
 
 export const GARDEN_POOLS = Object.freeze(['members', 'public', 'investors', 'owner', 'usdt']);
+/** What a pool's seeds can be bought with. */
+export const GARDEN_SEED_CURRENCIES = Object.freeze(['ALLI', 'USDT']);
 export const GARDEN_POOL_NAMES = Object.freeze({
   members: 'OTC stakers (Apple)', public: 'ALLI RUN members (Orange)', investors: 'Investors (Mango)', owner: 'Owner (Diamond)', usdt: 'USDT tree (Cherry)',
 });
@@ -389,8 +393,9 @@ function validateGarden(w, out) {
     if (!Number.isInteger(p.capSeeds) || p.capSeeds < 1 || p.capSeeds > 1_000_000_000) {
       throw new ValidationError(`${name}: the pool size must be a whole number of seeds from 1 to 1,000,000,000`);
     }
+    if (!GARDEN_SEED_CURRENCIES.includes(p.seedCurrency)) throw new ValidationError(`${name}: the seed currency must be ALLI or USDT`);
     out.gardenPools[key] = {
-      active: p.active === true, pctOfSale: pct(p.pctOfSale, `${name}: the share of each sale`), seedSize: fromUnits(seed), capSeeds: p.capSeeds,
+      active: p.active === true, pctOfSale: pct(p.pctOfSale, `${name}: the share of each sale`), seedSize: fromUnits(seed), seedCurrency: p.seedCurrency, capSeeds: p.capSeeds,
       memberStaking: p.memberStaking === true, whitelistOnly: p.whitelistOnly === true, requireMembership: p.requireMembership === true,
     };
   }
@@ -428,8 +433,12 @@ function validateGarden(w, out) {
     return { type: lvl.type, value: fromUnits(v) };
   });
   if (percent > toUnits('100')) throw new ValidationError('Garden commission percent levels total more than 100%');
-  if (fixed > toUnits(out.gardenPools.usdt.seedSize)) {
-    throw new ValidationError(`Garden fixed commission (${fromUnits(fixed)}) exceeds the USDT tree's seed price (${out.gardenPools.usdt.seedSize} USDT)`);
+  // Fixed levels are USDT per seed, paid only on seeds bought with USDT: no such seed may cost less than they pay out.
+  for (const key of GARDEN_POOLS) {
+    const p = out.gardenPools[key];
+    if (p.seedCurrency === 'USDT' && fixed > toUnits(p.seedSize)) {
+      throw new ValidationError(`Garden fixed commission (${fromUnits(fixed)}) exceeds the seed price of ${GARDEN_POOL_NAMES[key]} (${p.seedSize} USDT)`);
+    }
   }
   out.gardenCommission = { levels, requireActiveMembership: gc.requireActiveMembership !== false, onStaffPlantings: gc.onStaffPlantings === true };
 }

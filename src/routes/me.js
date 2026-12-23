@@ -262,7 +262,7 @@ export default async function meRoutes(app) {
     pool: req.body?.pool, seeds: req.body?.seeds, idempotencyKey: req.headers['idempotency-key'], ip: req.ip,
   }));
   app.post('/garden/usdt', { config: perMember(10) }, async (req) => buyUsdtSeeds(ctx, req.user.id, {
-    seeds: req.body?.seeds, idempotencyKey: req.headers['idempotency-key'], ip: req.ip,
+    pool: req.body?.pool || 'usdt', seeds: req.body?.seeds, idempotencyKey: req.headers['idempotency-key'], ip: req.ip,
   }));
   app.post('/garden/stakes/:id/unstake', { config: perMember(10) }, async (req) => unstake(ctx, req.user.id, Number(req.params.id), {
     seeds: req.body?.seeds, idempotencyKey: req.headers['idempotency-key'], ip: req.ip,

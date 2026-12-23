@@ -1481,9 +1481,9 @@ async function pageGardenTrees(el) {
   };
   const plant = $('#gt-plant', el);
   if (plant) plant.onclick = async () => {
-    const v = await modal({ title: 'Give seeds to a member', text: 'A manual stake in any pool, for ALLI bought OTC or as a gift: nothing is taken from the member\'s balance, and they need not be on the whitelist. Each seed is the pool\'s seed size (1,000,000 ALLI at the start; a USDT-tree seed holds the ALLI its USDT price buys today). A second staff member approves before the seeds count.',
+    const v = await modal({ title: 'Give seeds to a member', text: 'A manual stake in any pool, for ALLI bought OTC or as a gift: nothing is taken from the member\'s balance, and they need not be on the whitelist. Each seed is the pool\'s seed size (1,000,000 ALLI at the start; a seed sold for USDT holds the ALLI its price buys today). A second staff member approves before the seeds count.',
       fields: [{ name: 'pool', label: 'Pool', type: 'select', options: Object.entries(GARDEN_POOL_LABEL) }, { name: 'userId', label: 'Member (search by email or username)', type: 'member' },
-        { name: 'seeds', label: 'Trees (seeds)', type: 'number' }, { name: 'alliAmount', label: 'ALLI they get back when they unstake (blank = 1,000,000 per tree)', placeholder: 'e.g. 5000000' },
+        { name: 'seeds', label: 'Trees (seeds)', type: 'number' }, { name: 'alliAmount', label: 'ALLI they get back when they unstake (blank = what the seeds are worth)', placeholder: 'e.g. 5000000' },
         { name: 'otcRef', label: 'OTC reference (deal or payment reference)' },
         { name: 'lockUntil', label: 'Lock end date (blank = the default lock from approval)', type: 'date' }, { name: 'reason', label: 'Reason (staff only)', type: 'textarea' }, { name: 'note', label: 'Note the member sees (optional)' }], confirm: 'Submit for approval' });
     if (!v) return;
@@ -1503,7 +1503,7 @@ async function pageGarden(el) {
   const other = can('settings.edit');
   const dm = money ? '' : 'disabled';
   const dOther = other ? '' : 'disabled';
-  const gp = (k) => ({ active: false, pctOfSale: '0', seedSize: '1000000', capSeeds: 1000, memberStaking: false, whitelistOnly: false, requireMembership: false, ...((c.gardenPools || {})[k] || {}) });
+  const gp = (k) => ({ active: false, pctOfSale: '0', seedSize: '1000000', capSeeds: 1000, memberStaking: false, whitelistOnly: false, requireMembership: false, seedCurrency: k === 'usdt' ? 'USDT' : 'ALLI', ...((c.gardenPools || {})[k] || {}) });
   let levels = c.gardenCommission.levels.map((l) => ({ ...l }));
   el.innerHTML = header('Garden', 'Five staking pools: each pool\'s share of every sale, seed size and pool size; buyback, team, the lock and referral commission') + `
     <div class="card"><div class="toggle"><div><b>Garden on</b><div class="note">On: every sale pays the pools straight into stakers' wallets, and members can stake. Off: nothing is paid and nobody can stake, but members can still take ALLI out after their lock and pick up fruit.</div></div>
@@ -1515,13 +1515,16 @@ async function pageGarden(el) {
         <td><input type="checkbox" data-k="active" ${p.active ? 'checked' : ''} ${dm}></td>
         <td class="num"><input data-k="pctOfSale" value="${esc(p.pctOfSale)}" inputmode="decimal" style="max-width:80px" ${dm}></td>
         <td class="num" data-usd></td>
-        <td class="num"><input data-k="seedSize" value="${esc(p.seedSize)}" inputmode="decimal" style="max-width:120px" ${dm}> ${k === 'usdt' ? 'USDT' : 'ALLI'}</td>
+        <td class="num" style="white-space:nowrap"><input data-k="seedSize" value="${esc(p.seedSize)}" inputmode="decimal" style="max-width:120px" ${dm}>
+          <select data-k="seedCurrency" aria-label="Seed currency, ${esc(GARDEN_POOL_LABEL[k])}" style="width:auto" ${dm}>${['ALLI', 'USDT'].map((cur) => `<option ${p.seedCurrency === cur ? 'selected' : ''}>${cur}</option>`).join('')}</select></td>
         <td class="num"><input data-k="capSeeds" type="number" min="1" value="${p.capSeeds}" style="max-width:100px" ${dm}></td>
         <td class="num" data-size></td>
         <td><input type="checkbox" data-k="memberStaking" ${p.memberStaking ? 'checked' : ''} ${dm}></td>
         <td><input type="checkbox" data-k="whitelistOnly" ${p.whitelistOnly ? 'checked' : ''} ${dm}></td>
         <td><input type="checkbox" data-k="requireMembership" ${p.requireMembership ? 'checked' : ''} ${dm}></td></tr>`; }).join('')}
       </tbody></table></div>
+      <p class="note">Seed size is in ALLI or USDT, whichever members pay with. A seed bought with USDT comes out after the lock as the ALLI its price bought on planting day. Changing a pool's currency or seed size affects new seeds only.</p>
+      <p class="note warn" id="g-noprice" hidden>The ALLI price is not set, so pools selling seeds for USDT stay closed to members until it is (Quests &amp; Rewards).</p>
       <div class="grid g3" style="margin-top:12px">
         <label class="field">Buyback (% of each sale)<input id="g-bb" value="${esc(c.gardenBuybackPct ?? '20')}" inputmode="decimal" ${dm}></label>
         <label class="field">Team: app development + marketing (%)<input id="g-team" value="${esc(c.gardenTeamPct ?? '6')}" inputmode="decimal" ${dm}></label>
@@ -1542,7 +1545,7 @@ async function pageGarden(el) {
       <p class="note">Money is paid the same either way. With the Diamond tree the owner sees a tree and collects diamonds; switch back to the report when the demo is over (diamonds not yet collected stay collectable).</p>
     </div>
     <div class="card levels" style="margin-top:14px"><h3>Garden referral commission</h3>
-      <p class="note">Paid when someone buys USDT-tree seeds (in USDT), and on staff plantings if switched on below (in ALLI, percent levels only). Staking ALLI from the in-app balance pays none.</p>
+      <p class="note">Paid when someone buys seeds with USDT, in any pool (in USDT), and on staff plantings if switched on below (in ALLI, percent levels only). Staking ALLI from the in-app balance pays none.</p>
       <div id="g-levels"></div><button id="g-add" ${dm}>+ Add generation</button>
       <div class="toggle" style="margin-top:12px"><div><b>Sponsors must be active members to earn</b></div>
         <label class="switch"><input type="checkbox" id="g-act" ${c.gardenCommission.requireActiveMembership ? 'checked' : ''} ${dm}><span></span></label></div>
@@ -1552,7 +1555,7 @@ async function pageGarden(el) {
     <div class="row" style="margin-top:16px"><input id="g-note" placeholder="Note for the audit log (optional)" style="flex:1"><button class="primary" id="g-save" ${money || other ? '' : 'disabled'}>Save changes</button></div>`;
   const price = Number(c.membershipPrice) || 0;
   const poolOf = (row) => ({
-    active: $('[data-k="active"]', row).checked, pctOfSale: $('[data-k="pctOfSale"]', row).value.trim(), seedSize: $('[data-k="seedSize"]', row).value.trim(), capSeeds: Number($('[data-k="capSeeds"]', row).value),
+    active: $('[data-k="active"]', row).checked, pctOfSale: $('[data-k="pctOfSale"]', row).value.trim(), seedSize: $('[data-k="seedSize"]', row).value.trim(), seedCurrency: $('[data-k="seedCurrency"]', row).value, capSeeds: Number($('[data-k="capSeeds"]', row).value),
     memberStaking: $('[data-k="memberStaking"]', row).checked, whitelistOnly: $('[data-k="whitelistOnly"]', row).checked, requireMembership: $('[data-k="requireMembership"]', row).checked,
   });
   const draw = () => {
@@ -1561,8 +1564,9 @@ async function pageGarden(el) {
       const p = poolOf(row);
       total += Number(p.pctOfSale) || 0;
       $('[data-usd]', row).textContent = `${usdt((price * (Number(p.pctOfSale) || 0)) / 100)} USDT`;
-      $('[data-size]', row).textContent = `${num((Number(p.seedSize) || 0) * (p.capSeeds || 0), 0)} ${row.dataset.pool === 'usdt' ? 'USDT' : 'ALLI'}`;
+      $('[data-size]', row).textContent = `${num((Number(p.seedSize) || 0) * (p.capSeeds || 0), 0)} ${p.seedCurrency}`;
     }
+    $('#g-noprice', el).hidden = Number(c.alliPriceUsdt) > 0 || ![...el.querySelectorAll('[data-k="seedCurrency"]')].some((s) => s.value === 'USDT');
     const bb = Number($('#g-bb', el).value) || 0;
     const team = Number($('#g-team', el).value) || 0;
     const all = total + bb + team;
@@ -1572,7 +1576,19 @@ async function pageGarden(el) {
       <input data-i="${i}" data-k="value" value="${esc(l.value)}" inputmode="decimal" ${dm}>
       <button class="danger" data-del="${i}" title="Remove" ${dm}>✕</button></div>`).join('') || '<p class="note">No commission is paid.</p>';
   };
-  el.oninput = (e) => { const { i, k } = e.target.dataset; if (i !== undefined) { levels[i][k] = e.target.value; } draw(); if (i !== undefined) $(`[data-i="${i}"][data-k="${k}"]`, el)?.focus(); };
+  // A size in one currency means nothing in the other (1,000,000 ALLI is not 1,000,000 USDT), so switching empties the box
+  // for a new size, and switching back brings the old one back.
+  const sizes = {};
+  const swapSize = (select) => {
+    const row = select.closest('[data-pool]');
+    const box = $('[data-k="seedSize"]', row);
+    const id = (cur) => `${row.dataset.pool}:${cur}`;
+    sizes[id(select.value === 'USDT' ? 'ALLI' : 'USDT')] = box.value;
+    box.value = sizes[id(select.value)] ?? '';
+    box.placeholder = `${select.value} per seed`;
+    if (!box.value) box.focus();
+  };
+  el.oninput = (e) => { const { i, k } = e.target.dataset; if (k === 'seedCurrency') swapSize(e.target); if (i !== undefined) { levels[i][k] = e.target.value; } draw(); if (i !== undefined) $(`[data-i="${i}"][data-k="${k}"]`, el)?.focus(); };
   $('#g-levels', el).onclick = (e) => { const i = e.target.dataset.del; if (i !== undefined) { levels.splice(Number(i), 1); draw(); } };
   $('#g-add', el).onclick = () => { levels.push({ type: 'percent', value: '0' }); draw(); };
   draw();

@@ -9,7 +9,8 @@ import { GARDEN_POOLS, ONE, lockPool, saleSplit } from './gardenPool.js';
 
 /**
  * The Garden: staking in five pools (docs/garden-design.md, "Five pools"). Members stake ALLI from their in-app balance
- * into the pools that let them (whitelist or ALLI RUN membership permitting), buy seeds of the USDT tree when it is open,
+ * into the pools that let them (whitelist or ALLI RUN membership permitting), or buy seeds with USDT in the pools whose
+ * `seedCurrency` is USDT (the USDT tree at the start; staff choose per pool),
  * and staff give seeds in any pool (the investors' and
  * the owner's pools. Every sale pays stakers straight into their wallet (gardenPool.js); picking up the fruit in the app
  * is a record and a popup, no money moves then. Staked ALLI is locked for `gardenLockMonths`, then can be taken out,
@@ -45,7 +46,10 @@ async function stakeRefusal(conn, pool, pc, user, now) {
   if (pc.requireMembership && !isActiveMember(user, now)) return `The ${GARDEN_POOL_NAMES[pool]} pool is for ALLI RUN members with an active membership.`;
   return null;
 }
-const CURRENCY = (pool) => (pool === 'usdt' ? 'USDT' : 'ALLI');
+/** A pool's seeds are paid for in the currency staff chose. A screen loaded before they changed it must not charge the other one. */
+function requireCurrency(pool, pc, currency) {
+  if (pc.seedCurrency !== currency) throw refuse(409, `Seeds in the ${GARDEN_POOL_NAMES[pool]} pool are now bought with ${pc.seedCurrency}. Refresh and try again.`);
+}
 
 export function cleanKey(raw) {
   const key = typeof raw === 'string' ? raw.trim() : '';
@@ -83,7 +87,7 @@ async function changePoolSeeds(conn, pool, delta) {
 
 /** A member stakes ALLI from their in-app balance, in whole seeds, into a pool that lets them. */
 export async function stakeAlli(ctx, userId, { pool, seeds: rawSeeds, idempotencyKey, ip = null, now = new Date() }) {
-  if (!GARDEN_POOLS.includes(pool) || pool === 'usdt') throw new ValidationError('Choose a pool to stake ALLI in');
+  if (!GARDEN_POOLS.includes(pool)) throw new ValidationError('Choose a pool to stake ALLI in');
   const seeds = seedsOf(rawSeeds);
   const key = cleanKey(idempotencyKey);
   const out = await withTx(ctx.db, async (conn) => {
@@ -91,11 +95,12 @@ export async function stakeAlli(ctx, userId, { pool, seeds: rawSeeds, idempotenc
     const row = await lockPool(conn, pool);
     const u = await getMember(conn, userId);
     const [[dupe]] = await conn.query('SELECT * FROM garden_stakes WHERE user_id = ? AND idempotency_key = ?', [userId, key]);
-    if (dupe) return { repeated: true, stakeId: Number(dupe.id), pool: dupe.tree, seeds: dupe.trees, alliStaked: fromUnits(toUnits(dupe.alli_paid)), lockUntil: dupe.lock_until };
+    if (dupe) return { repeated: true, stakeId: Number(dupe.id), pool: dupe.tree, seeds: dupe.trees, alliStaked: fromUnits(toUnits(dupe.alli_paid ?? '0')), lockUntil: dupe.lock_until };
 
     const { id: settingsId, config: cfg } = await currentSettings(conn);
     const pc = gardenPoolsOf(cfg)[pool];
     if (!cfg.gardenEnabled || !pc.active) throw refuse(403, `The ${GARDEN_POOL_NAMES[pool]} pool is not open yet.`);
+    requireCurrency(pool, pc, 'ALLI');
     const why = await stakeRefusal(conn, pool, pc, u, now);
     if (why) throw refuse(403, why);
     const room = roomIn(row, pc);
@@ -129,16 +134,16 @@ export async function stakeAlli(ctx, userId, { pool, seeds: rawSeeds, idempotenc
   return out;
 }
 
-// ------------------------------------------------------------------------------------------------ the USDT tree
+// ------------------------------------------------------------------------------------------------ seeds bought with USDT
 
 /**
- * Garden referral commission on a planting paid for outside the member's ALLI: the USDT tree pays USDT, a staff planting
- * pays ALLI (percent levels only). Each sponsor at their own position; lapsed sponsors skipped when the setting says so.
+ * Garden referral commission on a planting paid for outside the member's ALLI: seeds bought with USDT pay USDT, a staff
+ * planting (in any pool) pays ALLI (percent levels only). Each sponsor at their own position; lapsed sponsors skipped when the setting says so.
  */
 async function payGardenCommission(conn, { stake, buyer, cfg, settingsId, now }) {
   const gc = cfg.gardenCommission;
   if (!gc.levels.length) return [];
-  const usdt = stake.tree === 'usdt';
+  const usdt = stake.price_currency === 'USDT';
   if (!usdt && !gc.onStaffPlantings) return [];
   const base = toUnits(usdt ? stake.usdt_paid : stake.alli_paid);
   const paid = [];
@@ -187,45 +192,50 @@ async function payGardenCommission(conn, { stake, buyer, cfg, settingsId, now })
   return paid;
 }
 
-/** Anyone buys seeds of the USDT tree from their USDT balance, while staff have it switched on. Sells back for ALLI. */
-export async function buyUsdtSeeds(ctx, userId, { seeds: rawSeeds, idempotencyKey, ip = null, now = new Date() }) {
+/**
+ * A member buys seeds with their USDT balance, in a pool whose seeds are sold for USDT (the USDT tree unless they say
+ * otherwise). Taken out as the ALLI that USDT bought on planting day.
+ */
+export async function buyUsdtSeeds(ctx, userId, { pool = 'usdt', seeds: rawSeeds, idempotencyKey, ip = null, now = new Date() }) {
+  if (!GARDEN_POOLS.includes(pool)) throw new ValidationError('Choose a pool to buy seeds in');
   const seeds = seedsOf(rawSeeds);
   const key = cleanKey(idempotencyKey);
   const out = await withTx(ctx.db, async (conn) => {
-    const row = await lockPool(conn, 'usdt'); // the pool before the member and the balance: see gardenPool.js
+    const row = await lockPool(conn, pool); // the pool before the member and the balance: see gardenPool.js
     const buyer = await getMember(conn, userId);
     const [[dupe]] = await conn.query('SELECT * FROM garden_stakes WHERE user_id = ? AND idempotency_key = ?', [userId, key]);
-    if (dupe) return { repeated: true, stakeId: Number(dupe.id), seeds: dupe.trees, usdtPaid: fromUnits(toUnits(dupe.usdt_paid)), alliReturnedOnSale: fromUnits(toUnits(dupe.alli_returned_on_sale)), lockUntil: dupe.lock_until };
+    if (dupe) return { repeated: true, stakeId: Number(dupe.id), pool: dupe.tree, seeds: dupe.trees, usdtPaid: fromUnits(toUnits(dupe.usdt_paid ?? '0')), alliReturnedOnSale: fromUnits(toUnits(dupe.alli_returned_on_sale)), lockUntil: dupe.lock_until };
     const { id: settingsId, config: cfg } = await currentSettings(conn);
-    const pc = gardenPoolsOf(cfg).usdt;
-    if (!cfg.gardenEnabled || !pc.active) throw refuse(403, 'The USDT tree is not open.');
-    const why = await stakeRefusal(conn, 'usdt', pc, buyer, now);
+    const pc = gardenPoolsOf(cfg)[pool];
+    if (!cfg.gardenEnabled || !pc.active) throw refuse(403, `The ${GARDEN_POOL_NAMES[pool]} pool is not open yet.`);
+    requireCurrency(pool, pc, 'USDT');
+    const why = await stakeRefusal(conn, pool, pc, buyer, now);
     if (why) throw refuse(403, why);
     const alliPrice = toUnits(cfg.alliPriceUsdt);
-    if (alliPrice <= 0n) throw refuse(403, 'The USDT tree is closed until the ALLI price is set.');
+    if (alliPrice <= 0n) throw refuse(403, 'Seeds cannot be bought with USDT until the ALLI price is set.');
     const room = roomIn(row, pc);
-    if (seeds > room) throw new ValidationError(room > 0 ? `The USDT tree has room for ${room} more seed${room === 1 ? '' : 's'}` : 'The USDT tree is full.');
+    if (seeds > room) throw new ValidationError(room > 0 ? `This pool has room for ${room} more seed${room === 1 ? '' : 's'}` : 'This pool is full. Room opens when someone takes ALLI out.');
     const usdt = toUnits(pc.seedSize) * BigInt(seeds);
     const alliReturned = (usdt * ONE) / alliPrice;
     const lockUntil = addMonths(now, cfg.gardenLockMonths);
     const [ins] = await conn.query(
       `INSERT INTO garden_stakes (user_id, tree, trees, seed_size, price_per_tree, price_currency, value, usdt_paid, alli_price_at_plant, alli_returned_on_sale,
                                   status, planted_at, lock_until, source, settings_version, idempotency_key, planted_by)
-       VALUES (?, 'usdt', ?, ?, ?, 'USDT', ?, ?, ?, ?, 'active', ?, ?, 'self', ?, ?, ?)`,
-      [userId, seeds, pc.seedSize, pc.seedSize, fromUnits(usdt), fromUnits(usdt), fromUnits(alliPrice), fromUnits(alliReturned), now, lockUntil, settingsId, key, userId],
+       VALUES (?, ?, ?, ?, ?, 'USDT', ?, ?, ?, ?, 'active', ?, ?, 'self', ?, ?, ?)`,
+      [userId, pool, seeds, pc.seedSize, pc.seedSize, fromUnits(usdt), fromUnits(usdt), fromUnits(alliPrice), fromUnits(alliReturned), now, lockUntil, settingsId, key, userId],
     );
     const stakeId = Number(ins.insertId);
     await post(conn, { userId, amount: -usdt, kind: 'garden_plant', refType: 'garden_stake', refId: stakeId });
-    await changePoolSeeds(conn, 'usdt', seeds);
-    const commissions = await payGardenCommission(conn, { stake: { id: stakeId, tree: 'usdt', trees: seeds, usdt_paid: fromUnits(usdt) }, buyer, cfg, settingsId, now });
+    await changePoolSeeds(conn, pool, seeds);
+    const commissions = await payGardenCommission(conn, { stake: { id: stakeId, price_currency: 'USDT', trees: seeds, usdt_paid: fromUnits(usdt) }, buyer, cfg, settingsId, now });
     await notify(conn, userId, {
-      kind: 'garden', title: `${seeds} Cherry seed${seeds === 1 ? '' : 's'} planted`,
-      body: `You paid ${fmt(usdt)} USDT. Locked until ${lockUntil.toISOString().slice(0, 10)}, then it can be taken out as ${fmt(alliReturned)} ALLI, fixed today.`,
+      kind: 'garden', title: `${seeds} seed${seeds === 1 ? '' : 's'} planted`,
+      body: `You paid ${fmt(usdt)} USDT in the ${GARDEN_POOL_NAMES[pool]} pool. Locked until ${lockUntil.toISOString().slice(0, 10)}, then it can be taken out as ${fmt(alliReturned)} ALLI, fixed today.`,
       link: '/garden', cta: 'Open your Garden', email: false,
     });
-    return { repeated: false, stakeId, seeds, usdtPaid: fromUnits(usdt), alliReturnedOnSale: fromUnits(alliReturned), lockUntil, commissions };
+    return { repeated: false, stakeId, pool, seeds, usdtPaid: fromUnits(usdt), alliReturnedOnSale: fromUnits(alliReturned), lockUntil, commissions };
   }, ISOLATION);
-  if (!out.repeated) await audit(ctx.db, { actorId: userId, ip, action: 'garden.buy_usdt_seeds', details: { stakeId: out.stakeId, seeds, usdt: out.usdtPaid } });
+  if (!out.repeated) await audit(ctx.db, { actorId: userId, ip, action: 'garden.buy_usdt_seeds', details: { stakeId: out.stakeId, pool, seeds, usdt: out.usdtPaid } });
   return out;
 }
 
@@ -282,14 +292,14 @@ export async function approvePlant(ctx, actor, stakeId, { ip = null, now = new D
     const pc = gardenPoolsOf(cfg)[s.tree];
     const room = roomIn(row, pc);
     if (s.trees > room) throw new ValidationError(`That pool has room for ${room} more seed${room === 1 ? '' : 's'}`);
-    // A seed of an ALLI pool holds seedSize ALLI. A USDT-tree seed given by staff is worth seedSize USDT, held as the ALLI
+    // A seed sold for ALLI holds seedSize ALLI. A seed sold for USDT, given by staff, is worth seedSize USDT, held as the ALLI
     // that buys at today's price, exactly as if the member had bought it (nothing is taken from their balance).
     // An amount staff set when giving the seeds (the OTC deal) wins over what the seeds are worth.
     let alli = toUnits(pc.seedSize) * BigInt(s.trees);
     if (s.alli_returned_on_sale !== null) alli = toUnits(s.alli_returned_on_sale);
-    else if (s.tree === 'usdt') {
+    else if (pc.seedCurrency === 'USDT') {
       const alliPrice = toUnits(cfg.alliPriceUsdt);
-      if (alliPrice <= 0n) throw new ValidationError('Set the ALLI price before giving USDT-tree seeds');
+      if (alliPrice <= 0n) throw new ValidationError('Set the ALLI price before giving seeds sold for USDT');
       alli = (alli * ONE) / alliPrice;
     }
     const lockUntil = s.lock_until ? new Date(s.lock_until) : addMonths(now, cfg.gardenLockMonths);
@@ -327,7 +337,7 @@ export async function rejectPlant(ctx, actor, stakeId, { reason = null, ip = nul
 
 /**
  * After the lock, a member takes seeds out of a stake, all or part. They get ALLI back: exactly what an ALLI stake holds,
- * or for the USDT tree the ALLI fixed on its planting day, in proportion. The share falls with the seeds, and the room
+ * or for seeds bought with USDT the ALLI fixed on its planting day, in proportion. The share falls with the seeds, and the room
  * opens for anyone else.
  */
 export async function unstake(ctx, userId, stakeId, { seeds: rawSeeds, idempotencyKey, ip = null, now = new Date() }) {
@@ -448,10 +458,10 @@ export async function gardenView(db, userId, { now = new Date() } = {}) {
     const mine = stakes.filter((s) => s.tree === key && s.status === 'active').reduce((n, s) => n + s.trees, 0);
     const per = split.pools[key];
     const access = accessOf(p);
-    const open = cfg.gardenEnabled && p.active && (key !== 'usdt' || alliPrice > 0n);
+    const open = cfg.gardenEnabled && p.active && (p.seedCurrency !== 'USDT' || alliPrice > 0n);
     const allowed = p.memberStaking && (!p.whitelistOnly || whitelisted.has(key)) && (!p.requireMembership || member);
     return {
-      pool: key, name: GARDEN_POOL_NAMES[key], currency: CURRENCY(key), access, open,
+      pool: key, name: GARDEN_POOL_NAMES[key], currency: p.seedCurrency, access, open,
       whitelistOnly: p.whitelistOnly, requireMembership: p.requireMembership, whitelisted: whitelisted.has(key),
       canStake: open && allowed,
       seedSize: p.seedSize, capSeeds: p.capSeeds, seedsStaked: staked[key] ?? 0, room: Math.max(0, p.capSeeds - (staked[key] ?? 0)),
@@ -476,7 +486,7 @@ export async function gardenView(db, userId, { now = new Date() } = {}) {
     membershipPrice: cfg.membershipPrice,
     alliPriceUsdt: cfg.alliPriceUsdt,
     alliBalance: fromUnits(toUnits(u?.alli_balance ?? '0')),
-    // The in-app USDT a Cherry tree is paid from (what top-ups credit), not the wallet address on-chain.
+    // The in-app USDT that seeds sold for USDT are paid from (what top-ups credit), not the wallet address on-chain.
     usdtBalance: fromUnits(toUnits(await balanceOf(db, userId))),
     activeMember: member,
     collectAllFeeAlli: cfg.gardenCollectAllFeeAlli ?? '0',
@@ -487,7 +497,8 @@ export async function gardenView(db, userId, { now = new Date() } = {}) {
     portfolio: {
       seeds: active.reduce((n, s) => n + s.trees, 0),
       alliStaked: fromUnits(active.filter((s) => s.price_currency === 'ALLI').reduce((n, s) => n + toUnits(s.alli_returned_on_sale ?? '0'), 0n)),
-      usdtTreeAlli: fromUnits(active.filter((s) => s.tree === 'usdt').reduce((n, s) => n + toUnits(s.alli_returned_on_sale ?? '0'), 0n)),
+      // Held by seeds bought with USDT, in any pool. With alliStaked it adds up to all the ALLI they have staked.
+      usdtTreeAlli: fromUnits(active.filter((s) => s.price_currency === 'USDT').reduce((n, s) => n + toUnits(s.alli_returned_on_sale ?? '0'), 0n)),
       fruitReady: stakes.reduce((n, s) => n + (toUnits(s.unpicked) > 0n ? 1 : 0), 0),
       pickedTotal: fromUnits(stakes.reduce((n, s) => n + toUnits(s.earned_total) - toUnits(s.unpicked), 0n)),
       perMembership: fromUnits(GARDEN_POOLS.reduce((n, key) => n + split.pools[key].perSeed * BigInt(view.find((v) => v.pool === key).mySeeds), 0n)),
@@ -541,7 +552,7 @@ export async function adminPools(db, { now = new Date() } = {}) {
     const [[t]] = await db.query('SELECT COALESCE(SUM(paid), 0) AS paid, COALESCE(SUM(kept), 0) AS kept FROM garden_inflows WHERE pool = ? AND created_at >= ?', [key, dayStart]);
     const [inflows] = await db.query('SELECT id, purchase_id, rain, per_seed, seeds, paid, kept, created_at FROM garden_inflows WHERE pool = ? ORDER BY id DESC LIMIT 50', [key]);
     out.push({
-      pool: key, name: GARDEN_POOL_NAMES[key], active: pools[key].active, capSeeds: pools[key].capSeeds, seedSize: pools[key].seedSize,
+      pool: key, name: GARDEN_POOL_NAMES[key], active: pools[key].active, capSeeds: pools[key].capSeeds, seedSize: pools[key].seedSize, seedCurrency: pools[key].seedCurrency,
       seedsStaked: Number(p.seeds_staked), filled: Number(p.seeds_staked) / pools[key].capSeeds, stakers: Number(s.stakers),
       poolTotal: fromUnits(toUnits(p.rain_total)), paidTotal: fromUnits(toUnits(p.paid_total)), keptTotal: fromUnits(toUnits(p.kept_total)),
       paidToday: fromUnits(toUnits(t.paid)), keptToday: fromUnits(toUnits(t.kept)),
@@ -618,7 +629,7 @@ export async function dividendReport(db, userId, { pool = 'owner', days = 30, no
   const sales = Number(t.sales);
   const allTime = toUnits(t.all_time);
   return {
-    pool, name: GARDEN_POOL_NAMES[pool], currency: CURRENCY(pool),
+    pool, name: GARDEN_POOL_NAMES[pool], currency: pc.seedCurrency,
     seeds, capSeeds: pc.capSeeds, share: pc.capSeeds ? seeds / pc.capSeeds : 0, seedSize: pc.seedSize,
     poolSeedsStaked: Number(row.seeds_staked), pctOfSale: pc.pctOfSale,
     perMembership: fromUnits(split.amount), myPerMembership: fromUnits(split.perSeed * BigInt(seeds)),
