@@ -113,6 +113,8 @@ is tracked as GitHub issues in both repositories (`docs/GITHUB-ISSUES.md`).
   "Forgot password" e-mails a code and then asks for a new password. Every password is subject to AUTH-7.
 - **AUTH-3** Google sign-in uses the authorisation-code flow with PKCE and accepts only an e-mail Google has verified. A
   new e-mail creates an account (invite rules apply); an existing e-mail signs in to the same account.
+  Google refuses this inside other apps' browsers; the app leads people out of LINE, Facebook, Messenger, Instagram and X
+  (alli-app `ONB-7`).
 - **AUTH-4** Sessions are an httpOnly `sid` cookie on the web. The native app sends `X-Alli-Client: app` at sign-in,
   receives a bearer token in the body, and sends `Authorization: Bearer` afterwards. The token never appears in a body
   for web clients. Native Google sign-in returns through `alli://auth?c=<one-time code>` and a PKCE exchange
@@ -808,6 +810,7 @@ history, and the back office showed the address held more ALLI than had been cre
 | 22 Dec 2026 | A brief drop of the live deposit feed no longer raises a warning (ADM-10) |
 | 22 Dec 2026 | The membership popups, join and expired (SITE-6, CR-021); the web app rebuilt |
 | 23 Dec 2026 | Error Logs can be kept to named tech operators (ADM-10, CR-022) |
+| 23 Dec 2026 | A way out of other apps' browsers for Google sign-in (CR-023); the web app rebuilt |
 
 ---
 
@@ -874,6 +877,7 @@ before this section existed were reconstructed from the pull requests and say so
 | CR-020 | 22 Dec 2026 | Owner, chat | Members report a problem from the page they are on, for staff to investigate | ADM-11 (alli-app ERR-2) | Done (this change) |
 | CR-021 | 22 Dec 2026 | Owner, chat | A popup for people who are not members (benefits, price, link to buy) and for expired memberships (what they lose, link to renew) | SITE-6 (alli-app ACC-6) | Done (this change) |
 | CR-022 | 23 Dec 2026 | Owner, chat | Error Logs only for the tech operator, not for other superadmins | ADM-10 | Done (this change) |
+| CR-023 | 23 Dec 2026 | Owner, chat | Google sign-in for people who open links in LINE, Facebook, Instagram and X | AUTH-3 (alli-app ONB-7) | Done (this change) |
 
 ### 15.4 What `npm run docs:check` verifies
 
