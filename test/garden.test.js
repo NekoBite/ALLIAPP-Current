@@ -6,6 +6,7 @@ import { buyMembership, buyExtraRuns } from '../src/services/purchase.js';
 import {
   addToWhitelist, removeFromWhitelist, listWhitelist, dividendReport, stakeAlli, buyUsdtSeeds, plantForMember, approvePlant, rejectPlant, unstake, pickUp, morningDew, gardenView, adminPools, dryRun,
 } from '../src/services/garden.js';
+import { previewBuyback, noticeBuyback, refundBuyback, cancelBuyback, listBuybacks } from '../src/services/gardenBuyback.js';
 import { financeReport, gardenReport } from '../src/services/reports.js';
 import { toUnits } from '../src/lib/money.js';
 import { withTx } from '../src/db.js';
@@ -51,7 +52,7 @@ before(async () => {
 });
 after(async () => { await t.close(); });
 beforeEach(async () => {
-  for (const tbl of ['garden_whitelist', 'garden_commissions', 'garden_unstakes', 'garden_sales', 'garden_picks', 'garden_inflows', 'garden_allocations', 'garden_activity_plays', 'garden_stakes']) await t.db.query(`DELETE FROM ${tbl}`);
+  for (const tbl of ['garden_buyback_stakes', 'garden_buybacks', 'garden_whitelist', 'garden_commissions', 'garden_unstakes', 'garden_sales', 'garden_picks', 'garden_inflows', 'garden_allocations', 'garden_activity_plays', 'garden_stakes']) await t.db.query(`DELETE FROM ${tbl}`);
   await t.db.query("DELETE FROM notifications WHERE kind = 'garden'");
   await t.db.query('UPDATE garden_pools SET seeds_staked = 0, rain_total = 0, paid_total = 0, kept_total = 0');
   await settings({
@@ -405,6 +406,87 @@ test('seeds staff give return what the pool returns, unless the OTC deal says ho
   assert.deepEqual((await gardenView(t.db, m)).groves.map((g) => [g.returned, g.returnCurrency]), [['700000', 'ALLI'], ['120', 'USDT']]);
   assert.equal(await alli(sponsor), toUnits('70000'), 'ALLI commission on the ALLI deal only');
   await assertBooksBalance();
+});
+
+const NOTICE = { pool: 'usdt', title: 'Buy-back', body: 'You have {trees} and get {refund}.', reason: 'Community vote' };
+const totals = ({ trees, usdt: u, alli: a }) => ({ trees, usdt: u, alli: a });
+
+test('a buy-back: the notice pays nothing, the refund gives back what was paid once, and the trees are gone', async () => {
+  const [a, b, given] = [await user(), await user({ balance: '100' }), await user()];
+  const first = await buyUsdtSeeds(t.ctx, a, { seeds: 3, idempotencyKey: key() }); // 100 USDT each
+  await settings({ gardenPools: pools({ usdt: { seedCurrency: 'USDT', seedSize: '50' } }) });
+  await buyUsdtSeeds(t.ctx, a, { seeds: 2, idempotencyKey: key() }); // bought later at another price
+  await buyUsdtSeeds(t.ctx, b, { seeds: 1, idempotencyKey: key() });
+  const q = await plantForMember(t.ctx, { id: staffA }, { pool: 'usdt', userId: given, seeds: 4, otcRef: 'OTC', reason: 'deal' });
+  await approvePlant(t.ctx, { id: staffB }, q.id);
+  await sale(await user());
+  const earned = await usdt(a);
+
+  const p = await previewBuyback(t.db, { pool: 'usdt' });
+  assert.deepEqual([p.total, p.staffGiven, p.open], [{ members: 2, trees: 6, usdt: '450', alli: '0' }, { trees: 4, members: 1 }, true]);
+  for (const bad of [{ reason: ' ' }, { title: '' }, { body: '' }, { pool: 'plum' }, { userIds: [] }]) await assert.rejects(() => noticeBuyback(t.ctx, { id: staffA }, { ...NOTICE, ...bad }));
+  const n1 = await noticeBuyback(t.ctx, { id: staffA }, NOTICE);
+  assert.equal(await usdt(a), earned, 'telling members moves no money');
+  const [[note]] = await t.db.query("SELECT body FROM notifications WHERE user_id = ? AND title = 'Buy-back'", [a]);
+  assert.equal(note.body, 'You have 5 trees and get 400 USDT.');
+  assert.equal(await count('notifications', `user_id = ${given} AND title = 'Buy-back'`), 0);
+  await assert.rejects(() => noticeBuyback(t.ctx, { id: staffA }, NOTICE), /Nobody holds trees/, 'the same trees are not listed twice');
+
+  // Bought after the notice: not part of it. Taken out after the notice: the confirmed figures no longer hold.
+  await buyUsdtSeeds(t.ctx, b, { seeds: 1, idempotencyKey: key() });
+  await unstake(t.ctx, a, first.stakeId, { seeds: 1, idempotencyKey: key(), now: later(95) });
+  await assert.rejects(() => refundBuyback(t.ctx, { id: staffA }, n1.id, { expected: totals(n1) }), /amounts have changed/);
+  await assert.rejects(() => refundBuyback(t.ctx, { id: staffA }, n1.id, {}), /amounts have changed/);
+  assert.equal(await usdt(a), earned);
+  const [waiting] = await listBuybacks(t.db);
+  assert.deepEqual(totals(waiting.total), { trees: 5, usdt: '350', alli: '0' });
+
+  const tries = await Promise.allSettled([1, 2].map(() => refundBuyback(t.ctx, { id: staffA }, n1.id, { expected: totals(waiting.total) })));
+  assert.deepEqual(tries.map((x) => x.status).sort(), ['fulfilled', 'rejected'], 'a double click pays once');
+  assert.equal(await usdt(a), earned + toUnits('300'));
+  assert.equal(await usdt(b), toUnits('50'));
+  assert.equal(await count('garden_stakes', `user_id = ${a} AND status = 'active'`), 0);
+  assert.equal(await count('garden_stakes', `user_id = ${b} AND status = 'active'`), 1);
+  await assert.rejects(() => unstake(t.ctx, a, first.stakeId, { idempotencyKey: key(), now: later(95) }), /not active/);
+  await assert.rejects(() => cancelBuyback(t.ctx, { id: staffA }, n1.id), /already been refunded/);
+  const [done] = await listBuybacks(t.db);
+  assert.deepEqual([done.status, done.total.usdt, done.members.length], ['refunded', '350', 2]);
+  await assertBooksBalance();
+  await sale(await user());
+  assert.equal(await usdt(a), earned + toUnits('300'), 'bought-back trees earn nothing more');
+  await assertBooksBalance();
+});
+
+test('a buy-back of chosen members only, in ALLI, and one that is cancelled', async () => {
+  const [a, b] = [await user(), await user()];
+  for (const m of [a, b]) { await giveAlli(m, 5); await stake(m, 'public', 2); }
+  const one = await noticeBuyback(t.ctx, { id: staffA }, { ...NOTICE, pool: 'public', userIds: [a] });
+  assert.deepEqual(totals(one), { trees: 2, usdt: '0', alli: '2000000' });
+  await t.db.query('UPDATE users SET suspended_at = NOW() WHERE id = ?', [a]); // still their money
+  await refundBuyback(t.ctx, { id: staffA }, one.id, { expected: totals(one) });
+  assert.equal(await alli(a), 5n * M);
+  assert.equal(await alli(b), 3n * M);
+  const two = await noticeBuyback(t.ctx, { id: staffA }, { ...NOTICE, pool: 'public' });
+  await cancelBuyback(t.ctx, { id: staffA }, two.id);
+  await assert.rejects(() => refundBuyback(t.ctx, { id: staffA }, two.id, { expected: totals(two) }), /was cancelled/);
+  assert.equal(await count('garden_stakes', `user_id = ${b} AND status = 'active'`), 1);
+  assert.equal((await previewBuyback(t.db, { pool: 'public' })).total.trees, 2, 'cancelled trees can be listed again');
+  await assertBooksBalance();
+});
+
+test('buy-back routes need garden.buyback, and one staff member can do both steps', async () => {
+  const m = await user();
+  await buyUsdtSeeds(t.ctx, m, { seeds: 1, idempotencyKey: key() });
+  const be = `bb${++n}@x.com`; const ve = `bv${n}@x.com`;
+  await makeUser(t, { email: be }); await makeUser(t, { email: ve });
+  const boss = await staffLogin(t, be, { permissions: ['garden.buyback'] });
+  const viewer = await staffLogin(t, ve, { permissions: ['garden.view', 'garden.approve', 'garden.plant'] });
+  const call = (who, method, url, payload) => t.app.inject({ method, url: `/api/admin/garden/buybacks${url}`, payload, headers: { cookie: who.cookie } });
+  for (const [method, url] of [['GET', ''], ['GET', '/preview?pool=usdt'], ['POST', ''], ['POST', '/1/refund'], ['POST', '/1/cancel']]) assert.equal((await call(viewer, method, url)).statusCode, 403);
+  const made = (await call(boss, 'POST', '', NOTICE)).json();
+  const r = await call(boss, 'POST', `/${made.id}/refund`, { expected: totals(made) });
+  assert.deepEqual([r.statusCode, r.json().status], [200, 'refunded']);
+  assert.equal((await call(boss, 'GET', '')).json()[0].status, 'refunded');
 });
 
 test('the member\'s portfolio shows every pool, their share and what one membership sale pays them', async () => {

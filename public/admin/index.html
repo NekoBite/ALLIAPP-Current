@@ -315,6 +315,7 @@ const PAGES = [
   { id: 'garden-report', label: 'Garden report', icon: '▤', allow: () => can('garden.view'), render: pageGardenReport },
   { id: 'garden-trees', label: 'Garden trees', icon: '❦', allow: () => can('garden.view'), render: pageGardenTrees },
   { id: 'garden-whitelist', label: 'Whitelist', icon: '✓', allow: () => can('garden.view'), render: pageGardenWhitelist },
+  { id: 'garden-buyback', label: 'Buy-back', icon: '↩', allow: () => can('garden.buyback'), render: pageGardenBuyback },
   { id: 'garden', label: 'Garden settings', icon: '⚙', allow: () => true, render: pageGarden },
   { group: 'Members' },
   { id: 'members', label: 'Members', icon: '◉', allow: () => can('members.view'), render: pageMembers },
@@ -669,7 +670,7 @@ async function drawMemberDrawer(id, refresh) {
   const d = await api(`/admin/members/${id}`).catch(fail);
   if (!d) return;
   const m = d.member, st = memberStatus(m);
-  const KIND = { deposit: 'Deposit', membership_purchase: 'Membership', extra_runs_purchase: 'Extra runs', commission: 'Commission', withdrawal: 'Withdrawal', withdrawal_reversal: 'Withdrawal refunded', adjustment: 'Adjustment', legacy_import: 'Old AURA RUN balance', transfer_in: 'Transfer received', transfer_out: 'Transfer sent', garden_reward: 'Garden reward', garden_plant: 'Garden seeds bought', garden_unstake: 'Garden withdrawal', garden_commission: 'Garden commission' };
+  const KIND = { deposit: 'Deposit', membership_purchase: 'Membership', extra_runs_purchase: 'Extra runs', commission: 'Commission', withdrawal: 'Withdrawal', withdrawal_reversal: 'Withdrawal refunded', adjustment: 'Adjustment', legacy_import: 'Old AURA RUN balance', transfer_in: 'Transfer received', transfer_out: 'Transfer sent', garden_reward: 'Garden reward', garden_plant: 'Garden seeds bought', garden_unstake: 'Garden withdrawal', garden_buyback: 'Garden buy-back refund', garden_commission: 'Garden commission' };
   ov.innerHTML = `<div class="drawer-bg"></div><div class="drawer">
     <div class="row" style="justify-content:space-between"><h2 style="margin:0">${esc(m.username || m.email)}</h2><button data-close>Close</button></div>
     <p>${pill(st)} ${m.legacy ? '<span class="pill p-grey">migrated</span>' : ''}</p>
@@ -728,8 +729,8 @@ async function drawMemberDrawer(id, refresh) {
     </tbody></table></div>
     <div class="section-title">ALLI <small>swaps, deposits, withdrawals, last 100</small></div>
     <div class="table-wrap"><table><thead><tr><th>Date</th><th>Type</th><th class="num">Change</th><th class="num">After</th><th>Tx</th></tr></thead><tbody>
-      ${d.alli.entries.map((e) => { const out = e.kind === 'withdrawal'; return `<tr><td>${dt(e.created_at)}</td><td>${esc(({ swap: `Swapped ${e.stars ?? ''} stars`, legacy_import: 'Old AURA RUN balance', deposit: 'Deposit', withdrawal: 'Withdrawal', withdrawal_reversal: 'Withdrawal refunded', transfer_in: 'Transfer received', transfer_out: 'Transfer sent' })[e.kind] || e.kind)}</td>
-        <td class="num" style="color:${out ? 'var(--red)' : 'var(--green)'}">${out ? '−' : '+'}${num(e.amount, 6)}</td><td class="num">${num(e.balance_after, 6)}</td><td>${txLink(e.deposit_tx || e.withdrawal_tx)}</td></tr>`; }).join('') || '<tr><td colspan="5" class="empty">No ALLI yet</td></tr>'}
+      ${d.alli.entries.map((e) => { const out = e.kind === 'withdrawal' || Number(e.amount) < 0; return `<tr><td>${dt(e.created_at)}</td><td>${esc(({ swap: `Swapped ${e.stars ?? ''} stars`, legacy_import: 'Old AURA RUN balance', deposit: 'Deposit', withdrawal: 'Withdrawal', withdrawal_reversal: 'Withdrawal refunded', transfer_in: 'Transfer received', transfer_out: 'Transfer sent', garden_stake: 'Staked in the Garden', garden_unstake: 'Garden withdrawal', garden_buyback: 'Garden buy-back refund', garden_commission: 'Garden commission', garden_collect_fee: 'Collect-all fee' })[e.kind] || e.kind)}</td>
+        <td class="num" style="color:${out ? 'var(--red)' : 'var(--green)'}">${out ? '−' : '+'}${num(Math.abs(e.amount), 6)}</td><td class="num">${num(e.balance_after, 6)}</td><td>${txLink(e.deposit_tx || e.withdrawal_tx)}</td></tr>`; }).join('') || '<tr><td colspan="5" class="empty">No ALLI yet</td></tr>'}
     </tbody></table></div>
     <div class="section-title">Ledger <small>last 100 entries</small></div>
     <div class="table-wrap"><table><thead><tr><th>Date</th><th>Type</th><th class="num">Amount</th></tr></thead><tbody>
@@ -1440,6 +1441,92 @@ async function pageGardenWhitelist(el) {
       .then(() => { toast('Added to the whitelist'); picker.clear(); $('#gt-wl-note', el).value = ''; whitelist(); }).catch(fail);
   }
   await whitelist();
+}
+
+// ============================== Garden buy-back ==============================
+// Two steps, one staff member: tell the holders, then refund what they paid. Nothing is paid by sending the notice.
+async function pageGardenBuyback(el) {
+  const TREE = { members: 'Apple', public: 'Orange', investors: 'Mango', owner: 'Diamond', usdt: 'Cherry' };
+  const money = (x) => [Number(x.usdt) > 0 ? `${usdt(x.usdt)} USDT` : '', Number(x.alli) > 0 ? `${num(x.alli, 2)} ALLI` : ''].filter(Boolean).join(' + ') || '0';
+  const many = (n, word) => `${num(n, 0)} ${word}${n === 1 ? '' : 's'}`;
+  const who = (m) => `<button class="link" data-member="${m.userId}">${esc(m.username || m.email)}</button><div class="note mono">${esc(m.email)}</div>`;
+  el.innerHTML = header('Garden buy-back', 'Take trees back from members and refund what they paid') + `
+    <div id="bb-list"></div>
+    <div class="card" style="margin-top:14px"><h3>1. Choose the trees and tell the members</h3>
+      <p class="note">Sending the notice pays nothing. The refund is a separate button, once you are ready.</p>
+      <div class="row"><select id="bb-pool" aria-label="Pool">${Object.entries(GARDEN_POOL_LABEL).map(([k, l]) => `<option value="${k}" ${k === 'usdt' ? 'selected' : ''}>${esc(l)}</option>`).join('')}</select></div>
+      <div id="bb-preview" style="margin-top:12px"></div>
+      <div id="bb-form"><label class="field" style="margin-top:12px">Notice title<input id="bb-title" maxlength="160"></label>
+        <label class="field" style="margin-top:10px">Notice ({trees} and {refund} become each member's own figures)<textarea id="bb-body" rows="4" maxlength="1500"></textarea></label>
+        <label class="field" style="margin-top:10px">Reason, and where the members agreed to it (kept in the records, not shown to members)<input id="bb-reason" maxlength="500" placeholder="e.g. Community vote, 20 Dec 2026"></label>
+        <div class="row" style="margin-top:12px"><button class="primary" id="bb-send">Send the notice</button></div></div>
+    </div>`;
+  const pool = () => $('#bb-pool', el).value;
+  let p = null;
+  const chosen = () => [...el.querySelectorAll('[data-pick]:checked')].map((c) => Number(c.dataset.pick));
+  const drawSum = () => {
+    const ids = new Set(chosen());
+    const t = p.members.filter((m) => ids.has(m.userId)).reduce((n, m) => ({ trees: n.trees + m.trees, usdt: n.usdt + Number(m.usdt), alli: n.alli + Number(m.alli) }), { trees: 0, usdt: 0, alli: 0 });
+    $('#bb-sum', el).innerHTML = `${many(ids.size, 'member')} · ${many(t.trees, 'tree')} · refund <b>${money(t)}</b>`;
+    $('#bb-send', el).disabled = !ids.size;
+  };
+  const preview = async () => {
+    p = await api(`/admin/garden/buybacks/preview?pool=${pool()}`);
+    $('#bb-title', el).value = `We are buying back your ${TREE[pool()]} trees`;
+    $('#bb-body', el).value = `As the community agreed, ALLI APP will buy back your ${TREE[pool()]} trees ({trees}). You will get back the {refund} you paid, into your ALLI APP balance. You do not need to do anything, and everything your trees have earned stays yours.`;
+    $('#bb-form', el).hidden = !p.members.length;
+    $('#bb-preview', el).innerHTML = `${p.open ? '<p class="note warn">This pool is still open, so new trees can be bought after the notice. They would not be part of this buy-back. Close it first in Garden settings.</p>' : ''}
+      ${p.staffGiven.trees ? `<p class="note">${num(p.staffGiven.trees, 0)} trees held by ${num(p.staffGiven.members, 0)} members were given by staff. Nothing was paid for them here, so they are left out.</p>` : ''}
+      ${p.members.length ? `<div class="table-wrap" style="max-height:420px;overflow:auto"><table><thead><tr><th><input type="checkbox" id="bb-all" checked aria-label="All members"></th><th>Member</th><th class="num">Trees</th><th class="num">Refund</th><th class="num">If they kept them</th><th>Locked until</th></tr></thead><tbody>
+        ${p.members.map((m) => `<tr><td><input type="checkbox" data-pick="${m.userId}" checked aria-label="${esc(m.email)}"></td><td>${who(m)}</td><td class="num">${num(m.trees, 0)}</td><td class="num">${money(m)}</td><td class="num">${money({ usdt: m.keepUsdt, alli: m.keepAlli })}</td><td>${dt(m.lockUntil)}</td></tr>`).join('')}
+      </tbody></table></div><p id="bb-sum" style="margin:10px 0 0"></p>` : '<p class="note">Nobody holds trees here that can be bought back.</p>'}`;
+    if (!p.members.length) return;
+    $('#bb-all', el).onchange = (e) => { el.querySelectorAll('[data-pick]').forEach((c) => { c.checked = e.target.checked; }); drawSum(); };
+    el.querySelectorAll('[data-pick]').forEach((c) => { c.onchange = () => { $('#bb-all', el).checked = chosen().length === p.members.length; drawSum(); }; });
+    $('#bb-preview', el).querySelectorAll('[data-member]').forEach((b) => { b.onclick = () => memberDrawer(Number(b.dataset.member)); });
+    drawSum();
+  };
+  const STATUS = { noticed: '<b class="warn">Notice sent, not refunded yet</b>', refunded: 'Refunded', cancelled: 'Cancelled' };
+  const list = async () => {
+    const rows = await api('/admin/garden/buybacks');
+    const wrap = $('#bb-list', el);
+    wrap.innerHTML = rows.map((b) => `<div class="card" style="margin-bottom:14px"><div class="row" style="justify-content:space-between"><div><b>${esc(GARDEN_POOL_LABEL[b.pool])}</b> · ${STATUS[b.status]}
+        <div class="note">${esc(b.reason)} · notice sent ${dt(b.createdAt)} by ${esc(b.createdBy)}${b.closedAt ? ` · ${b.status} ${dt(b.closedAt)} by ${esc(b.closedBy)}` : ''}</div></div>
+        ${b.status === 'noticed' ? `<div class="row"><button data-cancel="${b.id}">Cancel buy-back</button><button class="primary" data-refund="${b.id}" ${b.total.trees ? '' : 'disabled'}>2. Refund ${money(b.total)}</button></div>` : ''}</div>
+      ${b.status === 'cancelled' ? '' : `<details style="margin-top:8px"><summary>${many(b.total.members, 'member')} · ${many(b.total.trees, 'tree')} · ${money(b.total)}</summary><div class="table-wrap" style="margin-top:8px;max-height:420px;overflow:auto"><table><thead><tr><th>Member</th><th class="num">Trees</th><th class="num">${b.status === 'refunded' ? 'Refunded' : 'Refund'}</th></tr></thead><tbody>
+        ${b.members.map((m) => `<tr><td>${who(m)}</td><td class="num">${num(m.trees, 0)}</td><td class="num">${money(m)}</td></tr>`).join('')}</tbody></table></div></details>`}</div>`).join('');
+    wrap.querySelectorAll('[data-member]').forEach((b) => { b.onclick = () => memberDrawer(Number(b.dataset.member)); });
+    const reload = () => Promise.all([list(), preview()]).catch(fail);
+    wrap.querySelectorAll('[data-refund]').forEach((btn) => { btn.onclick = async () => {
+      const b = rows.find((x) => x.id === Number(btn.dataset.refund));
+      const v = await modal({
+        title: `Refund ${money(b.total)}`, confirm: 'Refund now', danger: true, fields: [{ name: 'word', label: 'Type REFUND to confirm' }],
+        text: `${many(b.total.members, 'member')} will get back what they paid for ${many(b.total.trees, 'tree')}, straight into their balance, and those trees stop earning. <b>This cannot be undone.</b> Members can withdraw the money at once, so make sure the system wallet holds it (Finance report).`,
+      });
+      if (!v) return;
+      if (v.word.trim().toUpperCase() !== 'REFUND') { toast('Type REFUND to confirm. Nothing was paid.', true); return; }
+      btn.disabled = true;
+      await api(`/admin/garden/buybacks/${b.id}/refund`, { method: 'POST', body: { expected: { trees: b.total.trees, usdt: b.total.usdt, alli: b.total.alli } } }).then(() => toast('Refunded')).catch(fail);
+      reload();
+    }; });
+    wrap.querySelectorAll('[data-cancel]').forEach((btn) => { btn.onclick = async () => {
+      const v = await modal({ title: 'Cancel this buy-back', text: 'The members who were told get a notice that they keep their trees.', confirm: 'Cancel the buy-back', danger: true });
+      if (v) { await api(`/admin/garden/buybacks/${btn.dataset.cancel}/cancel`, { method: 'POST' }).then(() => toast('Cancelled')).catch(fail); reload(); }
+    }; });
+  };
+  $('#bb-pool', el).onchange = () => preview().catch(fail);
+  $('#bb-send', el).onclick = async () => {
+    const ids = chosen();
+    const body = { pool: pool(), userIds: ids, title: $('#bb-title', el).value, body: $('#bb-body', el).value, reason: $('#bb-reason', el).value };
+    if (!body.reason.trim()) { toast('Enter the reason, and where the members agreed to it', true); $('#bb-reason', el).focus(); return; }
+    const v = await modal({ title: 'Send the notice', text: `${many(ids.length, 'member')} will be told in the app and by email. No money moves yet.`, confirm: 'Send' });
+    if (!v) return;
+    $('#bb-send', el).disabled = true;
+    await api('/admin/garden/buybacks', { method: 'POST', body }).then(() => { toast('Notice sent'); $('#bb-reason', el).value = ''; }).catch(fail);
+    await Promise.all([list(), preview()]).catch(fail);
+    window.scrollTo(0, 0);
+  };
+  await Promise.all([list(), preview()]);
 }
 
 // ============================== Garden trees and pools ==============================
