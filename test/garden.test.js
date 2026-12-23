@@ -280,6 +280,72 @@ test('the USDT tree is off until staff switch it on; then seeds cost USDT, pay c
   await assertBooksBalance();
 });
 
+test('staff can sell any pool\'s seeds for USDT: members pay USDT, the pool\'s own rules still hold, and it comes out as ALLI', async () => {
+  const sponsor = await user({ balance: '0' });
+  const b = await user({ balance: '500', sponsorId: sponsor });
+  await giveAlli(b, 3);
+  await stake(b, 'public', 1); // bought with ALLI, before the switch
+  await settings({
+    gardenPools: pools({ public: { seedCurrency: 'USDT', seedSize: '50' } }),
+    gardenCommission: { levels: [{ type: 'percent', value: '10' }], requireActiveMembership: true, onStaffPlantings: false },
+  });
+  const p = (await gardenView(t.db, b)).pools.find((x) => x.pool === 'public');
+  assert.deepEqual([p.currency, p.seedSize, p.open, p.mySeeds], ['USDT', '50', true, 1]);
+  await assert.rejects(() => stake(b, 'public', 1), /now bought with USDT/, 'a screen from before the switch does not take ALLI');
+  const lapsed = await user({ balance: '500', activeDays: -1 });
+  await assert.rejects(() => buyUsdtSeeds(t.ctx, lapsed, { pool: 'public', seeds: 1, idempotencyKey: key() }), /active membership/);
+
+  const k = key();
+  const r = await buyUsdtSeeds(t.ctx, b, { pool: 'public', seeds: 2, idempotencyKey: k });
+  assert.deepEqual([r.pool, r.usdtPaid, r.alliReturnedOnSale], ['public', '100', '1000000']); // 100 USDT at 0.0001
+  assert.equal((await buyUsdtSeeds(t.ctx, b, { pool: 'public', seeds: 2, idempotencyKey: k })).repeated, true);
+  assert.equal(await usdt(b), toUnits('400'));
+  assert.equal(await alli(b), 2n * M, 'no ALLI is taken');
+  assert.equal(await usdt(sponsor), toUnits('10'), 'referral commission is paid in USDT, as for the USDT tree');
+
+  const v = await gardenView(t.db, b);
+  assert.equal(v.pools.find((x) => x.pool === 'public').mySeeds, 3);
+  assert.deepEqual([v.portfolio.alliStaked, v.portfolio.usdtTreeAlli], ['1000000', '1000000'], 'the seed bought with ALLI is unchanged');
+  for (const g of v.groves) assert.equal((await unstake(t.ctx, b, g.id, { idempotencyKey: key(), now: later(95) })).alliReturned, '1000000');
+  assert.equal(await alli(b), 4n * M);
+  await assertBooksBalance();
+
+  await settings({ alliPriceUsdt: '0' });
+  assert.equal((await gardenView(t.db, b)).pools.find((x) => x.pool === 'public').open, false, 'closed without an ALLI price');
+});
+
+test('the Cherry tree can sell seeds for ALLI instead', async () => {
+  await settings({ gardenPools: pools({ usdt: { seedCurrency: 'ALLI', seedSize: '1000000' } }) });
+  const a = await user({ balance: '500' });
+  await giveAlli(a, 2);
+  await assert.rejects(() => buyUsdtSeeds(t.ctx, a, { seeds: 1, idempotencyKey: key() }), /now bought with ALLI/);
+  assert.equal((await stake(a, 'usdt', 2)).alliStaked, '2000000');
+  assert.equal(await usdt(a), toUnits('500'));
+  const v = await gardenView(t.db, a);
+  assert.deepEqual([v.portfolio.alliStaked, v.portfolio.usdtTreeAlli], ['2000000', '0']);
+  await assertBooksBalance();
+});
+
+test('seeds staff give follow the pool\'s currency, and pay their commission in ALLI whichever it is', async () => {
+  await settings({
+    gardenPools: pools({ investors: { seedCurrency: 'USDT', seedSize: '50' } }),
+    gardenCommission: { levels: [{ type: 'percent', value: '10' }], requireActiveMembership: true, onStaffPlantings: true },
+  });
+  const sponsor = await user({ balance: '0' });
+  const m = await user({ balance: '0', sponsorId: sponsor });
+  for (const pool of ['investors', 'usdt']) {
+    const q = await plantForMember(t.ctx, { id: staffA }, { pool, userId: m, seeds: 2, otcRef: 'OTC', reason: 'deal' });
+    await approvePlant(t.ctx, { id: staffB }, q.id);
+  }
+  const v = await gardenView(t.db, m);
+  assert.equal(v.groves.find((g) => g.pool === 'investors').alliReturned, '1000000'); // 2 × 50 USDT at 0.0001
+  assert.equal(v.groves.find((g) => g.pool === 'usdt').alliReturned, '2000000');
+  assert.deepEqual([v.portfolio.alliStaked, v.portfolio.usdtTreeAlli], ['3000000', '0'], 'each seed is counted once');
+  assert.equal(await alli(sponsor), toUnits('300000'));
+  assert.equal(await usdt(sponsor), 0n);
+  await assertBooksBalance();
+});
+
 test('the member\'s portfolio shows every pool, their share and what one membership sale pays them', async () => {
   const a = await user({ activeDays: 30 }); await giveAlli(a, 30); await whitelist(a);
   await stake(a, 'members', 10); await stake(a, 'public', 20);
@@ -343,6 +409,7 @@ test('over HTTP: the view, staking, picking up and taking out are wired and take
   assert.equal(picked.amount, '0.002');
   assert.equal((await call(`/api/me/garden/stakes/${view.groves[0].id}/unstake`, { seeds: 1 })).statusCode, 409);
   assert.equal((await call('/api/me/garden/usdt', { seeds: 1 })).statusCode, 402); // open, but this member has no USDT
+  assert.equal((await call('/api/me/garden/usdt', { pool: 'public', seeds: 1 })).statusCode, 409); // sold for ALLI
 });
 
 test('staff routes: planting needs garden.plant, approval garden.approve by someone else, and the pools page reports', async () => {

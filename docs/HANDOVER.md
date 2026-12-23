@@ -145,7 +145,8 @@ rules are in the spec, section 4.12.
 
 The rest of a sale: referral commission (up to 12.50), **buyback** 5.00 and **team** 1.50. Buyback and team are only
 **recorded** (the Garden report totals them); nothing is bought or sent on chain. A tree is 1,000,000 ALLI (a Cherry is
-100 USDT); a pool holds 1,000 trees. A pool nobody has filled pays only the staked part, and **the rest stays with the
+100 USDT); a pool holds 1,000 trees. Garden settings has a dropdown to sell any pool's trees for ALLI or USDT; it affects
+new trees only, and a tree bought with USDT comes out as the ALLI its price bought that day. A pool nobody has filled pays only the staked part, and **the rest stays with the
 platform**. Stakes are **locked for 3 months**; after that a member takes any number of trees out as ALLI.
 
 **Switching it on, in this order** (back office; every step is audited):
@@ -178,7 +179,7 @@ All in the back office (versioned and audited; **Admin Logs** shows who changed 
 | Star to ALLI swap | Quests & Rewards | Closed until `alliPriceUsdt` is set above 0 and the switch is on |
 | Maintenance mode, invite-only sign-up, default sponsor | Settings | Close the site; require an invite; where sign-ups without a link go |
 | Old AURA RUN auto-move, free membership days | Settings | What the old-account move does |
-| Garden on/off, each pool's switch, share, seed size, pool size, and who may stake | Garden → Garden settings | **Off** until you switch it on (section 6A). Money settings need the commission permission |
+| Garden on/off, each pool's switch, share, seed size and currency (ALLI or USDT), pool size, and who may stake | Garden → Garden settings | **Off** until you switch it on (section 6A). Money settings need the commission permission |
 | Buyback, team, the lock, the collect-all fee, the Garden referral commission | Garden → Garden settings | Buyback and team are recorded only; the fee is charged in ALLI; the commission has no levels yet |
 | Seasonal theme on the front page | System → Seasonal theme | **Automatic** by default: each holiday's decoration turns on and off by itself on the dates listed. Untick a theme to skip it; choose **Always: (theme)** with an end date to show one early, longer or on another date; **Off** for the plain page. Preview links show a theme only to you |
 | Who is on a pool's whitelist | Garden → Whitelist | Search the member by email or username and pick them from the list (the same search is in "Give seeds to a member"). Only whitelisted members stake in a whitelist-only pool; removing someone leaves their trees |

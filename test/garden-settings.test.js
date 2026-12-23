@@ -48,3 +48,20 @@ test('reward decimals: 6 by default, staff choose 1 to 18, anything else is refu
   assert.equal(validateSettings({ ...base, gardenRewardDecimals: 10 }).gardenRewardDecimals, 10);
   for (const bad of [0, 19, 2.5, '8']) assert.throws(() => validateSettings({ ...base, gardenRewardDecimals: bad }), /Reward decimals/);
 });
+
+test('each pool sells its seeds for ALLI or USDT: ALLI but for the USDT tree at the start, and staff can change any of them', () => {
+  const currencies = (cfg) => Object.fromEntries(Object.entries(validateSettings(cfg).gardenPools).map(([k, p]) => [k, p.seedCurrency]));
+  assert.deepEqual(currencies(base), { members: 'ALLI', public: 'ALLI', investors: 'ALLI', owner: 'ALLI', usdt: 'USDT' });
+  // Settings saved before the choice existed keep what each pool did.
+  assert.equal(currencies({ ...base, gardenPools: { usdt: { seedSize: '50' }, members: { seedSize: '10' } } }).usdt, 'USDT');
+  assert.deepEqual(currencies({ ...base, gardenPools: { members: { seedCurrency: 'USDT', seedSize: '50' }, usdt: { seedCurrency: 'ALLI', seedSize: '1000000' } } }),
+    { members: 'USDT', public: 'ALLI', investors: 'ALLI', owner: 'ALLI', usdt: 'ALLI' });
+  for (const bad of ['BNB', 'usdt', '', null]) assert.throws(() => validateSettings({ ...base, gardenPools: { public: { seedCurrency: bad } } }), /ALLI or USDT/);
+});
+
+test('fixed Garden commission may not exceed the seed price of any pool that sells seeds for USDT', () => {
+  const cfg = (gardenPools) => ({ ...base, gardenPools, gardenCommission: { levels: [{ type: 'fixed', value: '60' }] } });
+  assert.doesNotThrow(() => validateSettings(cfg({})));
+  assert.throws(() => validateSettings(cfg({ public: { seedCurrency: 'USDT', seedSize: '50' } })), /seed price of ALLI RUN members/);
+  assert.doesNotThrow(() => validateSettings(cfg({ usdt: { seedCurrency: 'ALLI', seedSize: '50' } })));
+});
