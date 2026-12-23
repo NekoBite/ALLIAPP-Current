@@ -1515,7 +1515,7 @@ async function pageGarden(el) {
         <td><input type="checkbox" data-k="active" ${p.active ? 'checked' : ''} ${dm}></td>
         <td class="num"><input data-k="pctOfSale" value="${esc(p.pctOfSale)}" inputmode="decimal" style="max-width:80px" ${dm}></td>
         <td class="num" data-usd></td>
-        <td class="num"><input data-k="seedSize" value="${esc(p.seedSize)}" inputmode="decimal" style="max-width:120px" ${dm}>
+        <td class="num" style="white-space:nowrap"><input data-k="seedSize" value="${esc(p.seedSize)}" inputmode="decimal" style="max-width:120px" ${dm}>
           <select data-k="seedCurrency" aria-label="Seed currency, ${esc(GARDEN_POOL_LABEL[k])}" style="width:auto" ${dm}>${['ALLI', 'USDT'].map((cur) => `<option ${p.seedCurrency === cur ? 'selected' : ''}>${cur}</option>`).join('')}</select></td>
         <td class="num"><input data-k="capSeeds" type="number" min="1" value="${p.capSeeds}" style="max-width:100px" ${dm}></td>
         <td class="num" data-size></td>
@@ -1524,7 +1524,7 @@ async function pageGarden(el) {
         <td><input type="checkbox" data-k="requireMembership" ${p.requireMembership ? 'checked' : ''} ${dm}></td></tr>`; }).join('')}
       </tbody></table></div>
       <p class="note">Seed size is in ALLI or USDT, whichever members pay with. A seed bought with USDT comes out after the lock as the ALLI its price bought on planting day. Changing a pool's currency or seed size affects new seeds only.</p>
-      <p class="note warn" id="g-noprice" hidden>The ALLI price is not set, so pools selling seeds for USDT stay closed to members until it is (Settings).</p>
+      <p class="note warn" id="g-noprice" hidden>The ALLI price is not set, so pools selling seeds for USDT stay closed to members until it is (Quests &amp; Rewards).</p>
       <div class="grid g3" style="margin-top:12px">
         <label class="field">Buyback (% of each sale)<input id="g-bb" value="${esc(c.gardenBuybackPct ?? '20')}" inputmode="decimal" ${dm}></label>
         <label class="field">Team: app development + marketing (%)<input id="g-team" value="${esc(c.gardenTeamPct ?? '6')}" inputmode="decimal" ${dm}></label>
