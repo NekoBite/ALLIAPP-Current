@@ -26,6 +26,9 @@ export function loadConfig(overrides = {}) {
     // answer only on this host. Left empty (local development), the back office is at /admin/.
     adminHost: (process.env.ADMIN_HOST || '').toLowerCase(),
 
+    // Who sees Error Logs in the back office: these staff emails only, not even other superadmins. Empty: `audit.view`.
+    techOperators: (process.env.TECH_OPERATOR_EMAILS || '').toLowerCase().split(',').map((e) => e.trim()).filter(Boolean),
+
     db: {
       host: process.env.DB_HOST || '127.0.0.1',
       port: int('DB_PORT', 3306),

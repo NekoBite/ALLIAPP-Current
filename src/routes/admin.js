@@ -30,7 +30,7 @@ import { plantForMember, approvePlant, rejectPlant, adminTrees, adminPools, dryR
 import { toUnits, fromUnits } from '../lib/money.js';
 import { publicSeason, seasonCalendar } from '../services/season.js';
 import {
-  PERMISSIONS, STAFF_ROLES, permissionsOf, can, listStaff, addStaff, updateStaff, setSuspended,
+  PERMISSIONS, STAFF_ROLES, permissionsOf, can, canSeeErrors, listStaff, addStaff, updateStaff, setSuspended,
 } from '../services/staff.js';
 
 const PAGE_SIZE = 50;
@@ -73,6 +73,13 @@ export default async function adminRoutes(app) {
     },
   };
 
+  /** Error Logs: the tech operators when the server names them, else `audit.view`. */
+  const errorViewer = {
+    preHandler: [staffOnly.preHandler, async (req, reply) => {
+      if (!canSeeErrors(req.user, cfg)) return reply.code(403).send({ error: 'You do not have permission for this' });
+    }],
+  };
+
   // ======================= Session =======================
   app.get('/me', staffOnly, async (req) => ({
     email: req.user.email,
@@ -80,6 +87,7 @@ export default async function adminRoutes(app) {
     role: req.user.role,
     permissions: permissionsOf(req.user),
     permissionLabels: PERMISSIONS,
+    errorLogs: canSeeErrors(req.user, cfg),
     // So the back office links to the right BscScan, and says so plainly when it runs on testnet.
     chainId: ctx.cfg.chain.chainId,
     explorerUrl: ctx.cfg.chain.explorerUrl,
@@ -698,7 +706,7 @@ export default async function adminRoutes(app) {
   app.get('/issues', need('members.reports'), async (req) =>
     listIssues(db, { status: req.query.status, q: req.query.q, page: page(req.query), pageSize: PAGE_SIZE }));
   app.get('/issues/:id', need('members.reports'), async (req) =>
-    getIssue(db, Number(req.params.id), { withErrors: can(req.user, 'audit.view') }));
+    getIssue(db, Number(req.params.id), { withErrors: canSeeErrors(req.user, cfg) }));
   // A picture from a member: served as exactly the image type its bytes say, and never as anything that can run.
   app.get('/issues/:id/screenshot', need('members.reports'), async (req, reply) => {
     const shot = await issueScreenshot(db, Number(req.params.id));
@@ -712,7 +720,7 @@ export default async function adminRoutes(app) {
 
   // ======================= Error log =======================
   // What failed in the web server and the workers (services/errorLog.js). `open` counts unresolved problems, for the menu.
-  app.get('/errors', need('audit.view'), async (req) => {
+  app.get('/errors', errorViewer, async (req) => {
     const q = req.query;
     const where = ['1 = 1'];
     const args = [];
@@ -733,7 +741,7 @@ export default async function adminRoutes(app) {
     const [[{ open }]] = await db.query('SELECT COUNT(*) AS open FROM error_logs WHERE resolved_at IS NULL');
     return { rows, total, open, page: p, pageSize: PAGE_SIZE };
   });
-  app.post('/errors/:id/resolve', need('audit.view'), async (req) => {
+  app.post('/errors/:id/resolve', errorViewer, async (req) => {
     const id = Number(req.params.id);
     const [r] = await db.query('UPDATE error_logs SET resolved_at = UTC_TIMESTAMP(), resolved_by = ? WHERE id = ? AND resolved_at IS NULL', [req.user.id, id]);
     if (!r.affectedRows) throw Object.assign(new Error('That error is not open'), { statusCode: 404 });

@@ -65,7 +65,7 @@ permissions so you can split the work: **view** (the Garden pages and report), *
 **approve** (the second person who approves given trees) and **whitelist**. Changing the Garden's split, prices or fees
 needs the commission permission. Staff sign in to the back
 office with an emailed code or a password. Add or remove staff there, never by editing the database. Every staff action
-is in **Admin Logs**. What failed (the website and both workers) is in **Error Logs**, so check it first when something breaks. Problems members report from the app are under **Members, Issue reports**; give staff the `members.reports` permission to answer them. Make the first superadmin on the server with `npm run make-superadmin -- <email>`.
+is in **Admin Logs**. What failed (the website and both workers) is in **Error Logs**, so check it first when something breaks; only the people in `TECH_OPERATOR_EMAILS` (`.env`) see it when that is set. Problems members report from the app are under **Members, Issue reports**; give staff the `members.reports` permission to answer them. Make the first superadmin on the server with `npm run make-superadmin -- <email>`.
 
 ## 5. What to look at, and when
 

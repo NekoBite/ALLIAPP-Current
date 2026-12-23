@@ -538,6 +538,9 @@ on Android or iPhone) uses the **same sessions** but carries the token itself:
 
 The back office runs at **`https://admin.allicoin.io/`**, served by the same app.
 
+- **Tech operators:** `TECH_OPERATOR_EMAILS` in `.env` (staff emails, separated by commas) keeps **Error Logs** to those
+  people. Nobody else sees the page, other superadmins included, and it cannot be changed from the back office. Warnings
+  about money (deposits, wallets) stay on the Dashboard for everyone who can open it. Restart the web server after a change.
 - **Separate domain:** when `ADMIN_HOST` is set, the back-office page and admin API answer **only** on
   that domain. The member site can't reach them, and the back office can't serve member pages.
   Session cookies are per domain, so a member session never carries into the back office.
@@ -560,7 +563,7 @@ The back office runs at **`https://admin.allicoin.io/`**, served by the same app
   | `commission.edit` | Membership price, duration, run cycles, commission levels |
   | `settings.edit` | Maintenance mode, invite-only sign-up, withdrawal rules |
   | `wallet.view` | Payout wallet, withdrawal queue, treasury |
-  | `audit.view` | Admin logs and CSV export |
+  | `audit.view` | Admin logs and CSV export; Error Logs too, unless `TECH_OPERATOR_EMAILS` names who sees them |
 
 - **Guards:** a superadmin can't demote or suspend themselves, and the last superadmin can't be
   removed. Every staff action goes to the audit log.
