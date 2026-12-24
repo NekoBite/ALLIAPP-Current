@@ -35,8 +35,9 @@
   .mp-list .note { padding: 8px 10px; }
   .mp-chosen { display: flex; align-items: center; gap: 8px; border: 1px solid var(--accent); background: var(--accent-soft); border-radius: 8px; padding: 6px 10px; }
   .mp-chosen > div { flex: 1; min-width: 0; overflow-wrap: anywhere; }
-  .sortbar { display: flex; gap: 8px; align-items: center; justify-content: flex-end; margin-bottom: 10px; color: var(--muted); font-size: 13px; }
-  .sortbar select { width: auto; }
+  .sortbar select { min-width: 190px; }
+  .sortbar select.on { border-color: var(--accent); }
+  @media (max-width: 700px) { .filters.sortbar { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); } .filters.sortbar select { min-width: 0; width: 100%; } }
   th .sort { background: none; border: 0; padding: 0; margin: 0; min-height: 0; color: inherit; font: inherit; white-space: nowrap; cursor: pointer; }
   th .sort:hover, th[aria-sort] .sort { color: var(--text); }
   button.link { background: none; border: 0; padding: 0; color: var(--accent-hot); }
@@ -306,12 +307,13 @@ function modal({ title, text = '', fields = [], confirm = 'Confirm', danger = fa
 }
 
 /**
- * Sorting for a paged list, the same on every page: click a column title (again to reverse), or use the menu above the
- * table, which also works where the titles are scrolled off a phone's screen. The server sorts, so it covers every page of
- * the list. `columns` is [key, label, options]: `text` starts A to Z where the others start highest or newest first, `date` reads
- * newest and oldest, `num` aligns right, `menu` is only in the menu. The choice is kept in `f.sort`; '' is the list's own order.
+ * Sorting for a paged list, the same on every page: dropdowns above the table for text (A to Z), numbers (highest or
+ * lowest) and dates (newest or oldest), one order at a time, or a click on a column title (again to reverse). The server
+ * sorts, so it covers every page of the list. `columns` is [key, label, options]: `text` and `date` say which dropdown,
+ * the rest are numbers; `num` aligns right, `menu` is only in a dropdown, `title` only a column title. `filters` are more
+ * dropdowns before them, [key in f, label, options]. The choice is kept in `f.sort`; '' is the list's own order.
  */
-function sorter(f, columns, redraw) {
+function sorter(f, columns, redraw, filters = []) {
   f.sort = f.sort || '';
   const col = (key) => columns.find((c) => c[0] === key);
   const now = () => { const m = /^(.+)_(asc|desc)$/.exec(f.sort); return m ? { key: m[1], dir: m[2] } : { key: '', dir: '' }; };
@@ -329,17 +331,27 @@ function sorter(f, columns, redraw) {
     // After each draw: `wrap` is the element the table was drawn in.
     bind(wrap) {
       if (!bar) {
-        bar = document.createElement('div'); bar.className = 'sortbar';
-        bar.innerHTML = `<label>Sort by <select><option value="">Default order</option>${columns.map(([k, l]) => `<option value="${k}">${esc(l)}</option>`).join('')}</select></label><button type="button"></button>`;
-        $('select', bar).onchange = (e) => go(e.target.value ? `${e.target.value}_${first(e.target.value)}` : '');
-        $('button', bar).onclick = flip;
+        const KINDS = [
+          ['Text order', 'A to Z', 'Z to A', 'asc', (o) => o.text], ['Number order', 'highest first', 'lowest first', 'desc', (o) => !o.text && !o.date],
+          ['Date order', 'newest first', 'oldest first', 'desc', (o) => o.date],
+        ];
+        const opt = (v, l) => `<option value="${esc(v)}">${esc(l)}</option>`;
+        bar = document.createElement('div'); bar.className = 'filters sortbar';
+        bar.innerHTML = filters.map(([k, l, options]) => `<label class="field">${esc(l)}<select data-filter="${k}">${options.map((o) => opt(o[0], o[1])).join('')}</select></label>`).join('')
+          + KINDS.map(([name, a, b, dir, is]) => {
+            const cols = columns.filter(([, , o = {}]) => !o.title && is(o));
+            return cols.length ? `<label class="field">${name}<select data-order>${opt('', 'Not sorted')}${cols.map(([k, l]) => opt(`${k}_${dir}`, `${l}: ${a}`) + opt(`${k}_${dir === 'asc' ? 'desc' : 'asc'}`, `${l}: ${b}`)).join('')}</select></label>` : '';
+          }).join('');
+        bar.querySelectorAll('[data-order]').forEach((x) => { x.onchange = () => go(x.value); });
+        bar.querySelectorAll('[data-filter]').forEach((x) => { x.onchange = () => { f[x.dataset.filter] = x.value; f.page = 1; redraw(); }; });
         wrap.before(bar);
       }
-      const c = now();
-      $('select', bar).value = c.key;
-      const b = $('button', bar);
-      b.hidden = !c.key;
-      if (c.key) { const o = col(c.key)[2] || {}; const [up, down] = o.text ? ['A to Z', 'Z to A'] : o.date ? ['Oldest first', 'Newest first'] : ['Lowest first', 'Highest first']; b.textContent = c.dir === 'asc' ? `▲ ${up}` : `▼ ${down}`; }
+      // One order at a time: the dropdown it came from shows it, the others go back to "Not sorted".
+      bar.querySelectorAll('[data-order]').forEach((x) => {
+        x.value = [...x.options].some((o) => o.value === f.sort) ? f.sort : '';
+        x.classList.toggle('on', !!x.value);
+      });
+      bar.querySelectorAll('[data-filter]').forEach((x) => { x.value = f[x.dataset.filter] || ''; x.classList.toggle('on', !!x.value); });
       wrap.querySelectorAll('.sort').forEach((h) => h.onclick = () => {
         const key = h.dataset.sort;
         if (now().key === key) flip(); else go(`${key}_${first(key)}`);
@@ -686,7 +698,7 @@ async function pageMembers(el) {
       f.tier = b.dataset.tier; f.page = 1; $('#mf [name="tier"]', el).value = f.tier; draw().catch(fail);
     });
   };
-  const S = sorter(f, [['registered', 'Registered', { date: true }], ['email', 'Email', { text: true }], ['username', 'Username', { text: true }], ['status', 'Status', { date: true }], ['tier', 'Shoe tier'], ['expires', 'Membership until', { date: true }], ['runs', 'Runs', { num: true }], ['directs', 'Directs', { num: true }], ['usdt', 'Balance (USDT)', { num: true }], ['alli', 'ALLI in app', { num: true }], ['staked', 'ALLI staked', { num: true }], ['alli_total', 'ALLI in app + staked']], () => draw().catch(fail));
+  const S = sorter(f, [['registered', 'Registered', { date: true }], ['email', 'Email', { text: true }], ['username', 'Username', { text: true }], ['status', 'Status', { title: true }], ['tier', 'Shoe tier'], ['expires', 'Membership until', { date: true }], ['runs', 'Runs', { num: true }], ['directs', 'Directs', { num: true }], ['usdt', 'Balance (USDT)', { num: true }], ['alli', 'ALLI in app', { num: true }], ['staked', 'ALLI staked', { num: true }], ['alli_total', 'ALLI in app + staked']], () => draw().catch(fail));
   const draw = async () => {
     const qs = new URLSearchParams(Object.entries(f).filter(([, v]) => v)).toString();
     const r = await api(`/admin/members?${qs}`);
@@ -1126,7 +1138,7 @@ async function pageIssues(el) {
       <label class="field">Show<select name="status"><option value="open">Not resolved</option><option value="new">New</option><option value="investigating">Investigating</option><option value="resolved">Resolved</option><option value="all">All</option></select></label>
       <label class="field">Search<input name="q" placeholder="Words, screen, email or username"></label>
       <button class="primary">Search</button></form><div id="irt"></div>`;
-  const S = sorter(f, [['reported', 'Reported', { date: true }], ['member', 'Member', { text: true }], ['screen', 'Screen', { text: true }], ['status', 'Status', { text: true }]], () => draw().catch(fail));
+  const S = sorter(f, [['reported', 'Reported', { date: true }], ['member', 'Member', { text: true }], ['screen', 'Screen', { text: true }], ['status', 'Status', { title: true }]], () => draw().catch(fail));
   const draw = async () => {
     const r = await api(`/admin/issues?${new URLSearchParams(Object.entries(f).filter(([, v]) => v))}`);
     if (rid !== routeId) return;
@@ -1166,7 +1178,7 @@ async function pageErrors(el) {
       <label class="field">Level<select name="level">${options([['', 'Errors and warnings'], ['error', 'Errors'], ['warn', 'Warnings']])}</select></label>
       <label class="field">Search<input name="q" placeholder="e.g. sweep, /api/me/buy"></label>
       <button class="primary">Search</button></form><div id="et"></div>`;
-  const S = sorter(f, [['seen', 'Last seen', { date: true }], ['first', 'First seen', { date: true }], ['where', 'Where', { text: true }], ['level', 'Level', { text: true }], ['times', 'Times']], () => draw().catch(fail));
+  const S = sorter(f, [['seen', 'Last seen', { date: true }], ['first', 'First seen', { date: true }], ['where', 'Where', { title: true }], ['level', 'Level', { title: true }], ['times', 'Times']], () => draw().catch(fail));
   const draw = async () => {
     const r = await api(`/admin/errors?${new URLSearchParams(Object.entries(f).filter(([, v]) => v))}`);
     if (rid !== routeId) return;
@@ -1618,7 +1630,7 @@ async function pageGardenTrees(el) {
     </tbody></table></div>
     <p class="note">Recorded from every sale while the Garden is on: buyback <b>${usdt(r.allocations.buyback)} USDT</b>, team <b>${usdt(r.allocations.team)} USDT</b>. "Not yet picked up" is already in members' wallets.</p>`;
   };
-  const S = sorter(f, [['planted', 'Planted', { date: true }], ['member', 'Member', { text: true }], ['pool', 'Pool', { text: true }], ['seeds', 'Seeds', { num: true }], ['returns', 'Returns', { num: true }], ['earned', 'Earned (USDT)', { num: true }], ['locked', 'Locked until', { date: true }], ['otc', 'OTC ref', { text: true }], ['status', 'Status', { text: true }]], () => list().catch(fail));
+  const S = sorter(f, [['planted', 'Planted', { date: true }], ['member', 'Member', { text: true }], ['pool', 'Pool', { title: true }], ['seeds', 'Seeds', { num: true }], ['returns', 'Returns', { num: true }], ['earned', 'Earned (USDT)', { num: true }], ['locked', 'Locked until', { date: true }], ['otc', 'OTC ref', { text: true }], ['status', 'Status', { title: true }]], () => list().catch(fail), [['tree', 'Tree', [['', 'All trees'], ...Object.entries(GARDEN_POOL_LABEL).map(([k, l]) => [k, l.split(' · ').reverse().join(' · ')])]]]);
   const list = async () => {
     el.querySelectorAll('#gt-tabs button').forEach((b) => b.classList.toggle('on', b.dataset.s === f.status));
     const r = await api(`/admin/garden/trees?${new URLSearchParams(f)}`);
@@ -2138,7 +2150,7 @@ async function legacyRequestsTab(el) {
       <label class="field">Show<select name="status"><option value="active">Open (staff or member to act)</option><option value="open">Waiting for staff</option><option value="needs_info">Waiting for the member</option><option value="approved">Moved</option><option value="rejected">Rejected</option><option value="all">All</option></select></label>
       <label class="field" style="flex:1;min-width:220px">Search<input name="q" placeholder="new email, username, old email, wallet or phone/LINE"></label>
       <button class="primary">Search</button></form><div id="rbulk"></div><div id="rt"></div>`;
-  const S = sorter(f, [['received', 'Received', { date: true }], ['updated', 'Last updated', { date: true }], ['member', 'Member (new account)', { text: true }], ['type', 'Type', { text: true }], ['status', 'Status', { text: true }]], () => draw().catch(fail));
+  const S = sorter(f, [['received', 'Received', { date: true }], ['updated', 'Last updated', { date: true }], ['member', 'Member (new account)', { text: true }], ['type', 'Type', { title: true }], ['status', 'Status', { title: true }]], () => draw().catch(fail));
   const draw = async () => {
     const r = await api(`/admin/legacy/requests?${new URLSearchParams(f)}`);
     const t = $('#rt', el);
