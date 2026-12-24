@@ -4,7 +4,7 @@ import { setup, makeUser, login, staffLogin, balance } from './helpers.js';
 import { currentSettings, saveSettings, SETTING_DEFAULTS } from '../src/services/settings.js';
 import { buyMembership, buyExtraRuns } from '../src/services/purchase.js';
 import {
-  addToWhitelist, removeFromWhitelist, listWhitelist, dividendReport, stakeAlli, buyUsdtSeeds, plantForMember, approvePlant, rejectPlant, correctPlant, splitTrees, adminTrees, unstake, pickUp, morningDew, gardenView, adminPools, dryRun,
+  addToWhitelist, removeFromWhitelist, listWhitelist, dividendReport, stakeAlli, buyUsdtSeeds, plantForMember, approvePlant, rejectPlant, correctTrees, adminTrees, unstake, pickUp, morningDew, gardenView, adminPools, dryRun,
 } from '../src/services/garden.js';
 import { previewBuyback, noticeBuyback, refundBuyback, cancelBuyback, listBuybacks } from '../src/services/gardenBuyback.js';
 import { financeReport, gardenReport } from '../src/services/reports.js';
@@ -489,70 +489,85 @@ test('buy-back routes need garden.buyback, and one staff member can do both step
   assert.equal((await call(boss, 'GET', '')).json()[0].status, 'refunded');
 });
 
-test('a mistake in trees staff gave can be corrected: fewer trees and less returned, never the ones the member bought', async () => {
-  await settings({ gardenPlantApproval: false, gardenPools: pools({ public: { seedCurrency: 'USDT', seedSize: '50', returnCurrency: 'ALLI', returnSize: '500000' } }) });
+const ORANGE = { seedCurrency: 'USDT', seedSize: '50', returnCurrency: 'ALLI', returnSize: '500000' };
+const fix = (id, o) => correctTrees(t.ctx, { id: staffB }, id, { reason: 'mistake', ...o });
+const stakeRow = async (id) => (await t.db.query('SELECT * FROM garden_stakes WHERE id = ?', [id]))[0][0];
+
+test('correcting trees staff gave: fewer trees or a lower return, and no balance moves', async () => {
+  await settings({ gardenPlantApproval: false, gardenPools: pools({ public: ORANGE }) });
   const m = await user();
-  const own = await buyUsdtSeeds(t.ctx, m, { pool: 'public', seeds: 1, idempotencyKey: key() });
-  const given = await plantForMember(t.ctx, { id: staffA }, { pool: 'public', userId: m, seeds: 2, otcRef: 'X', reason: 'gift' }); // meant to be 1
+  const { id } = await plantForMember(t.ctx, { id: staffA }, { pool: 'public', userId: m, seeds: 2, otcRef: 'X', reason: 'gift' }); // meant to be 1
   await sale(await user());
   const before = [await usdt(m), await alli(m)];
-  const fix = (o, id = given.id) => correctPlant(t.ctx, { id: staffB }, id, { reason: 'gave 2 instead of 1', ...o });
-  for (const [bad, why] of [[{ seeds: 3 }, /has 2 trees/], [{ seeds: 2 }, /Nothing to change/], [{ seeds: 1, returned: '1000001' }, /only lower/], [{ seeds: '' }, /how many/], [{ seeds: -1 }, /how many/], [{ seeds: 1, reason: '' }, /reason/], [{ seeds: 1, returned: '0' }, /more than 0/]]) await assert.rejects(() => fix(bad), why);
-  await assert.rejects(() => fix({ seeds: 0 }, own.stakeId), /member paid/);
-
-  const r = await fix({ seeds: 1 });
-  assert.deepEqual([r.before, r.after], [{ seeds: 2, returned: '1000000' }, { seeds: 1, returned: '500000' }]);
-  await assert.rejects(() => fix({ seeds: 1 }), /Nothing to change/, 'a double click changes nothing more');
-  const v = await gardenView(t.db, m);
-  assert.equal(v.pools.find((p) => p.pool === 'public').mySeeds, 2);
-  assert.equal(v.groves.reduce((n, g) => n + toUnits(g.returned), 0n), M, 'two trees, 500,000 ALLI each');
-  assert.deepEqual([await usdt(m), await alli(m)], before, 'no balance moves');
-  await assertBooksBalance();
-  await fix({ seeds: 1, returned: '400000' });
-  await fix({ seeds: 0 });
-  await assert.rejects(() => fix({ seeds: 0 }), /Only active/);
-  assert.equal((await gardenView(t.db, m)).pools.find((p) => p.pool === 'public').mySeeds, 1);
-  assert.equal((await unstake(t.ctx, m, own.stakeId, { idempotencyKey: key(), now: later(95) })).returned, '500000');
+  for (const [bad, why] of [[{ seeds: 2 }, /Nothing to change/], [{ seeds: '' }, /how many/], [{ seeds: -1 }, /how many/], [{ seeds: 1.5 }, /how many/], [{ seeds: 1, reason: '' }, /reason/],
+    [{ seeds: 1, perTree: '0' }, /more than 0/], [{ seeds: 1, perTree: 'x' }, /number/], [{ seeds: 1, expected: { seeds: 3, returned: '1000000' } }, /have changed/], [{ seeds: 1, expected: {} }, /have changed/]]) await assert.rejects(() => fix(id, bad), why);
+  const plan = await fix(id, { seeds: 1, preview: true });
+  assert.equal((await stakeRow(id)).trees, 2, 'a preview changes nothing');
+  const now = { seeds: 2, returned: '1000000.000000000000000000' };
+  const twice = await Promise.allSettled([fix(id, { seeds: 1, expected: now }), fix(id, { seeds: 1, expected: now })]);
+  const done = twice.filter((r) => r.status === 'fulfilled');
+  assert.equal(done.length, 1, 'a double click corrects once');
+  assert.deepEqual(done[0].value, plan, 'what was previewed is what is done');
+  assert.deepEqual([plan.before, plan.after, plan.refund], [{ seeds: 2, returned: '1000000' }, { seeds: 1, returned: '500000' }, '0']);
+  await fix(id, { seeds: 1, perTree: '400,000' });
+  await fix(id, { seeds: 0 });
+  await assert.rejects(() => fix(id, { seeds: 0 }), /Only active/);
+  assert.deepEqual([await usdt(m), await alli(m)], before);
   await assertBooksBalance();
 });
 
-test('a tree staked on older, larger terms splits into trees of today\'s size, and its deposit and return stay', async () => {
-  const now = { seedCurrency: 'USDT', seedSize: '50', returnCurrency: 'ALLI', returnSize: '500000' };
+test('correcting trees a member staked: an old tree becomes two of today\'s size, and its deposit stays whole', async () => {
   await settings({ gardenPlantApproval: false, gardenPools: pools() });
-  const m = await user();
-  await giveAlli(m, 2);
-  const old = await stakeAlli(t.ctx, m, { pool: 'public', seeds: 1, idempotencyKey: key() }); // 1,000,000 ALLI
-  const split = (o, id = old.stakeId) => splitTrees(t.ctx, { id: staffA }, id, { reason: 'new Orange size', ...o });
-  await assert.rejects(() => split({ trees: 2 }), /cannot be split/, 'still the size of a new tree');
-  await settings({ gardenPlantApproval: false, gardenPools: pools({ public: now }) });
-  const given = await plantForMember(t.ctx, { id: staffA }, { pool: 'public', userId: m, seeds: 1, otcRef: 'X', reason: 'x' });
+  const m = await user(); await giveAlli(m, 1);
+  const { stakeId: id } = await stake(m, 'public', 1); // 1,000,000 ALLI
+  await settings({ gardenPools: pools({ public: ORANGE }) });
   await sale(await user());
+  const was = await stakeRow(id);
   const before = [await usdt(m), await alli(m)];
-  const row = async () => (await t.db.query('SELECT * FROM garden_stakes WHERE id = ?', [old.stakeId]))[0][0];
-  const was = await row();
-  assert.deepEqual((await adminTrees(t.db, {})).rows.filter((r) => r.user_id === m).map((r) => r.split_max), [0, 2]);
-  for (const [bad, why] of [[{ trees: 1 }, /Enter 2 trees/], [{ trees: 3 }, /Enter 2 trees/], [{ trees: 2, reason: ' ' }, /reason/]]) await assert.rejects(() => split(bad), why);
-  await assert.rejects(() => split({ trees: 2 }, given.id), /Staff gave/);
-
-  await Promise.allSettled([split({ trees: 2 }), split({ trees: 2 })]); // a double click splits once
-  await correctPlant(t.ctx, { id: staffA }, given.id, { seeds: 0, reason: 'the split replaces it' });
-  const is = await row();
+  assert.equal((await fix(id, { seeds: 2, perTree: '500000' })).refund, '0');
+  const is = await stakeRow(id);
   assert.equal(is.trees, 2);
   for (const c of ['alli_paid', 'alli_returned_on_sale', 'earned_total', 'unpicked', 'status']) assert.equal(is[c], was[c], c);
   assert.deepEqual([is.planted_at, is.lock_until], [was.planted_at, was.lock_until]);
-  const v = await gardenView(t.db, m);
-  assert.equal(v.pools.find((p) => p.pool === 'public').mySeeds, 2);
+  assert.equal((await gardenView(t.db, m)).pools.find((p) => p.pool === 'public').mySeeds, 2);
   assert.deepEqual([await usdt(m), await alli(m)], before, 'no balance moves');
+  await fix(id, { seeds: 3, perTree: '333333.333333333333333333' });
+  assert.equal(toUnits((await stakeRow(id)).alli_returned_on_sale), M, 'a total that does not divide evenly stays whole');
+  await fix(id, { seeds: 2, perTree: '500000' });
+  // Lowering what comes back gives the member that part of their deposit now.
+  assert.deepEqual([(await fix(id, { seeds: 1 })).refund, await alli(m)], ['500000', M / 2n]);
   await assertBooksBalance();
-  assert.equal((await unstake(t.ctx, m, old.stakeId, { seeds: 1, idempotencyKey: key(), now: later(95) })).returned, '500000');
-  assert.equal((await unstake(t.ctx, m, old.stakeId, { idempotencyKey: key(), now: later(95) })).returned, '500000');
+  assert.equal((await unstake(t.ctx, m, id, { idempotencyKey: key(), now: later(95) })).returned, '500000');
+  assert.equal(await alli(m), M);
   await assertBooksBalance();
-  await settings({ gardenPools: pools() });
-  const full = await stakeAlli(t.ctx, m, { pool: 'public', seeds: 1, idempotencyKey: key() });
-  const { config } = await currentSettings(t.db);
-  const [[p]] = await t.db.query("SELECT seeds_staked FROM garden_pools WHERE pool = 'public'");
-  await settings({ gardenPools: { ...config.gardenPools, public: { ...config.gardenPools.public, ...now, capSeeds: Number(p.seeds_staked) } } });
-  await assert.rejects(() => split({ trees: 2 }, full.stakeId), /room for 0 more/);
+});
+
+test('correcting trees paid for in USDT and returned in ALLI refunds the USDT of trees taken away', async () => {
+  await settings({ gardenPlantApproval: false, gardenPools: pools({ public: { ...ORANGE, returnSize: '1000000' } }) });
+  const m = await user();
+  const { stakeId: id } = await buyUsdtSeeds(t.ctx, m, { pool: 'public', seeds: 2, idempotencyKey: key() }); // 100 USDT
+  const start = await usdt(m);
+  assert.equal((await fix(id, { seeds: 2, perTree: '500000' })).refund, '0', 'a corrected figure on the same trees');
+  assert.equal(await usdt(m), start);
+  assert.deepEqual([(await fix(id, { seeds: 1 })).refund, await usdt(m) - start], ['50', toUnits('50')]);
+  assert.equal(toUnits((await stakeRow(id)).usdt_paid), toUnits('50'));
+  const r = await fix(id, { seeds: 0 });
+  assert.deepEqual([r.refund, r.paidCurrency, await usdt(m) - start], ['50', 'USDT', toUnits('100')]);
+  assert.equal((await stakeRow(id)).status, 'sold');
+  await assertBooksBalance();
+});
+
+test('a correction can give more only where one staff member may give trees, and never beyond the pool\'s room', async () => {
+  await settings({ gardenPlantApproval: false, gardenPools: pools({ public: { ...ORANGE, capSeeds: 3 } }) });
+  const m = await user();
+  const { id } = await plantForMember(t.ctx, { id: staffA }, { pool: 'public', userId: m, seeds: 1, alliAmount: '1000000', otcRef: 'X', reason: 'gift' });
+  await assert.rejects(() => fix(id, { seeds: 4 }), /room for 2 more/);
+  await settings({ gardenPlantApproval: true });
+  for (const o of [{ seeds: 1, perTree: '1000001' }, { seeds: 2 }, { seeds: 3, perTree: '333333' }]) await assert.rejects(() => fix(id, o), /second staff member/);
+  await fix(id, { seeds: 2, perTree: '500000' }); // the same total, in trees of today's size
+  await settings({ gardenPlantApproval: false });
+  assert.deepEqual((await fix(id, { seeds: 3, perTree: '600000' })).after, { seeds: 3, returned: '1800000' });
+  await assertBooksBalance();
 });
 
 test('the member\'s portfolio shows every pool, their share and what one membership sale pays them', async () => {
@@ -638,10 +653,11 @@ test('staff routes: planting needs garden.plant, approval garden.approve by some
   assert.equal((await t.app.inject({ method: 'POST', url: `/api/admin/garden/plant/${pid}/approve`, headers: { cookie: approver.cookie } })).statusCode, 200);
   const report = (await t.app.inject({ method: 'GET', url: '/api/admin/garden/pools', headers: { cookie: viewer.cookie } })).json();
   assert.equal(report.pools.find((p) => p.pool === 'investors').seedsStaked, 2);
-  const correct = (who) => t.app.inject({ method: 'POST', url: `/api/admin/garden/plant/${pid}/correct`, payload: { seeds: 1, reason: 'typo' }, headers: { cookie: who.cookie } });
+  const held = await stakeRow(pid);
+  const expected = { seeds: held.trees, returned: held.alli_returned_on_sale };
+  const correct = (who) => t.app.inject({ method: 'POST', url: `/api/admin/garden/trees/${pid}/correct`, payload: { seeds: 1, reason: 'typo', expected }, headers: { cookie: who.cookie } });
   assert.equal((await correct(planter)).statusCode, 403);
   assert.equal((await correct(approver)).json().after.seeds, 1);
-  assert.equal((await t.app.inject({ method: 'POST', url: `/api/admin/garden/trees/${pid}/split`, payload: { trees: 2, reason: 'x' }, headers: { cookie: planter.cookie } })).statusCode, 403);
   const pools = await adminPools(t.db);
   assert.equal(pools.pools.length, 5);
   const wl = { pool: 'members', member: u.email, note: 'OTC client' };
