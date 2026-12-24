@@ -5,6 +5,7 @@ import { balanceOf, post } from './ledger.js';
 import { isActiveMember } from './users.js';
 import { notify } from './notify.js';
 import { audit } from './audit.js';
+import { orderBy } from '../lib/sort.js';
 import { GARDEN_POOLS, ONE, lockPool, saleSplit } from './gardenPool.js';
 
 /**
@@ -685,7 +686,13 @@ export async function picksHistory(db, userId, { cursor = null, limit = 50 } = {
 
 // ------------------------------------------------------------------------------------------------ staff views
 
-export async function adminTrees(db, { status = null, tree = null, q = null, page = 1, pageSize = 50 } = {}) {
+const TREE_SORTS = {
+  planted: 'COALESCE(s.planted_at, s.created_at)', member: "COALESCE(NULLIF(u.username, ''), u.email)", pool: 's.tree', seeds: 's.trees',
+  returns: ['s.return_currency', "IF(s.return_currency = 'USDT', s.usdt_returned_on_sale, s.alli_returned_on_sale)"],
+  earned: 's.earned_total', locked: 's.lock_until', otc: "NULLIF(s.otc_ref, '')", status: 's.status',
+};
+
+export async function adminTrees(db, { status = null, tree = null, q = null, sort = '', page = 1, pageSize = 50 } = {}) {
   const where = ['1=1'];
   const args = [];
   if (status) { where.push('s.status = ?'); args.push(status); }
@@ -695,7 +702,7 @@ export async function adminTrees(db, { status = null, tree = null, q = null, pag
   const [rows] = await db.query(
     `SELECT s.*, u.email, u.username, pb.email AS planted_by_email, ab.email AS approved_by_email
        FROM garden_stakes s JOIN users u ON u.id = s.user_id LEFT JOIN users pb ON pb.id = s.planted_by LEFT JOIN users ab ON ab.id = s.approved_by
-      WHERE ${where.join(' AND ')} ORDER BY s.id DESC LIMIT ? OFFSET ?`,
+      WHERE ${where.join(' AND ')} ORDER BY ${orderBy(sort, TREE_SORTS, { id: 's.id', fallback: 's.id DESC' })} LIMIT ? OFFSET ?`,
     [...args, pageSize, (page - 1) * pageSize],
   );
   return { rows: rows.map((s) => ({ ...s, per_tree: heldBy(s) === null ? null : fromUnits(toUnits(heldBy(s)) / BigInt(s.trees)) })), total: Number(total), page, pageSize };

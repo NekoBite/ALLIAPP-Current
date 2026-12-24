@@ -35,6 +35,10 @@
   .mp-list .note { padding: 8px 10px; }
   .mp-chosen { display: flex; align-items: center; gap: 8px; border: 1px solid var(--accent); background: var(--accent-soft); border-radius: 8px; padding: 6px 10px; }
   .mp-chosen > div { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+  .sortbar { display: flex; gap: 8px; align-items: center; justify-content: flex-end; margin-bottom: 10px; color: var(--muted); font-size: 13px; }
+  .sortbar select { width: auto; }
+  th .sort { background: none; border: 0; padding: 0; margin: 0; min-height: 0; color: inherit; font: inherit; white-space: nowrap; cursor: pointer; }
+  th .sort:hover, th[aria-sort] .sort { color: var(--text); }
   button.link { background: none; border: 0; padding: 0; color: var(--accent-hot); }
   button.big { font-size: 15px; font-weight: 700; padding: 11px 20px; border-radius: 10px; white-space: nowrap; }
   button.amber { background: var(--amber); border-color: var(--amber); color: #1a1200; font-weight: 600; }
@@ -277,6 +281,49 @@ function modal({ title, text = '', fields = [], confirm = 'Confirm', danger = fa
     };
     const first = $('input, textarea, select', ov); if (first) first.focus();
   });
+}
+
+/**
+ * Sorting for a paged list, the same on every page: click a column title (again to reverse), or use the menu above the
+ * table, which also works where the titles are scrolled off a phone's screen. The server sorts, so it covers every page of
+ * the list. `columns` is [key, label, options]: `text` starts A to Z where the others start highest or newest first, `date` reads
+ * newest and oldest, `num` aligns right, `menu` is only in the menu. The choice is kept in `f.sort`; '' is the list's own order.
+ */
+function sorter(f, columns, redraw) {
+  f.sort = f.sort || '';
+  const col = (key) => columns.find((c) => c[0] === key);
+  const now = () => { const m = /^(.+)_(asc|desc)$/.exec(f.sort); return m ? { key: m[1], dir: m[2] } : { key: '', dir: '' }; };
+  const first = (key) => ((col(key)[2] || {}).text ? 'asc' : 'desc');
+  const go = (sort) => { f.sort = sort; f.page = 1; redraw(); };
+  const flip = () => { const c = now(); go(`${c.key}_${c.dir === 'asc' ? 'desc' : 'asc'}`); };
+  let bar = null;
+  return {
+    th(key) {
+      const [, label, o = {}] = col(key);
+      const c = now();
+      const on = c.key === key;
+      return `<th${o.num ? ' class="num"' : ''}${on ? ` aria-sort="${c.dir}ending"` : ''}><button type="button" class="sort" data-sort="${key}" title="Sort by ${esc(label)}">${esc(label)} ${on ? (c.dir === 'desc' ? '▼' : '▲') : '<span style="opacity:.45">↕</span>'}</button></th>`;
+    },
+    // After each draw: `wrap` is the element the table was drawn in.
+    bind(wrap) {
+      if (!bar) {
+        bar = document.createElement('div'); bar.className = 'sortbar';
+        bar.innerHTML = `<label>Sort by <select><option value="">Default order</option>${columns.map(([k, l]) => `<option value="${k}">${esc(l)}</option>`).join('')}</select></label><button type="button"></button>`;
+        $('select', bar).onchange = (e) => go(e.target.value ? `${e.target.value}_${first(e.target.value)}` : '');
+        $('button', bar).onclick = flip;
+        wrap.before(bar);
+      }
+      const c = now();
+      $('select', bar).value = c.key;
+      const b = $('button', bar);
+      b.hidden = !c.key;
+      if (c.key) { const o = col(c.key)[2] || {}; const [up, down] = o.text ? ['A to Z', 'Z to A'] : o.date ? ['Oldest first', 'Newest first'] : ['Lowest first', 'Highest first']; b.textContent = c.dir === 'asc' ? `▲ ${up}` : `▼ ${down}`; }
+      wrap.querySelectorAll('.sort').forEach((h) => h.onclick = () => {
+        const key = h.dataset.sort;
+        if (now().key === key) flip(); else go(`${key}_${first(key)}`);
+      });
+    },
+  };
 }
 
 function pager(p, onGo) {
@@ -594,7 +641,7 @@ async function pageDashboard(el) {
 
 // ============================== Members ==============================
 async function pageMembers(el) {
-  const f = { q: '', status: '', from: '', to: '', tier: '', sort: 'newest', page: 1 };
+  const f = { q: '', status: '', from: '', to: '', tier: '', sort: '', page: 1 };
   el.innerHTML = header('Members', 'Search, inspect and manage member accounts') + `
     <div class="card" id="m-tiers" style="margin-bottom:14px"></div>
     <form class="filters" id="mf">
@@ -603,7 +650,6 @@ async function pageMembers(el) {
       <label class="field">Registered from<input type="date" name="from"></label>
       <label class="field">Registered to<input type="date" name="to"></label>
       <label class="field">Shoe tier<select name="tier"><option value="">All</option><option value="gold">Gold</option><option value="silver">Silver</option><option value="leather">Leather</option></select></label>
-      <label class="field">Sort<select name="sort"><option value="newest">Newest</option><option value="oldest">Oldest</option><option value="tier_desc">Shoe tier, highest first</option><option value="tier_asc">Shoe tier, lowest first</option><option value="alli_desc">ALLI held (app + staked), most first</option><option value="staked_desc">ALLI staked, most first</option><option value="usdt_desc">USDT balance, most first</option><option value="directs_desc">Directs, most first</option><option value="runs_desc">Run cycles, most first</option><option value="expires_desc">Membership ends, latest first</option><option value="" hidden>Column sort</option></select></label>
       <button class="primary">Search</button><button type="reset">Reset</button>
     </form><div id="mt"></div>`;
   const tiers = async () => {
@@ -618,41 +664,27 @@ async function pageMembers(el) {
       f.tier = b.dataset.tier; f.page = 1; $('#mf [name="tier"]', el).value = f.tier; draw().catch(fail);
     });
   };
+  const S = sorter(f, [['registered', 'Registered', { date: true }], ['email', 'Email', { text: true }], ['username', 'Username', { text: true }], ['status', 'Status', { date: true }], ['tier', 'Shoe tier'], ['expires', 'Membership until', { date: true }], ['runs', 'Runs', { num: true }], ['directs', 'Directs', { num: true }], ['usdt', 'Balance (USDT)', { num: true }], ['alli', 'ALLI in app', { num: true }], ['staked', 'ALLI staked', { num: true }], ['alli_total', 'ALLI in app + staked']], () => draw().catch(fail));
   const draw = async () => {
     const qs = new URLSearchParams(Object.entries(f).filter(([, v]) => v)).toString();
     const r = await api(`/admin/members?${qs}`);
     const wrap = $('#mt', el);
-    // Click a column title to sort by it; click again to reverse.
-    const th = (key, label, cls = '') => {
-      const on = f.sort.startsWith(`${key}_`);
-      const arrow = on ? (f.sort.endsWith('_desc') ? ' ▼' : ' ▲') : '';
-      return `<th class="${cls} sortable" data-sort="${key}" title="Sort by ${esc(label.toLowerCase())}" style="cursor:pointer;white-space:nowrap">${label}${arrow}</th>`;
-    };
-    wrap.innerHTML = `<div class="table-wrap"><table><thead><tr>${th('email', 'Email')}${th('username', 'Username')}<th>Sponsor</th>${th('status', 'Status')}${th('tier', 'Shoe tier')}${th('expires', 'Membership until')}${th('runs', 'Runs', 'num')}${th('directs', 'Directs', 'num')}${th('usdt', 'Balance (USDT)', 'num')}${th('alli', 'ALLI in app', 'num')}${th('staked', 'ALLI staked', 'num')}${th('registered', 'Registered')}</tr></thead><tbody>
+    wrap.innerHTML = `<div class="table-wrap"><table><thead><tr>${S.th('email')}${S.th('username')}<th>Sponsor</th>${S.th('status')}${S.th('tier')}${S.th('expires')}${S.th('runs')}${S.th('directs')}${S.th('usdt')}${S.th('alli')}${S.th('staked')}${S.th('registered')}</tr></thead><tbody>
       ${r.rows.map((m) => `<tr class="clickable" data-id="${m.id}"><td class="mono">${esc(m.email)}</td><td>${esc(m.username || '—')}</td><td>${sponsorCell(m.sponsor, m.sponsor_email)}</td>
         <td>${pill(memberStatus(m))}</td><td><b>${TIER_LABEL[m.tier] || '—'}</b>${m.shoe_tier && m.shoe_tier !== 'leather' && m.shoe_tier !== m.tier ? `<div class="note">set: ${TIER_LABEL[m.shoe_tier]}</div>` : ''}</td><td>${day(m.membership_expires_at)}</td><td class="num">${m.run_cycles}</td><td class="num">${m.directs}</td>
         <td class="num">${usdt(m.balance)}</td><td class="num">${num(m.alli_balance, 2)}</td><td class="num">${num(m.alli_staked, 2)}</td><td>${day(m.created_at)}</td></tr>`).join('') || `<tr><td colspan="12" class="empty">No members match</td></tr>`}
     </tbody></table></div>`;
+    S.bind(wrap);
     wrap.appendChild(pager(r, (p) => { f.page = p; draw().catch(fail); }));
     wrap.querySelectorAll('tr[data-id]').forEach((tr) => tr.onclick = () => memberDrawer(Number(tr.dataset.id), draw));
-    wrap.querySelectorAll('th[data-sort]').forEach((h) => h.onclick = () => {
-      const key = h.dataset.sort;
-      // Numbers and tiers start highest first, words A to Z; a second click reverses.
-      const first = ['email', 'username'].includes(key) ? 'asc' : 'desc';
-      f.sort = f.sort === `${key}_${first}` ? `${key}_${first === 'asc' ? 'desc' : 'asc'}` : `${key}_${first}`;
-      f.page = 1;
-      const sel = $('#mf [name="sort"]', el);
-      if (sel) sel.value = [...sel.options].some((o) => o.value === f.sort) ? f.sort : '';
-      draw().catch(fail);
-    });
   };
   $('#mf', el).onsubmit = (e) => {
     e.preventDefault();
     const form = Object.fromEntries(new FormData(e.target));
-    Object.assign(f, form, { sort: form.sort || f.sort, page: 1 });
+    Object.assign(f, form, { page: 1 });
     draw().catch(fail);
   };
-  $('#mf', el).onreset = () => { setTimeout(() => { Object.assign(f, { q: '', status: '', from: '', to: '', tier: '', sort: 'newest', page: 1 }); draw().catch(fail); }); };
+  $('#mf', el).onreset = () => { setTimeout(() => { Object.assign(f, { q: '', status: '', from: '', to: '', tier: '', sort: '', page: 1 }); draw().catch(fail); }); };
   await Promise.all([tiers(), draw()]);
 }
 
@@ -929,14 +961,15 @@ async function pageWithdrawals(el) {
       <form id="wf" class="row"><input name="q" placeholder="email, username, address or tx" style="min-width:260px"><button>Search</button></form>
       <div style="margin-left:auto" class="row" id="wactions"></div></div>
     <div id="wtab"></div>`;
+  const S = sorter(f, [['requested', 'Requested', { date: true }], ['member', 'Member', { text: true }], ['amount', 'Amount', { num: true }], ['fee', 'Fee', { num: true }], ['sends', 'Sends', { num: true }], ['deposited', 'Deposited (USDT)', { num: true }], ['commissions', 'Commissions (USDT)', { num: true }], ['balance', 'Balance now', { num: true }]], () => draw().catch(fail));
   const draw = async () => {
     el.querySelectorAll('#wt button').forEach((b) => b.classList.toggle('on', b.dataset.s === f.status));
     const r = await api(`/admin/withdrawals?${new URLSearchParams(f)}`);
     const reviewable = can('withdrawals.process') && ['pending_review', 'approved'].includes(f.status);
     const wrap = $('#wtab', el);
     wrap.innerHTML = `<div class="table-wrap"><table><thead><tr>${f.status === 'pending_review' && can('withdrawals.process') ? '<th><input type="checkbox" id="w-all"></th>' : ''}
-      <th>Requested</th><th>Member</th><th>To address</th><th class="num">Amount</th><th class="num">Fee</th><th class="num">Sends</th>
-      <th class="num">Deposited (USDT)</th><th class="num">Commissions (USDT)</th><th class="num">Balance now</th><th>Status</th><th>Tx / note</th>${reviewable ? '<th></th>' : ''}</tr></thead><tbody>
+      ${S.th('requested')}${S.th('member')}<th>To address</th>${S.th('amount')}${S.th('fee')}${S.th('sends')}
+      ${S.th('deposited')}${S.th('commissions')}${S.th('balance')}<th>Status</th><th>Tx / note</th>${reviewable ? '<th></th>' : ''}</tr></thead><tbody>
       ${r.rows.map((w) => `<tr>${f.status === 'pending_review' && can('withdrawals.process') ? `<td><input type="checkbox" class="w-sel" value="${w.id}"></td>` : ''}
         <td>${dt(w.created_at)}</td><td><button class="link" data-member="${w.user_id}">${esc(w.username || w.email)}</button><div class="note mono">${esc(w.email)}</div></td>
         <td>${addrLink(w.to_address)}</td><td class="num">${wamt(w, w.amount)}</td><td class="num">${wamt(w, w.fee)}</td><td class="num"><b>${wamt(w, w.net_amount)}</b></td>
@@ -945,6 +978,7 @@ async function pageWithdrawals(el) {
         <td>${txLink(w.tx_hash)}${w.reason ? `<div class="note">${esc(w.reason)}</div>` : ''}${w.error ? `<div class="note error">${esc(w.error)}</div>` : ''}</td>
         ${reviewable ? `<td><button class="danger" data-reject="${w.id}">Reject</button></td>` : ''}</tr>`).join('') || '<tr><td colspan="13" class="empty">Nothing here</td></tr>'}
     </tbody></table></div>`;
+    S.bind(wrap);
     wrap.appendChild(pager(r, (p) => { f.page = p; draw().catch(fail); }));
     $('#wactions', el).innerHTML = f.status === 'pending_review' && can('withdrawals.process') && r.rows.length ? '<button class="primary" id="w-approve">Approve selected</button>' : '';
     const all = $('#w-all', wrap); if (all) all.onchange = () => wrap.querySelectorAll('.w-sel').forEach((c) => { c.checked = all.checked; });
@@ -977,15 +1011,17 @@ async function pageCommissions(el) {
       <label class="field">From<input type="date" name="from" value="${f.from}"></label><label class="field">To<input type="date" name="to" value="${f.to}"></label>
       <label class="field" style="flex:1;min-width:220px">Search<input name="q" placeholder="upline or team member email / username"></label>
       <button class="primary">Search</button></form><div id="ct"></div>`;
+  const S = sorter(f, [['date', 'Date', { date: true }], ['beneficiary', 'Beneficiary (upline)', { text: true }], ['source', 'Source (team member)', { text: true }], ['purchase', 'Purchase price'], ['gen', 'Generation'], ['amount', 'Amount (USDT)', { num: true }]], () => draw().catch(fail));
   const draw = async () => {
     const r = await api(`/admin/commissions?${new URLSearchParams(Object.entries(f).filter(([, v]) => v))}`);
     const wrap = $('#ct', el);
     wrap.innerHTML = `<p class="note">${num(r.total, 0)} payouts · <b style="color:var(--text)">${usdt(r.amount)} USDT</b> in this range</p>
-      <div class="table-wrap"><table><thead><tr><th>Date</th><th>Beneficiary (upline)</th><th>Source (team member)</th><th>Purchase</th><th>Gen</th><th>Rule</th><th class="num">Amount (USDT)</th><th>Status</th></tr></thead><tbody>
+      <div class="table-wrap"><table><thead><tr>${S.th('date')}${S.th('beneficiary')}${S.th('source')}${S.th('purchase')}${S.th('gen')}<th>Rule</th>${S.th('amount')}<th>Status</th></tr></thead><tbody>
       ${r.rows.map((c) => `<tr><td>${dt(c.created_at)}</td><td><button class="link" data-member="${c.beneficiary_id}">${esc(c.beneficiary || c.beneficiary_email)}</button></td>
         <td>${esc(c.source || c.source_email)}</td><td>${c.purchase_kind === 'extra_runs' ? `${c.quantity} extra runs` : 'Membership'} <span class="note">${usdt(c.price)}</span></td><td><span class="pill p-grey">Gen ${c.generation}</span>${c.rolled_from || c.rolled_from_email ? `<br><span class="note">moved up: ${esc(c.rolled_from || c.rolled_from_email)} has no active membership</span>` : ''}</td><td class="mono">${esc(c.rule.replace('percent:', '').replace('fixed:', 'fixed '))}${c.rule.startsWith('percent') ? '%' : ''}</td>
         <td class="num">${usdt(c.amount)}</td><td>${pill('credited').replace('p-grey', 'p-green')}</td></tr>`).join('') || '<tr><td colspan="8" class="empty">No commissions in this range</td></tr>'}
       </tbody></table></div>`;
+    S.bind(wrap);
     wrap.appendChild(pager(r, (p) => { f.page = p; draw().catch(fail); }));
     wrap.querySelectorAll('[data-member]').forEach((b) => b.onclick = () => memberDrawer(Number(b.dataset.member)));
   };
@@ -1003,16 +1039,18 @@ async function pageAudit(el) {
       <label class="field">Action<input name="action" placeholder="e.g. withdrawal, settings, staff"></label>
       <label class="field">From<input type="date" name="from" value="${f.from}"></label><label class="field">To<input type="date" name="to" value="${f.to}"></label>
       <button class="primary">Search</button></form><div id="at"></div>`;
+  const S = sorter(f, [['time', 'Timestamp', { date: true }], ['admin', 'Admin', { text: true }], ['action', 'Action', { text: true }], ['ip', 'IP', { text: true }]], () => draw().catch(fail));
   const draw = async () => {
     const qs = new URLSearchParams(Object.entries(f).filter(([, v]) => v));
     $('#csv', el).href = `/api/admin/audit.csv?${qs}`;
     const r = await api(`/admin/audit?${qs}`);
     const wrap = $('#at', el);
-    wrap.innerHTML = `<div class="table-wrap"><table><thead><tr><th>Timestamp</th><th>Admin</th><th>Action</th><th>Details</th><th>IP</th></tr></thead><tbody>
+    wrap.innerHTML = `<div class="table-wrap"><table><thead><tr>${S.th('time')}${S.th('admin')}${S.th('action')}<th>Details</th>${S.th('ip')}</tr></thead><tbody>
       ${r.rows.map((a) => { const det = typeof a.details === 'string' ? a.details : JSON.stringify(a.details); return `<tr><td>${dt(a.created_at)}</td><td class="mono">${esc(a.actor || 'system')}</td><td><b class="mono">${esc(a.action)}</b></td>
         <td class="mono" style="max-width:520px;word-break:break-all">${det ? `<details><summary>${esc(det.slice(0, 80))}${det.length > 80 ? '…' : ''}</summary><pre style="white-space:pre-wrap">${esc(JSON.stringify(JSON.parse(det), null, 2))}</pre></details>` : '—'}</td>
         <td class="mono">${esc(a.ip || '—')}</td></tr>`; }).join('') || '<tr><td colspan="5" class="empty">No log entries</td></tr>'}
       </tbody></table></div>`;
+    S.bind(wrap);
     wrap.appendChild(pager(r, (p) => { f.page = p; draw().catch(fail); }));
   };
   $('#af', el).onsubmit = (e) => { e.preventDefault(); Object.assign(f, Object.fromEntries(new FormData(e.target)), { page: 1 }); draw().catch(fail); };
@@ -1066,17 +1104,19 @@ async function pageIssues(el) {
       <label class="field">Show<select name="status"><option value="open">Not resolved</option><option value="new">New</option><option value="investigating">Investigating</option><option value="resolved">Resolved</option><option value="all">All</option></select></label>
       <label class="field">Search<input name="q" placeholder="Words, screen, email or username"></label>
       <button class="primary">Search</button></form><div id="irt"></div>`;
+  const S = sorter(f, [['reported', 'Reported', { date: true }], ['member', 'Member', { text: true }], ['screen', 'Screen', { text: true }], ['status', 'Status', { text: true }]], () => draw().catch(fail));
   const draw = async () => {
     const r = await api(`/admin/issues?${new URLSearchParams(Object.entries(f).filter(([, v]) => v))}`);
     if (rid !== routeId) return;
     issueBadge(r.fresh);
     const wrap = $('#irt', el);
-    wrap.innerHTML = `<div class="table-wrap"><table><thead><tr><th>Reported</th><th>Member</th><th>Problem</th><th>Screen</th><th>Status</th><th></th></tr></thead><tbody>
+    wrap.innerHTML = `<div class="table-wrap"><table><thead><tr>${S.th('reported')}${S.th('member')}<th>Problem</th>${S.th('screen')}${S.th('status')}<th></th></tr></thead><tbody>
       ${r.rows.map((i) => `<tr><td>${dt(i.created_at)}</td><td>${esc(i.username || '(no username)')}<br><span class="note mono">${esc(i.email)}</span></td>
         <td style="max-width:420px;word-break:break-word">${esc(i.message.slice(0, 140))}${i.message.length > 140 ? '…' : ''}${Number(i.has_screenshot) ? '<div class="note">Has a screenshot</div>' : ''}</td>
         <td><span class="mono">${esc(i.screen)}</span><br><span class="note">${esc(i.platform)}</span></td><td>${issuePill(i.status)}</td>
         <td><button data-open="${i.id}">Open</button></td></tr>`).join('') || `<tr><td colspan="6" class="empty">${f.status === 'open' && !f.q ? 'No open reports' : 'Nothing matches'}</td></tr>`}
       </tbody></table></div>`;
+    S.bind(wrap);
     wrap.appendChild(pager(r, (p) => { f.page = p; draw().catch(fail); }));
     wrap.querySelectorAll('[data-open]').forEach((b) => b.onclick = () => issueDrawer(Number(b.dataset.open), draw).catch(fail));
   };
@@ -1104,6 +1144,7 @@ async function pageErrors(el) {
       <label class="field">Level<select name="level">${options([['', 'Errors and warnings'], ['error', 'Errors'], ['warn', 'Warnings']])}</select></label>
       <label class="field">Search<input name="q" placeholder="e.g. sweep, /api/me/buy"></label>
       <button class="primary">Search</button></form><div id="et"></div>`;
+  const S = sorter(f, [['seen', 'Last seen', { date: true }], ['first', 'First seen', { date: true }], ['where', 'Where', { text: true }], ['level', 'Level', { text: true }], ['times', 'Times']], () => draw().catch(fail));
   const draw = async () => {
     const r = await api(`/admin/errors?${new URLSearchParams(Object.entries(f).filter(([, v]) => v))}`);
     if (rid !== routeId) return;
@@ -1111,7 +1152,7 @@ async function pageErrors(el) {
     const wrap = $('#et', el);
     // Keep the details a person has open while the page refreshes itself.
     const opened = new Set([...wrap.querySelectorAll('details[open]')].map((d) => d.dataset.id));
-    wrap.innerHTML = `<div class="table-wrap"><table><thead><tr><th>Last seen</th><th>Where</th><th>Level</th><th>Error</th><th>Times</th><th></th></tr></thead><tbody>
+    wrap.innerHTML = `<div class="table-wrap"><table><thead><tr>${S.th('seen')}${S.th('where')}${S.th('level')}<th>Error</th>${S.th('times')}<th></th></tr></thead><tbody>
       ${r.rows.map((e) => `<tr><td>${dt(e.last_seen_at)}<br><span class="note">first ${dt(e.first_seen_at)}</span></td>
         <td>${esc(SOURCES[e.source] || e.source)}<br><span class="note mono">${esc(e.context)}</span></td>
         <td><span class="pill ${e.level === 'error' ? 'p-red' : 'p-amber'}">${e.level === 'error' ? 'error' : 'warning'}</span></td>
@@ -1122,6 +1163,7 @@ async function pageErrors(el) {
         <td>${e.resolved_at ? `<span class="pill p-green">Resolved</span><br><span class="note">${esc(e.resolved_by || '')}</span>` : `<button data-resolve="${e.id}">Resolve</button>`}</td></tr>`).join('')
         || `<tr><td colspan="6" class="empty">${f.status === 'open' && !f.q && !f.source && !f.level ? 'No open errors' : 'Nothing matches'}</td></tr>`}
       </tbody></table></div>`;
+    S.bind(wrap);
     wrap.appendChild(pager(r, (p) => { f.page = p; draw().catch(fail); }));
     wrap.querySelectorAll('[data-resolve]').forEach((b) => b.onclick = async () => {
       try { await api(`/admin/errors/${b.dataset.resolve}/resolve`, { method: 'POST' }); toast('Marked as resolved'); await draw(); } catch (x) { fail(x); }
@@ -1554,11 +1596,12 @@ async function pageGardenTrees(el) {
     </tbody></table></div>
     <p class="note">Recorded from every sale while the Garden is on: buyback <b>${usdt(r.allocations.buyback)} USDT</b>, team <b>${usdt(r.allocations.team)} USDT</b>. "Not yet picked up" is already in members' wallets.</p>`;
   };
+  const S = sorter(f, [['planted', 'Planted', { date: true }], ['member', 'Member', { text: true }], ['pool', 'Pool', { text: true }], ['seeds', 'Seeds', { num: true }], ['returns', 'Returns', { num: true }], ['earned', 'Earned (USDT)', { num: true }], ['locked', 'Locked until', { date: true }], ['otc', 'OTC ref', { text: true }], ['status', 'Status', { text: true }]], () => list().catch(fail));
   const list = async () => {
     el.querySelectorAll('#gt-tabs button').forEach((b) => b.classList.toggle('on', b.dataset.s === f.status));
     const r = await api(`/admin/garden/trees?${new URLSearchParams(f)}`);
     const wrap = $('#gt-list', el);
-    wrap.innerHTML = `<div class="table-wrap"><table><thead><tr><th>Planted</th><th>Member</th><th>Pool</th><th class="num">Seeds</th><th class="num">Returns</th><th class="num">Earned (USDT)</th><th>Locked until</th><th>OTC ref</th><th>Status</th><th></th></tr></thead><tbody>
+    wrap.innerHTML = `<div class="table-wrap"><table><thead><tr>${S.th('planted')}${S.th('member')}${S.th('pool')}${S.th('seeds')}${S.th('returns')}${S.th('earned')}${S.th('locked')}${S.th('otc')}${S.th('status')}<th></th></tr></thead><tbody>
       ${r.rows.map((s) => `<tr><td>${dt(s.planted_at || s.created_at)}</td><td><button class="link" data-member="${s.user_id}">${esc(s.username || s.email)}</button><div class="note mono">${esc(s.email)}</div></td>
         <td>${esc(GARDEN_POOL_LABEL[s.tree] || s.tree)}</td><td class="num">${num(s.trees, 0)}</td>
         <td class="num">${s.return_currency === 'USDT' && s.usdt_returned_on_sale ? `${usdt(s.usdt_returned_on_sale)} USDT` : s.alli_returned_on_sale ? `${num(s.alli_returned_on_sale, 0)} ALLI` : '–'}</td><td class="num">${usdt(s.earned_total || 0)}</td>
@@ -1566,6 +1609,7 @@ async function pageGardenTrees(el) {
         <td>${pill(s.status)}${s.planted_by_email && s.source === 'staff_otc' ? `<div class="note">planted by ${esc(s.planted_by_email)}</div>` : ''}${s.approved_by_email ? `<div class="note">${s.status === 'rejected' ? 'rejected' : 'approved'} by ${esc(s.approved_by_email)}</div>` : ''}</td>
         <td>${s.status === 'pending_approval' && can('garden.approve') ? `<button class="primary" data-ok="${s.id}">Approve</button> <button class="danger" data-no="${s.id}">Reject</button>` : s.status === 'active' && can('garden.approve') ? `<button data-fix="${s.id}">Correct</button>` : ''}</td></tr>`).join('') || '<tr><td colspan="10" class="empty">No stakes</td></tr>'}
     </tbody></table></div>`;
+    S.bind(wrap);
     wrap.appendChild(pager(r, (p) => { f.page = p; list().catch(fail); }));
     wrap.querySelectorAll('[data-member]').forEach((b) => b.onclick = () => memberDrawer(Number(b.dataset.member)));
     wrap.querySelectorAll('[data-ok]').forEach((b) => b.onclick = async () => {
@@ -1981,10 +2025,11 @@ async function legacyRequestsTab(el) {
       <label class="field">Show<select name="status"><option value="active">Open (staff or member to act)</option><option value="open">Waiting for staff</option><option value="needs_info">Waiting for the member</option><option value="approved">Moved</option><option value="rejected">Rejected</option><option value="all">All</option></select></label>
       <label class="field" style="flex:1;min-width:220px">Search<input name="q" placeholder="new email, username, old email, wallet or phone/LINE"></label>
       <button class="primary">Search</button></form><div id="rbulk"></div><div id="rt"></div>`;
+  const S = sorter(f, [['received', 'Received', { date: true }], ['updated', 'Last updated', { date: true }], ['member', 'Member (new account)', { text: true }], ['type', 'Type', { text: true }], ['status', 'Status', { text: true }]], () => draw().catch(fail));
   const draw = async () => {
     const r = await api(`/admin/legacy/requests?${new URLSearchParams(f)}`);
     const t = $('#rt', el);
-    t.innerHTML = `<div class="table-wrap"><table><thead><tr><th>Received</th><th>Member (new account)</th><th>Type</th><th>Old email / wallet</th><th>Status</th><th>Action</th></tr></thead><tbody>
+    t.innerHTML = `<div class="table-wrap"><table><thead><tr>${S.th('received')}${S.th('member')}${S.th('type')}<th>Old email / wallet</th>${S.th('status')}<th>Action</th></tr></thead><tbody>
       ${r.rows.map((x) => `<tr class="clickable" data-id="${x.id}"><td>${dt(x.created_at)}${x.staff_unread ? ' <span class="pill p-amber">new</span>' : ''}</td>
         <td class="mono">${esc(x.email)}<br><span class="note">${esc(x.username || '')}</span></td>
         <td>${x.kind === 'email_match' ? 'Same email' : 'Asked staff'}</td>
@@ -1992,6 +2037,7 @@ async function legacyRequestsTab(el) {
         <td>${reqPill(x.status)}<br><span class="note">updated ${dt(x.updated_at)}</span></td>
         <td>${legacyAction(x)}</td></tr>`).join('') || '<tr><td colspan="6" class="empty">No requests</td></tr>'}
       </tbody></table></div>`;
+    S.bind(t);
     t.appendChild(pager(r, (p) => { f.page = p; draw().catch(fail); }));
     t.querySelectorAll('tr[data-id]').forEach((tr) => tr.onclick = () => legacyRequestDrawer(Number(tr.dataset.id), draw));
     wireLegacyActions(t, r.rows, draw);
@@ -2188,13 +2234,15 @@ async function legacyArchiveTab(el) {
       <label class="field" style="flex:1;min-width:220px">Search<input name="q" placeholder="old email, wallet, sponsor email or AURA id"></label>
       <label class="field">Moved<select name="claimed"><option value="">All</option><option value="no">Not moved yet</option><option value="yes">Moved</option></select></label>
       <button class="primary">Search</button></form><div id="at"></div>`;
+  const S = sorter(f, [['email', 'Old email', { text: true }], ['tier', 'Tier', { text: true }], ['alli', 'ALLI', { num: true }], ['usdt', 'USDT', { num: true }], ['referral', 'Referral earned', { num: true }], ['sponsor', 'Sponsor (old)', { text: true }], ['team', 'Team', { num: true }], ['joined', 'Joined', { date: true }], ['moved', 'Moved to', { text: true }]], () => draw().catch(fail));
   const draw = async () => {
     const r = await api(`/admin/legacy/archive?${new URLSearchParams(f)}`);
     const t = $('#at', el);
-    t.innerHTML = `<div class="table-wrap"><table><thead><tr><th>Old email</th><th>Tier</th><th class="num">ALLI</th><th class="num">USDT</th><th class="num">Referral earned</th><th>Sponsor (old)</th><th class="num">Team</th><th>Joined</th><th>Moved to</th></tr></thead><tbody>
+    t.innerHTML = `<div class="table-wrap"><table><thead><tr>${S.th('email')}${S.th('tier')}${S.th('alli')}${S.th('usdt')}${S.th('referral')}${S.th('sponsor')}${S.th('team')}${S.th('joined')}${S.th('moved')}</tr></thead><tbody>
       ${r.rows.map((c) => `<tr class="clickable" data-id="${c.id}"><td class="mono">${esc(c.email)}</td><td>${tierPill(c.tier)}</td><td class="num">${num(c.alli, 4)}</td><td class="num">${usdt(c.usdt)}</td><td class="num">${usdt(c.referralEarned)}</td>
         <td class="mono">${esc(c.sponsorEmail || '—')}</td><td class="num">${c.directReferrals}</td><td>${day(c.registeredAt)}</td><td class="mono">${c.claimedUserId ? esc(c.claimedBy || `#${c.claimedUserId}`) : '<span class="note">not yet</span>'}</td></tr>`).join('') || '<tr><td colspan="9" class="empty">Nothing in the archive yet. Import the file from the console script.</td></tr>'}
       </tbody></table></div>`;
+    S.bind(t);
     t.appendChild(pager(r, (p) => { f.page = p; draw().catch(fail); }));
     t.querySelectorAll('tr[data-id]').forEach((tr) => tr.onclick = () => archiveDrawer(Number(tr.dataset.id), null, draw));
   };

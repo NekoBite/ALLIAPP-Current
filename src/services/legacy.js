@@ -1,3 +1,4 @@
+import { orderBy } from '../lib/sort.js';
 import { createHash } from 'node:crypto';
 import { isAddress } from 'ethers';
 import { withTx } from '../db.js';
@@ -667,7 +668,12 @@ export async function legacyOverview(db) {
   };
 }
 
-export async function searchArchive(db, { q = '', claimed = '', page = 1 } = {}) {
+const ARCHIVE_SORTS = {
+  email: 'l.email', tier: 'l.tier', alli: 'l.alli_balance', usdt: 'l.usdt_balance', referral: 'l.referral_earned',
+  sponsor: 'l.sponsor_email', team: 'l.direct_referrals', joined: 'l.registered_at', moved: 'u.email',
+};
+
+export async function searchArchive(db, { q = '', claimed = '', sort = '', page = 1 } = {}) {
   const where = ['1=1'];
   const args = [];
   const s = String(q).trim();
@@ -681,7 +687,7 @@ export async function searchArchive(db, { q = '', claimed = '', page = 1 } = {})
   const [[{ total }]] = await db.query(`SELECT COUNT(*) AS total FROM legacy_members l WHERE ${where.join(' AND ')}`, args);
   const [rows] = await db.query(
     `SELECT l.*, u.email AS claimed_email FROM legacy_members l LEFT JOIN users u ON u.id = l.claimed_user_id
-      WHERE ${where.join(' AND ')} ORDER BY l.alli_balance IS NULL, l.alli_balance DESC, l.id LIMIT ? OFFSET ?`,
+      WHERE ${where.join(' AND ')} ORDER BY ${orderBy(sort, ARCHIVE_SORTS, { id: 'l.id', fallback: 'l.alli_balance IS NULL, l.alli_balance DESC, l.id' })} LIMIT ? OFFSET ?`,
     [...args, PAGE, (p - 1) * PAGE],
   );
   return { rows: rows.map(staffView), total: Number(total), page: p, pageSize: PAGE };
@@ -702,7 +708,9 @@ export async function archiveMember(db, id) {
   };
 }
 
-export async function listRequests(db, { status = 'active', q = '', page = 1 } = {}) {
+const REQUEST_SORTS = { received: 'r.created_at', member: 'u.email', type: 'r.kind', status: 'r.status', updated: 'r.updated_at' };
+
+export async function listRequests(db, { status = 'active', q = '', sort = '', page = 1 } = {}) {
   const where = [];
   const args = [];
   if (status === 'active') where.push("r.status IN ('open','needs_info')");
@@ -716,7 +724,7 @@ export async function listRequests(db, { status = 'active', q = '', page = 1 } =
     `SELECT r.id, r.kind, r.status, r.old_email, r.old_wallet, r.contact, r.staff_unread, r.created_at, r.updated_at,
             u.id AS user_id, u.email, u.username, l.email AS legacy_email
        FROM legacy_requests r JOIN users u ON u.id = r.user_id LEFT JOIN legacy_members l ON l.id = r.legacy_member_id
-       ${w} ORDER BY r.staff_unread DESC, r.updated_at DESC LIMIT ? OFFSET ?`,
+       ${w} ORDER BY ${orderBy(sort, REQUEST_SORTS, { id: 'r.id', fallback: 'r.staff_unread DESC, r.updated_at DESC' })} LIMIT ? OFFSET ?`,
     [...args, PAGE, (p - 1) * PAGE],
   );
   // Open requests carry their match, so staff can approve from the list. The full row is read for the match.

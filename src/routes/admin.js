@@ -29,6 +29,7 @@ import { runReport, gardenReport, financeReport, membersByTier, TIER_RANK_SQL, t
 import { plantForMember, approvePlant, rejectPlant, correctTrees, adminTrees, adminPools, dryRun, listWhitelist, addToWhitelist, removeFromWhitelist, searchMembers } from '../services/garden.js';
 import { previewBuyback, noticeBuyback, refundBuyback, cancelBuyback, listBuybacks } from '../services/gardenBuyback.js';
 import { toUnits, fromUnits } from '../lib/money.js';
+import { orderBy } from '../lib/sort.js';
 import { publicSeason, seasonCalendar } from '../services/season.js';
 import {
   PERMISSIONS, STAFF_ROLES, permissionsOf, can, canSeeErrors, listStaff, addStaff, updateStaff, setSuspended,
@@ -473,6 +474,10 @@ export default async function adminRoutes(app) {
   });
 
   // ======================= Commissions =======================
+  const COMMISSION_SORTS = {
+    date: 'c.created_at', beneficiary: "COALESCE(NULLIF(ben.username, ''), ben.email)", source: "COALESCE(NULLIF(buyer.username, ''), buyer.email)",
+    purchase: 'p.price', gen: 'c.generation', amount: 'c.amount',
+  };
   app.get('/commissions', need('finance.view'), async (req) => {
     const r = dateRange(req.query);
     const where = ['c.created_at >= ? AND c.created_at < ?'];
@@ -491,7 +496,7 @@ export default async function adminRoutes(app) {
       `SELECT c.id, c.created_at, c.generation, c.amount, c.rule, ben.id AS beneficiary_id, ben.email AS beneficiary_email,
               ben.username AS beneficiary, buyer.email AS source_email, buyer.username AS source, p.price, p.kind AS purchase_kind, p.quantity,
               rf.email AS rolled_from_email, rf.username AS rolled_from
-         ${from} ORDER BY c.id DESC LIMIT ? OFFSET ?`,
+         ${from} ORDER BY ${orderBy(req.query.sort, COMMISSION_SORTS, { id: 'c.id', fallback: 'c.id DESC' })} LIMIT ? OFFSET ?`,
       [...args, PAGE_SIZE, (p - 1) * PAGE_SIZE],
     );
     return { rows, total: agg.total, amount: agg.amount, page: p, pageSize: PAGE_SIZE, range: r.label };
@@ -499,6 +504,12 @@ export default async function adminRoutes(app) {
 
   // ======================= Withdrawals =======================
   const W_STATUSES = ['pending_review', 'approved', 'sending', 'sent', 'failed', 'rejected', 'cancelled'];
+  const WITHDRAWAL_SORTS = {
+    requested: 'w.created_at', member: "COALESCE(NULLIF(u.username, ''), u.email)", amount: ['w.currency', 'w.amount'], fee: ['w.currency', 'w.fee'], sends: ['w.currency', 'w.net_amount'],
+    deposited: '(SELECT COALESCE(SUM(d.amount), 0) FROM deposits d WHERE d.user_id = w.user_id)',
+    commissions: '(SELECT COALESCE(SUM(c.amount), 0) FROM commissions c WHERE c.beneficiary_id = w.user_id)',
+    balance: ['w.currency', "IF(w.currency = 'ALLI', u.alli_balance, b.available)"],
+  };
   app.get('/withdrawals', {
     preHandler: async (req, reply) => {
       await app.requireStaff(null)(req, reply);
@@ -523,7 +534,7 @@ export default async function adminRoutes(app) {
               (SELECT COALESCE(SUM(amount),0) FROM commissions c WHERE c.beneficiary_id = w.user_id) AS total_commissions
          FROM withdrawals w JOIN users u ON u.id = w.user_id
          LEFT JOIN balances b ON b.user_id = w.user_id LEFT JOIN users r ON r.id = w.reviewed_by
-        WHERE ${where.join(' AND ')} ORDER BY w.id ${['pending_review', 'approved'].includes(status) ? 'ASC' : 'DESC'} LIMIT ? OFFSET ?`,
+        WHERE ${where.join(' AND ')} ORDER BY ${orderBy(req.query.sort, WITHDRAWAL_SORTS, { id: 'w.id', fallback: `w.id ${['pending_review', 'approved'].includes(status) ? 'ASC' : 'DESC'}` })} LIMIT ? OFFSET ?`,
       [...args, PAGE_SIZE, (p - 1) * PAGE_SIZE],
     );
     return { rows, total, page: p, pageSize: PAGE_SIZE };
@@ -548,7 +559,7 @@ export default async function adminRoutes(app) {
   };
   // The settings (share, split, prices, lock, commission) are saved through /settings. These are the trees and the pools.
   app.get('/garden/trees', need('garden.view'), async (req) => adminTrees(db, {
-    status: req.query.status || null, tree: req.query.tree || null, q: req.query.q || null, page: page(req.query), pageSize: PAGE_SIZE,
+    status: req.query.status || null, tree: req.query.tree || null, q: req.query.q || null, sort: req.query.sort, page: page(req.query), pageSize: PAGE_SIZE,
   }));
   app.get('/garden/pools', need('garden.view'), async () => adminPools(db));
   app.post('/garden/dry-run', need('garden.view'), async (req) => dryRun(db, { price: req.body?.price, commission: req.body?.commission ?? '0' }));
@@ -716,7 +727,7 @@ export default async function adminRoutes(app) {
 
   // ======================= Members' problem reports =======================
   app.get('/issues', need('members.reports'), async (req) =>
-    listIssues(db, { status: req.query.status, q: req.query.q, page: page(req.query), pageSize: PAGE_SIZE }));
+    listIssues(db, { status: req.query.status, q: req.query.q, sort: req.query.sort, page: page(req.query), pageSize: PAGE_SIZE }));
   app.get('/issues/:id', need('members.reports'), async (req) =>
     getIssue(db, Number(req.params.id), { withErrors: canSeeErrors(req.user, cfg) }));
   // A picture from a member: served as exactly the image type its bytes say, and never as anything that can run.
@@ -732,6 +743,7 @@ export default async function adminRoutes(app) {
 
   // ======================= Error log =======================
   // What failed in the web server and the workers (services/errorLog.js). `open` counts unresolved problems, for the menu.
+  const ERROR_SORTS = { seen: 'e.last_seen_at', first: 'e.first_seen_at', where: 'e.source', level: 'e.level', times: 'e.occurrences' };
   app.get('/errors', errorViewer, async (req) => {
     const q = req.query;
     const where = ['1 = 1'];
@@ -747,7 +759,7 @@ export default async function adminRoutes(app) {
       `SELECT e.id, e.source, e.level, e.context, e.message, e.detail, e.occurrences, e.first_seen_at, e.last_seen_at, e.resolved_at,
               u.email AS user, r.email AS resolved_by
          FROM error_logs e LEFT JOIN users u ON u.id = e.user_id LEFT JOIN users r ON r.id = e.resolved_by
-        WHERE ${where.join(' AND ')} ORDER BY e.last_seen_at DESC, e.id DESC LIMIT ? OFFSET ?`,
+        WHERE ${where.join(' AND ')} ORDER BY ${orderBy(q.sort, ERROR_SORTS, { id: 'e.id', fallback: 'e.last_seen_at DESC, e.id DESC' })} LIMIT ? OFFSET ?`,
       [...args, PAGE_SIZE, (p - 1) * PAGE_SIZE],
     );
     const [[{ open }]] = await db.query('SELECT COUNT(*) AS open FROM error_logs WHERE resolved_at IS NULL');
@@ -770,13 +782,14 @@ export default async function adminRoutes(app) {
     if (q.action) { where.push('a.action LIKE ?'); args.push(like(q.action)); }
     return { where: where.join(' AND '), args };
   }
+  const AUDIT_SORTS = { time: 'a.created_at', admin: 'u.email', action: 'a.action', ip: 'a.ip' };
   app.get('/audit', need('audit.view'), async (req) => {
     const { where, args } = auditQuery(req.query);
     const p = page(req.query);
     const [[{ total }]] = await db.query(`SELECT COUNT(*) AS total FROM audit_log a LEFT JOIN users u ON u.id = a.actor_id WHERE ${where}`, args);
     const [rows] = await db.query(
       `SELECT a.id, a.action, a.details, a.ip, a.created_at, u.email AS actor
-         FROM audit_log a LEFT JOIN users u ON u.id = a.actor_id WHERE ${where} ORDER BY a.id DESC LIMIT ? OFFSET ?`,
+         FROM audit_log a LEFT JOIN users u ON u.id = a.actor_id WHERE ${where} ORDER BY ${orderBy(req.query.sort, AUDIT_SORTS, { id: 'a.id', fallback: 'a.id DESC' })} LIMIT ? OFFSET ?`,
       [...args, PAGE_SIZE, (p - 1) * PAGE_SIZE],
     );
     return { rows, total, page: p, pageSize: PAGE_SIZE };
