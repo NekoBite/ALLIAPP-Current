@@ -70,6 +70,7 @@ test('Garden trees sort across every page: amounts by currency, empty values las
   assert.deepEqual(seeds, [...seeds].sort((x, y) => y - x));
   const members = (await all('member_asc')).map((r) => r.username);
   assert.deepEqual([...new Set(members)], ['anna', 'Bo', 'cy']);
+  assert.deepEqual([(await get('/garden/trees?tree=public&sort=seeds_asc')).total, (await get('/garden/trees?tree=usdt&sort=seeds_asc')).total], [60, 0], 'one tree, sorted');
   for (const dir of ['asc', 'desc']) {
     const rows = await all(`returns_${dir}`);
     assert.deepEqual([...new Set(rows.map((r) => r.return_currency))], ['ALLI', 'USDT']);
