@@ -365,8 +365,9 @@ is tracked as GitHub issues in both repositories (`docs/GITHUB-ISSUES.md`).
   member as a notification and an email. Status changes and replies are audited. With `audit.view` a report also shows
   that member's Error Logs entries from the day before. A member cannot answer a reply; they send a new report.
 - **ADM-12** **Sorting is the same on every paged list** (24 Dec 2026): Members, Garden trees, Commissions, Withdrawals,
-  Admin Logs, Error Logs, Issue reports, and Old accounts' requests and archive. Click a column title, again to reverse,
-  or use the "Sort by" menu above the table. The server sorts the whole list (`src/lib/sort.js`: allowed columns only,
+  Admin Logs, Error Logs, Issue reports, and Old accounts' requests and archive. Dropdowns above the table
+  choose one order, by text (A to Z), number (highest or lowest) or date (newest or oldest), or click a column title.
+  Garden trees also has a dropdown to show one tree. The server sorts the whole list (`src/lib/sort.js`: allowed columns only,
   empty values last); amounts in ALLI and USDT are grouped by currency first. The page's part is `sorter` in the admin page.
 - **ADM-9** Members shows each member's shoe tier (worked out in SQL with the rule in `src/services/shoes.js`), their ALLI
   in the app and staked in the Garden, and a summary by tier (members, active memberships, ALLI in the app, staked and in
@@ -858,6 +859,7 @@ history, and the back office showed the address held more ALLI than had been cre
 | 24 Dec 2026 | Older, larger trees can be split into today's size (GAR-22, CR-029) |
 | 24 Dec 2026 | Correct works on every active tree and refunds deposits; Split is part of it (GAR-21, CR-030) |
 | 24 Dec 2026 | One sorting system on every paged back-office list (ADM-12, CR-031) |
+| 24 Dec 2026 | Sorting by dropdowns, and Garden trees shows one tree at a time (ADM-12, CR-032) |
 
 ---
 
@@ -933,6 +935,7 @@ before this section existed were reconstructed from the pull requests and say so
 | CR-029 | 24 Dec 2026 | Owner, chat | Divide 1 Orange tree of 1,000,000 ALLI into 2 of 500,000 for the earlier stakers | GAR-22 | Done (this change) |
 | CR-030 | 24 Dec 2026 | Owner, chat | "Correct" as one general function for every Garden tree, instead of Split | GAR-21, GAR-22 | Done (this change) |
 | CR-031 | 24 Dec 2026 | Owner, chat | A sorting system for the back-office lists | ADM-12 | Done (this change) |
+| CR-032 | 24 Dec 2026 | Owner, chat | Sorting was hard to use: dropdowns for text, number and date order, and for the tree | ADM-12 | Done (this change) |
 
 ### 15.4 What `npm run docs:check` verifies
 
