@@ -867,6 +867,7 @@ history, and the back office showed the address held more ALLI than had been cre
 | 24 Dec 2026 | One sorting system on every paged back-office list (ADM-12, CR-031) |
 | 24 Dec 2026 | Sorting by dropdowns, and Garden trees shows one tree at a time (ADM-12, CR-032) |
 | 24 Dec 2026 | Correct can skip the refund for a split stake (GAR-21, CR-034); the number of trees can be typed (CR-035) |
+| 24 Dec 2026 | Member site: arrows between Garden trees, pull down to refresh from the home screen (CR-036) |
 | 24 Dec 2026 | Animated themes for every season; each theme's dates and messages are edited in the back office; the step counter and the Garden's trees redrawn and dressed for the season; the web app rebuilt (SITE-5, CR-033) |
 
 ---
@@ -946,6 +947,7 @@ before this section existed were reconstructed from the pull requests and say so
 | CR-032 | 24 Dec 2026 | Owner, chat | Sorting was hard to use: dropdowns for text, number and date order, and for the tree | ADM-12 | Done (this change) |
 | CR-034 | 24 Dec 2026 | Owner, chat | Correct a tree without refunding, when a stake was split into another | GAR-21 | Done (this change) |
 | CR-035 | 24 Dec 2026 | Client, through the owner | Members could not tell why Orange could not be bought; type the number of trees (alli-app CR-A16) | GAR-7 | Done (this change) |
+| CR-036 | 24 Dec 2026 | Client, through the owner | Members could not find the other trees; no way to refresh when the site is opened from a phone's home screen. Arrows and names between trees, pull down to refresh (alli-app CR-A17, CR-A18) | SITE-1 | Done (this change) |
 | CR-033 | 24 Dec 2026 | Owner, chat | Colourful, animated themes for every holiday and season on the app and the website; an admin page to switch each on or off, pick its From and To dates and edit its messages; holiday looks for the step counter and the Garden; prettier, moving trees | SITE-5 | Done (this change) |
 
 ### 15.4 What `npm run docs:check` verifies
