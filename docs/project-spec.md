@@ -364,10 +364,14 @@ is tracked as GitHub issues in both repositories (`docs/GITHUB-ISSUES.md`).
   Members, Issue reports (`src/services/issues.js`), set new / investigating / resolved, and reply; a reply reaches the
   member as a notification and an email. Status changes and replies are audited. With `audit.view` a report also shows
   that member's Error Logs entries from the day before. A member cannot answer a reply; they send a new report.
+- **ADM-12** **Sorting is the same on every paged list** (24 Dec 2026): Members, Garden trees, Commissions, Withdrawals,
+  Admin Logs, Error Logs, Issue reports, and Old accounts' requests and archive. Click a column title, again to reverse,
+  or use the "Sort by" menu above the table. The server sorts the whole list (`src/lib/sort.js`: allowed columns only,
+  empty values last); amounts in ALLI and USDT are grouped by currency first. The page's part is `sorter` in the admin page.
 - **ADM-9** Members shows each member's shoe tier (worked out in SQL with the rule in `src/services/shoes.js`), their ALLI
   in the app and staked in the Garden, and a summary by tier (members, active memberships, ALLI in the app, staked and in
-  total, USDT). The list filters by tier and sorts by any column (click a column title; again to reverse) or from the
-  Sort menu (`GET /api/admin/members?tier=&sort=`, `GET /api/admin/members/tiers`).
+  total, USDT). The list filters by tier and sorts by any column (ADM-12;
+  `GET /api/admin/members?tier=&sort=`, `GET /api/admin/members/tiers`).
 
 ### 4.10 Member site and clients
 
@@ -474,14 +478,15 @@ Design and reasoning: [`garden-design.md`](garden-design.md) (section 0 is what 
   not be whitelisted, and a **second staff member approves** (`garden.approve`) before the trees count. Staff may set the
   ALLI the member takes out for an OTC deal (`alliAmount`; blank is what the pool's seeds return, GAR-19). Planting, approval and rejection
   are audited.
-- **GAR-21** **Correcting trees given by mistake** (24 Dec 2026; "Correct" on the Garden trees page, `garden.approve`,
-  `correctPlant`). On an active planting given by staff, one staff member can lower its trees (0 takes them all back) and
-  the amount it returns (blank: in proportion). It never raises either, never touches trees a member paid for, and moves no
-  balance: rewards and commission already paid stay. The member is told, and before, after and reason are audited.
-- **GAR-22** **Splitting older trees** (24 Dec 2026; "Split" on the Garden trees page, `garden.approve`, `splitTrees`).
-  Active trees a member staked on larger terms become more trees of today's size: 1 Orange tree of 1,000,000 ALLI is 2 of
-  500,000. Each tree must still return at least what a new one does, and the pool needs room. The deposit, total return,
-  lock and earnings stay and no balance moves. The member is told, and it is audited.
+- **GAR-21** **Correcting trees** (24 Dec 2026; "Correct" on the Garden trees page, `garden.approve`, `correctTrees`). On
+  any active stake in any pool, given by staff or paid for by the member, one staff member sets how many trees it is (0
+  takes them all away) and what each returns. The page shows before, after and any refund to confirm first.
+  Trees a member paid for never lose their deposit: a lower return refunds the same part of it to their balance; where
+  the deposit and the return are in different currencies, only trees taken away are refunded. While plantings need a
+  second approval, a correction cannot give more (dividing a stake into more trees of today's size is allowed). It needs
+  room in the pool. The lock, rewards and commission already paid stay. The member is told, and it is audited.
+- **GAR-22** **Splitting older trees** is part of GAR-21 since CR-030: 1 Orange tree of 1,000,000 ALLI is corrected to 2
+  trees returning 500,000 each.
 - **GAR-8** **Whitelists** (`garden_whitelist`; `garden.whitelist`) list who may stake in a pool set to whitelist only.
   Taking a member off stops new stakes and leaves the trees they hold.
 - **GAR-9** **Taking trees out** (`POST /api/me/garden/stakes/:id/unstake`, `Idempotency-Key`) is possible after the stake's
@@ -851,6 +856,8 @@ history, and the back office showed the address held more ALLI than had been cre
 | 23 Dec 2026 | Garden buy-backs: a notice to the holders, then a refund of what they paid (GAR-20, CR-027); Garden entries named in the app's USDT and ALLI history; the web app rebuilt |
 | 24 Dec 2026 | Trees given by staff can be corrected after approval (GAR-21, CR-028) |
 | 24 Dec 2026 | Older, larger trees can be split into today's size (GAR-22, CR-029) |
+| 24 Dec 2026 | Correct works on every active tree and refunds deposits; Split is part of it (GAR-21, CR-030) |
+| 24 Dec 2026 | One sorting system on every paged back-office list (ADM-12, CR-031) |
 
 ---
 
@@ -924,6 +931,8 @@ before this section existed were reconstructed from the pull requests and say so
 | CR-027 | 23 Dec 2026 | Owner, chat | Buy trees back from members (Cherry first, to make room for investors): a notice, then a refund of the deposit, forced and run by one staff member, as the community agreed | GAR-20, ADM-2 | Done (this change) |
 | CR-028 | 24 Dec 2026 | Owner, chat | Fix trees staff gave by mistake (Orange: 2 given to each of two members instead of 1) | GAR-21, GAR-7 | Done (this change) |
 | CR-029 | 24 Dec 2026 | Owner, chat | Divide 1 Orange tree of 1,000,000 ALLI into 2 of 500,000 for the earlier stakers | GAR-22 | Done (this change) |
+| CR-030 | 24 Dec 2026 | Owner, chat | "Correct" as one general function for every Garden tree, instead of Split | GAR-21, GAR-22 | Done (this change) |
+| CR-031 | 24 Dec 2026 | Owner, chat | A sorting system for the back-office lists | ADM-12 | Done (this change) |
 
 ### 15.4 What `npm run docs:check` verifies
 

@@ -5,6 +5,7 @@ import { balanceOf, post } from './ledger.js';
 import { isActiveMember } from './users.js';
 import { notify } from './notify.js';
 import { audit } from './audit.js';
+import { orderBy } from '../lib/sort.js';
 import { GARDEN_POOLS, ONE, lockPool, saleSplit } from './gardenPool.js';
 
 /**
@@ -367,102 +368,104 @@ export async function rejectPlant(ctx, actor, stakeId, { reason = null, ip = nul
 }
 
 /**
- * Corrects a mistake in seeds staff gave, after they were approved: fewer of them (0 takes them all back), or a smaller
- * amount returned when the lock ends. `returned` left blank follows the seeds in proportion. It only ever lowers: giving
- * more is a new planting, with its own approval. Seeds a member paid for are never touched. No balance moves: what the
- * seeds already earned, and commission already paid on them, stay.
+ * What a correction would do to stake `s`: the new trees and total return, and what goes back to the member. Trees a
+ * member paid for never lose their deposit: when the correction lowers what they return, the same part of the deposit is
+ * refunded. Paid in one currency and returned in the other, a lower return on the same trees is a corrected figure, not
+ * a deposit taken, so only trees taken away are refunded.
  */
-export async function correctPlant(ctx, actor, stakeId, { seeds: rawSeeds, returned = null, reason, ip = null, now = new Date() }) {
-  const why = String(reason ?? '').trim().slice(0, 500);
-  if (!why) throw new ValidationError('Enter a reason for the audit log');
-  const seeds = Number(rawSeeds);
-  if (rawSeeds === null || rawSeeds === undefined || String(rawSeeds).trim() === '' || !Number.isInteger(seeds) || seeds < 0) throw new ValidationError('Enter how many trees it should have been (0 takes them all back)');
-  let want = null;
-  if (seeds > 0 && returned !== null && returned !== undefined && String(returned).trim() !== '') {
-    try { want = toUnits(returned); } catch { throw new ValidationError('The amount returned must be a number'); }
-    if (want <= 0n) throw new ValidationError('The amount returned must be more than 0');
+function correctionOf(s, cfg, room, { seeds, perTree }) {
+  const held = toUnits(heldBy(s) ?? '0');
+  const cur = s.return_currency;
+  let units = perTree === null ? (held * BigInt(seeds)) / BigInt(s.trees) : perTree * BigInt(seeds);
+  if (seeds > 0 && units < held && held - units < BigInt(seeds)) units = held; // a total that does not divide evenly
+  if (seeds === s.trees && units === held) throw new ValidationError('Nothing to change: these are the trees and the amount it has now.');
+  if (seeds - s.trees > Math.max(0, room)) throw new ValidationError(`That pool has room for ${Math.max(0, room)} more tree${room === 1 ? '' : 's'}`);
+  if (cfg.gardenPlantApproval) {
+    // Where giving trees takes two staff members, one alone cannot give more here. Dividing a stake into more trees of at
+    // least today's size, for the same total, is not giving more.
+    const one = returnsFor(gardenPoolsOf(cfg)[s.tree], cfg, 1);
+    const divided = one && one.units > 0n && one.currency === cur && units >= one.units * BigInt(seeds);
+    if (units > held || (seeds > s.trees && !divided)) throw refuse(409, 'This would give the member more than they have. Use "Give seeds to a member", which a second staff member approves.');
   }
-  const out = await withTx(ctx.db, async (conn) => {
-    const [[peek]] = await conn.query('SELECT tree, user_id FROM garden_stakes WHERE id = ?', [stakeId]);
-    if (!peek) throw refuse(404, 'Planting not found');
-    await lockPool(conn, peek.tree); // the pool before the member: see gardenPool.js
-    await conn.query('SELECT id FROM users WHERE id = ? FOR UPDATE', [peek.user_id]);
-    const [[s]] = await conn.query('SELECT * FROM garden_stakes WHERE id = ? FOR UPDATE', [stakeId]);
-    if (s.source !== 'staff_otc') throw refuse(409, 'The member paid for these trees. Only trees given by staff can be corrected.');
-    if (s.status !== 'active') throw refuse(409, 'Only active trees can be corrected.');
-    if (seeds > s.trees) throw new ValidationError(`This planting has ${s.trees} tree${s.trees === 1 ? '' : 's'}. To give more, use "Give seeds to a member".`);
-    const held = toUnits(heldBy(s));
-    const part = (units) => (units * BigInt(seeds)) / BigInt(s.trees);
-    const units = want ?? part(held);
-    if (units > held) throw new ValidationError(`These trees return ${fmt(held)} ${s.return_currency} now. A correction can only lower that.`);
-    if (seeds === s.trees && units === held) throw new ValidationError('Nothing to change: these are the trees and the amount it has now.');
-    const back = returnColumns({ currency: s.return_currency, units });
-    await conn.query(
-      'UPDATE garden_stakes SET trees = ?, alli_returned_on_sale = ?, usdt_returned_on_sale = ?, alli_paid = ?, status = ?, sold_at = ? WHERE id = ?',
-      [seeds || s.trees, back.alli, back.usdt, s.alli_paid === null ? null : fromUnits(part(toUnits(s.alli_paid))), seeds ? 'active' : 'sold', seeds ? null : now, s.id],
-    );
-    if (seeds !== s.trees) await changePoolSeeds(conn, s.tree, seeds - s.trees);
-    const n = (x) => `${x} tree${x === 1 ? '' : 's'}`;
-    await notify(conn, s.user_id, {
-      kind: 'garden', title: 'Trees given to you were corrected',
-      body: seeds
-        ? `The ${GARDEN_POOL_NAMES[s.tree]} trees we gave you were recorded wrongly. It is now ${n(seeds)}, returning ${fmt(units)} ${s.return_currency} when the lock ends (before: ${n(s.trees)}, ${fmt(held)} ${s.return_currency}). Trees you paid for yourself, and everything already earned, are unchanged.`
-        : `The ${GARDEN_POOL_NAMES[s.tree]} trees we gave you (${n(s.trees)}) were recorded by mistake and have been taken back. Trees you paid for yourself, and everything already earned, are unchanged.`,
-      link: '/garden', cta: 'Open your Garden',
-    });
-    return {
-      id: Number(s.id), userId: s.user_id, pool: s.tree, returnCurrency: s.return_currency,
-      before: { seeds: s.trees, returned: fromUnits(held) }, after: { seeds, returned: fromUnits(units) },
-    };
-  }, ISOLATION);
-  await audit(ctx.db, { actorId: actor.id, ip, action: 'garden.correct', details: { ...out, reason: why } });
-  return out;
-}
-
-/** The most trees a stake can be split into: each must still return at least what one new tree of its pool does today. */
-function splitMax(s, cfg) {
-  if (s.source !== 'self' || s.status !== 'active') return 0;
-  const one = returnsFor(gardenPoolsOf(cfg)[s.tree], cfg, 1);
-  if (!one || one.units <= 0n || one.currency !== s.return_currency || heldBy(s) === null) return 0;
-  const max = Number(toUnits(heldBy(s)) / one.units);
-  return max > s.trees ? max : 0;
+  const paidIn = s.source !== 'self' ? null : s.usdt_paid !== null ? 'USDT' : s.alli_paid !== null ? 'ALLI' : null;
+  const paid = paidIn === 'USDT' ? toUnits(s.usdt_paid) : paidIn === 'ALLI' ? toUnits(s.alli_paid) : 0n;
+  let refund = 0n;
+  if (seeds === 0) refund = paid;
+  else if (units < held) {
+    if (paidIn === cur) refund = (paid * (held - units)) / held;
+    else if (seeds < s.trees) refund = (paid * BigInt(s.trees - seeds)) / BigInt(s.trees);
+  }
+  return { held, units, paidIn, paid, refund };
 }
 
 /**
- * Splits trees a member staked on older, larger terms into more trees of today's size: 1 tree of 1,000,000 ALLI becomes 2
- * of 500,000. What was staked, what comes back in total, the lock and everything earned stay the same and no balance
- * moves; from the next sale the member shares by the new number of trees.
+ * Corrects any active stake, in any pool, given by staff or paid for by the member: how many trees it is (0 takes them
+ * all away) and what each returns when the lock ends (blank: what each returns now). `expected` is what the staff member
+ * saw, so nothing is changed on figures that have moved. `preview` answers what would happen and changes nothing. The
+ * lock, what the trees already earned and commission already paid on them stay.
  */
-export async function splitTrees(ctx, actor, stakeId, { trees: rawTrees, reason, ip = null }) {
+export async function correctTrees(ctx, actor, stakeId, { seeds: rawSeeds, perTree: rawEach = null, expected = null, preview = false, reason, ip = null, now = new Date() }) {
   const why = String(reason ?? '').trim().slice(0, 500);
   if (!why) throw new ValidationError('Enter a reason for the audit log');
-  const trees = seedsOf(rawTrees, 'trees');
+  const seeds = Number(rawSeeds);
+  if (rawSeeds === null || rawSeeds === undefined || String(rawSeeds).trim() === '' || !Number.isSafeInteger(seeds) || seeds < 0) throw new ValidationError('Enter how many trees it should be (0 takes them all away)');
+  let perTree = null;
+  if (seeds > 0 && rawEach !== null && rawEach !== undefined && String(rawEach).trim() !== '') {
+    try { perTree = toUnits(String(rawEach).replaceAll(',', '').trim()); } catch { throw new ValidationError('What each tree returns must be a number'); }
+    if (perTree <= 0n) throw new ValidationError('What each tree returns must be more than 0');
+  }
   const out = await withTx(ctx.db, async (conn) => {
     const [[peek]] = await conn.query('SELECT tree, user_id FROM garden_stakes WHERE id = ?', [stakeId]);
     if (!peek) throw refuse(404, 'Stake not found');
     const row = await lockPool(conn, peek.tree); // the pool before the member: see gardenPool.js
-    await conn.query('SELECT id FROM users WHERE id = ? FOR UPDATE', [peek.user_id]);
-    const { config: cfg } = await currentSettings(conn);
+    const [[u]] = await conn.query('SELECT id, alli_balance FROM users WHERE id = ? FOR UPDATE', [peek.user_id]);
+    const { id: settingsId, config: cfg } = await currentSettings(conn);
     const [[s]] = await conn.query('SELECT * FROM garden_stakes WHERE id = ? FOR UPDATE', [stakeId]);
-    if (s.source !== 'self') throw refuse(409, 'Staff gave these trees. Only trees a member staked can be split.');
-    if (s.status !== 'active') throw refuse(409, 'Only active trees can be split.');
-    const max = splitMax(s, cfg);
-    if (!max) throw refuse(409, 'These trees cannot be split: each one already returns what a new tree does, or less, or in another currency.');
-    if (trees <= s.trees || trees > max) throw new ValidationError(`Enter ${s.trees + 1 === max ? max : `${s.trees + 1} to ${max}`} trees, so that each returns at least what a new tree does`);
-    const room = roomIn(row, gardenPoolsOf(cfg)[s.tree]);
-    if (trees - s.trees > room) throw new ValidationError(`That pool has room for ${room} more tree${room === 1 ? '' : 's'}`);
-    const each = (v) => (v === null ? null : fromUnits((toUnits(v) * BigInt(s.trees)) / BigInt(trees)));
-    await conn.query('UPDATE garden_stakes SET trees = ?, seed_size = ?, price_per_tree = ? WHERE id = ?', [trees, each(s.seed_size), each(s.price_per_tree), s.id]);
-    await changePoolSeeds(conn, s.tree, trees - s.trees);
-    const held = toUnits(heldBy(s));
+    if (s.status !== 'active') throw refuse(409, 'Only active trees can be corrected.');
+    if (expected) {
+      let same = false;
+      try { same = Number(expected.seeds) === s.trees && toUnits(String(expected.returned)) === toUnits(heldBy(s) ?? '0'); } catch { /* not numbers */ }
+      if (!same) throw refuse(409, 'These trees have changed since this page was loaded. Nothing was corrected. Reload and try again.');
+    }
+    const { held, units, paidIn, paid, refund } = correctionOf(s, cfg, roomIn(row, gardenPoolsOf(cfg)[s.tree]), { seeds, perTree });
+    const answer = {
+      id: Number(s.id), userId: s.user_id, pool: s.tree, returnCurrency: s.return_currency,
+      before: { seeds: s.trees, returned: fromUnits(held) }, after: { seeds, returned: fromUnits(units) },
+      paid: fromUnits(paid), paidCurrency: paidIn, refund: fromUnits(refund),
+    };
+    if (preview) return answer;
+
+    const back = returnColumns({ currency: s.return_currency, units });
+    const left = fromUnits(paid - refund);
+    const each = paidIn && seeds ? fromUnits((paid - refund) / BigInt(seeds)) : null;
+    // ALLI recorded as paid on trees staff gave is what they return: nobody paid it.
+    const alliPaid = s.alli_paid === null ? null : paidIn === 'ALLI' ? left : paidIn === null && s.return_currency === 'ALLI' ? fromUnits(units) : s.alli_paid;
+    const value = s.value === null || paid === 0n ? s.value : fromUnits((toUnits(s.value) * (paid - refund)) / paid);
+    await conn.query(
+      `UPDATE garden_stakes SET trees = ?, alli_returned_on_sale = ?, usdt_returned_on_sale = ?, alli_paid = ?, usdt_paid = ?, value = ?,
+              seed_size = COALESCE(?, seed_size), price_per_tree = COALESCE(?, price_per_tree), status = ?, sold_at = ? WHERE id = ?`,
+      [seeds || s.trees, back.alli, back.usdt, alliPaid, paidIn === 'USDT' ? left : s.usdt_paid, value, each, each, seeds ? 'active' : 'sold', seeds ? null : now, s.id],
+    );
+    if (seeds !== s.trees) await changePoolSeeds(conn, s.tree, seeds - s.trees);
+    if (refund > 0n && paidIn === 'USDT') {
+      await post(conn, { userId: s.user_id, amount: refund, kind: 'garden_unstake', refType: 'garden_stake', refId: Number(s.id) });
+    } else if (refund > 0n) {
+      const after = fromUnits(toUnits(u.alli_balance) + refund);
+      await conn.query('UPDATE users SET alli_balance = ? WHERE id = ?', [after, s.user_id]);
+      await conn.query("INSERT INTO alli_entries (user_id, kind, amount, balance_after, config_version_id) VALUES (?, 'garden_unstake', ?, ?, ?)", [s.user_id, fromUnits(refund), after, settingsId]);
+    }
+    const n = (x) => `${x} tree${x === 1 ? '' : 's'}`;
+    const was = `${n(s.trees)} returning ${fmt(held)} ${s.return_currency} in total`;
     await notify(conn, s.user_id, {
-      kind: 'garden', title: 'Your trees were split',
-      body: `Your ${GARDEN_POOL_NAMES[s.tree]} stake was ${s.trees} tree${s.trees === 1 ? '' : 's'} and is now ${trees}, each returning ${fmt(held / BigInt(trees))} ${s.return_currency}. The total you get back (${fmt(held)} ${s.return_currency}), the lock date and everything already earned are unchanged.`,
+      kind: 'garden', title: 'Your trees were corrected',
+      body: `${seeds
+        ? `We corrected your ${GARDEN_POOL_NAMES[s.tree]} stake. It was ${was}. It is now ${n(seeds)} returning ${fmt(units)} ${s.return_currency} in total when the lock ends.`
+        : `We took back your ${GARDEN_POOL_NAMES[s.tree]} stake: ${was}.`}${refund > 0n ? ` ${fmt(refund)} ${paidIn} of what you paid is back in your ALLI APP balance.` : ''} Everything already earned stays yours.`,
       link: '/garden', cta: 'Open your Garden',
     });
-    return { id: Number(s.id), userId: s.user_id, pool: s.tree, before: s.trees, after: trees, returned: fromUnits(held), returnCurrency: s.return_currency };
+    return answer;
   }, ISOLATION);
-  await audit(ctx.db, { actorId: actor.id, ip, action: 'garden.split', details: { ...out, reason: why } });
+  if (!preview) await audit(ctx.db, { actorId: actor.id, ip, action: 'garden.correct', details: { ...out, reason: why } });
   return out;
 }
 
@@ -683,7 +686,13 @@ export async function picksHistory(db, userId, { cursor = null, limit = 50 } = {
 
 // ------------------------------------------------------------------------------------------------ staff views
 
-export async function adminTrees(db, { status = null, tree = null, q = null, page = 1, pageSize = 50 } = {}) {
+const TREE_SORTS = {
+  planted: 'COALESCE(s.planted_at, s.created_at)', member: "COALESCE(NULLIF(u.username, ''), u.email)", pool: 's.tree', seeds: 's.trees',
+  returns: ['s.return_currency', "IF(s.return_currency = 'USDT', s.usdt_returned_on_sale, s.alli_returned_on_sale)"],
+  earned: 's.earned_total', locked: 's.lock_until', otc: "NULLIF(s.otc_ref, '')", status: 's.status',
+};
+
+export async function adminTrees(db, { status = null, tree = null, q = null, sort = '', page = 1, pageSize = 50 } = {}) {
   const where = ['1=1'];
   const args = [];
   if (status) { where.push('s.status = ?'); args.push(status); }
@@ -693,11 +702,10 @@ export async function adminTrees(db, { status = null, tree = null, q = null, pag
   const [rows] = await db.query(
     `SELECT s.*, u.email, u.username, pb.email AS planted_by_email, ab.email AS approved_by_email
        FROM garden_stakes s JOIN users u ON u.id = s.user_id LEFT JOIN users pb ON pb.id = s.planted_by LEFT JOIN users ab ON ab.id = s.approved_by
-      WHERE ${where.join(' AND ')} ORDER BY s.id DESC LIMIT ? OFFSET ?`,
+      WHERE ${where.join(' AND ')} ORDER BY ${orderBy(sort, TREE_SORTS, { id: 's.id', fallback: 's.id DESC' })} LIMIT ? OFFSET ?`,
     [...args, pageSize, (page - 1) * pageSize],
   );
-  const { config: cfg } = await currentSettings(db);
-  return { rows: rows.map((s) => ({ ...s, split_max: splitMax(s, cfg) })), total: Number(total), page, pageSize };
+  return { rows: rows.map((s) => ({ ...s, per_tree: heldBy(s) === null ? null : fromUnits(toUnits(heldBy(s)) / BigInt(s.trees)) })), total: Number(total), page, pageSize };
 }
 
 /** Per pool: seeds staked and how full, what was paid to stakers and kept by the platform; and the buyback and team totals. */

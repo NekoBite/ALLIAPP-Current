@@ -1,5 +1,6 @@
 // Problems members report from the app, and staff's answers. Unlike the error log (errorLog.js), these are written by a
 // person: a wrong number or a confusing screen raises no error, so only the member can say it.
+import { orderBy } from '../lib/sort.js';
 import { withTx } from '../db.js';
 import { ValidationError } from './settings.js';
 import { redact } from './errorLog.js';
@@ -53,7 +54,9 @@ export async function createIssue(db, userId, body) {
 
 const notFound = () => Object.assign(new Error('Report not found'), { statusCode: 404 });
 
-export async function listIssues(db, { status, q, page = 1, pageSize = 50 }) {
+const ISSUE_SORTS = { reported: 'i.created_at', member: "COALESCE(NULLIF(u.username, ''), u.email)", screen: 'i.screen', status: 'i.status' };
+
+export async function listIssues(db, { status, q, sort = '', page = 1, pageSize = 50 }) {
   const where = ['1 = 1'];
   const args = [];
   if (ISSUE_STATUSES.includes(status)) { where.push('i.status = ?'); args.push(status); }
@@ -67,7 +70,7 @@ export async function listIssues(db, { status, q, page = 1, pageSize = 50 }) {
   const [[{ total }]] = await db.query(`SELECT COUNT(*) AS total ${from}`, args);
   const [rows] = await db.query(
     `SELECT i.id, i.message, i.screen, i.platform, i.status, i.created_at, i.screenshot IS NOT NULL AS has_screenshot, u.email, u.username
-       ${from} ORDER BY i.id DESC LIMIT ? OFFSET ?`,
+       ${from} ORDER BY ${orderBy(sort, ISSUE_SORTS, { id: 'i.id', fallback: 'i.id DESC' })} LIMIT ? OFFSET ?`,
     [...args, pageSize, (page - 1) * pageSize],
   );
   const [[{ fresh }]] = await db.query("SELECT COUNT(*) AS fresh FROM issue_reports WHERE status = 'new'");
