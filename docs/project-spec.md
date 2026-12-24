@@ -386,10 +386,12 @@ is tracked as GitHub issues in both repositories (`docs/GITHUB-ISSUES.md`).
   "Couldn't load this list. Try again"; an account that cannot load shows "We couldn't load your account" with Try again
   and Sign out. A 401 shows the landing page; maintenance mode shows its own screen.
 - **SITE-5** The front page wears a seasonal theme (Christmas, New Year, Lunar New Year, Valentine's Day, Easter,
-  Mother's Day, Father's Day, Summer, Autumn, Halloween, Thanksgiving): words, decoration and an accessory on the logo,
-  never a promise of a reward. Staff choose Automatic (the calendar in `src/services/season.js`, the same as alli-app's
-  `src/features/landing/season.ts`), Off, or one theme until an end date, and can skip themes (`siteSeason`,
-  `siteSeasonUntil`, `siteSeasonsOff`). `/api/public/info` carries the choice; `/api/public/season` gives it to any site.
+  Mother's Day, Father's Day, Halloween, Thanksgiving, and Spring, Summer, Autumn and Winter on the other days): words, an
+  animated picture and an accessory on the logo, never a promise of a reward. The same theme dresses the sign-in page, the
+  step counter on Today, the Run tab, the live run and the Garden's trees. Staff choose Automatic (the calendar in `src/services/season.js`, the same as alli-app's
+  `src/features/landing/season.ts`), Off, or one theme until an end date, and for each theme switch it on or off,
+  pick the From and To date of its next two occurrences and write its greeting, headline, rotating line and message
+  (`siteSeason`, `siteSeasonUntil`, `siteSeasonsOff`, `siteSeasonDates`, `siteSeasonMessages`). `/api/public/info` carries the choice; `/api/public/season` gives it to any site.
   Reduced motion shows the decoration still.
 - **SITE-6** A signed-in member with no running membership sees a popup on the app's home screen: **join** (never had one:
   benefits and price) or **expired** (the end date, what stops without it, the run cycles they keep). Its button opens
@@ -561,9 +563,11 @@ Edited in the back office; versioned and audited (ADM-5). Source: `src/services/
 | `legacyStepAtSignup` | on | Whether new members are asked "Were you an AURA RUN member?" right after sign-up; off: they are sent a notice that opens it (LEG-7) |
 | `oldTeamVisible` | on | Whether the app may show a member their old AURA RUN team (hidden until the member ticks "Show my old AURA RUN team"); off: never sent |
 | `webTestRun` | on | Free test run button on `/classic` |
-| `siteSeason` | `auto` | The front page's seasonal theme: `auto` follows the calendar in `src/services/season.js`, `off` shows none, a theme's id (`newyear`, `christmas`, `valentines`, `lunarnewyear`, `easter`, `mothersday`, `fathersday`, `halloween`, `thanksgiving`, `summer`, `fall`) shows it now. Back office › Seasonal theme |
+| `siteSeason` | `auto` | The front page's seasonal theme: `auto` follows the calendar in `src/services/season.js`, `off` shows none, a theme's id (`newyear`, `christmas`, `valentines`, `lunarnewyear`, `easter`, `mothersday`, `fathersday`, `halloween`, `thanksgiving`, `summer`, `fall`, `spring`, `winter`) shows it now. Back office › Seasonal themes |
 | `siteSeasonUntil` | empty | Last day (UTC) a chosen theme stays on before going back to `auto`; empty = until changed. Cleared for `auto` and `off` |
 | `siteSeasonsOff` | none | Themes the calendar skips in `auto` |
+| `siteSeasonDates` | none | From and To dates staff picked for one occurrence of a theme (`{ theme: { year: { from, to } } }`); other years keep the calendar's |
+| `siteSeasonMessages` | none | Staff's own words for a theme (`greeting` and `headline` up to 40 characters, `line` 60, `message` 140); a missing one keeps the preset |
 | `maxRunCycleAdjustment`, `maxStarAdjustment` | 300, 100 | Largest single staff adjustment |
 
 Environment (`.env`, `.env.payout`): see `.env.example` and the README for `DB_*`, `PUBLIC_URL`, `ADMIN_HOST`,
@@ -858,6 +862,7 @@ history, and the back office showed the address held more ALLI than had been cre
 | 24 Dec 2026 | Older, larger trees can be split into today's size (GAR-22, CR-029) |
 | 24 Dec 2026 | Correct works on every active tree and refunds deposits; Split is part of it (GAR-21, CR-030) |
 | 24 Dec 2026 | One sorting system on every paged back-office list (ADM-12, CR-031) |
+| 24 Dec 2026 | Animated themes for every season; each theme's dates and messages are edited in the back office; the step counter and the Garden's trees redrawn and dressed for the season; the web app rebuilt (SITE-5, CR-032) |
 
 ---
 
@@ -933,6 +938,7 @@ before this section existed were reconstructed from the pull requests and say so
 | CR-029 | 24 Dec 2026 | Owner, chat | Divide 1 Orange tree of 1,000,000 ALLI into 2 of 500,000 for the earlier stakers | GAR-22 | Done (this change) |
 | CR-030 | 24 Dec 2026 | Owner, chat | "Correct" as one general function for every Garden tree, instead of Split | GAR-21, GAR-22 | Done (this change) |
 | CR-031 | 24 Dec 2026 | Owner, chat | A sorting system for the back-office lists | ADM-12 | Done (this change) |
+| CR-032 | 24 Dec 2026 | Owner, chat | Colourful, animated themes for every holiday and season on the app and the website; an admin page to switch each on or off, pick its From and To dates and edit its messages; holiday looks for the step counter and the Garden; prettier, moving trees | SITE-5 | Done (this change) |
 
 ### 15.4 What `npm run docs:check` verifies
 

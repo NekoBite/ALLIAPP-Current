@@ -17,8 +17,11 @@ already built). The next free migration is **031**._
 
 ### What changed since the last full verification (22 Nov)
 
+- **24 Dec: animated themes for every season** (SITE-5, CR-032). Back office › System › Seasonal themes has a card per theme:
+  on or off, From and To dates (`siteSeasonDates`) and four messages (`siteSeasonMessages`). Its pictures come from
+  `public/admin/festive-scenes.json`, a copy of the one in `NekoBite/seasonal-themes`; alli-app and allicoin.io have copies too.
 - **21 Dec: seasonal themes** (SITE-5, CR-017). The front page has no runner photos and an animated hero; holiday
-  themes are chosen in Back office › System › Seasonal theme (settings `siteSeason`, `siteSeasonUntil`,
+  themes are chosen in Back office › System › Seasonal themes (settings `siteSeason`, `siteSeasonUntil`,
   `siteSeasonsOff`). The calendar is in `src/services/season.js` **and** alli-app's `src/features/landing/season.ts`:
   change both together (the tests list the same dates). Lunar New Year dates are a table that ends in 2036.
 - **30 Nov to 2 Dec: the Garden and the back-office regroup** (#91 to #95; alli-app #78 to #81).
