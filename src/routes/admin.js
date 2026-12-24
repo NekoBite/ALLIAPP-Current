@@ -580,7 +580,7 @@ export default async function adminRoutes(app) {
   app.post('/garden/plant/:id/approve', need('garden.approve'), async (req) => approvePlant(ctx, req.user, Number(req.params.id), { ip: req.ip }));
   app.post('/garden/plant/:id/reject', need('garden.approve'), async (req) => rejectPlant(ctx, req.user, Number(req.params.id), { reason: req.body?.reason, ip: req.ip }));
   app.post('/garden/trees/:id/correct', need('garden.approve'), async (req) => correctTrees(ctx, req.user, Number(req.params.id), {
-    seeds: req.body?.seeds, perTree: req.body?.perTree, expected: req.body?.expected ?? {}, preview: req.body?.preview === true, reason: req.body?.reason, ip: req.ip,
+    seeds: req.body?.seeds, perTree: req.body?.perTree, expected: req.body?.expected ?? {}, noRefund: req.body?.noRefund === true, preview: req.body?.preview === true, reason: req.body?.reason, ip: req.ip,
   }));
   // Buying trees back: tell the holders, then refund them. One staff member does both.
   app.get('/garden/buybacks', need('garden.buyback'), async () => listBuybacks(db));

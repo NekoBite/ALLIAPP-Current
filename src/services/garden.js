@@ -404,11 +404,12 @@ function correctionOf(s, cfg, room, { seeds, perTree }) {
  * saw, so nothing is changed on figures that have moved. `preview` answers what would happen and changes nothing. The
  * lock, what the trees already earned and commission already paid on them stay.
  */
-export async function correctTrees(ctx, actor, stakeId, { seeds: rawSeeds, perTree: rawEach = null, expected = null, preview = false, reason, ip = null, now = new Date() }) {
+export async function correctTrees(ctx, actor, stakeId, { seeds: rawSeeds, perTree: rawEach = null, expected = null, noRefund = false, preview = false, reason, ip = null, now = new Date() }) {
   const why = String(reason ?? '').trim().slice(0, 500);
   if (!why) throw new ValidationError('Enter a reason for the audit log');
   const seeds = Number(rawSeeds);
   if (rawSeeds === null || rawSeeds === undefined || String(rawSeeds).trim() === '' || !Number.isSafeInteger(seeds) || seeds < 0) throw new ValidationError('Enter how many trees it should be (0 takes them all away)');
+  if (noRefund && seeds === 0) throw new ValidationError('Taking all the trees away always refunds what the member paid.');
   let perTree = null;
   if (seeds > 0 && rawEach !== null && rawEach !== undefined && String(rawEach).trim() !== '') {
     try { perTree = toUnits(String(rawEach).replaceAll(',', '').trim()); } catch { throw new ValidationError('What each tree returns must be a number'); }
@@ -427,20 +428,25 @@ export async function correctTrees(ctx, actor, stakeId, { seeds: rawSeeds, perTr
       try { same = Number(expected.seeds) === s.trees && toUnits(String(expected.returned)) === toUnits(heldBy(s) ?? '0'); } catch { /* not numbers */ }
       if (!same) throw refuse(409, 'These trees have changed since this page was loaded. Nothing was corrected. Reload and try again.');
     }
-    const { held, units, paidIn, paid, refund } = correctionOf(s, cfg, roomIn(row, gardenPoolsOf(cfg)[s.tree]), { seeds, perTree });
+    const { held, units, paidIn, paid, refund: due } = correctionOf(s, cfg, roomIn(row, gardenPoolsOf(cfg)[s.tree]), { seeds, perTree });
+    // Not refunded: a split whose other half is another stake of theirs. This stake's paid amount falls by it all the same,
+    // so that a later refund (a buy-back) of both stakes does not pay it twice.
+    const refund = noRefund ? 0n : due;
+    const [others] = await conn.query("SELECT trees, return_currency, alli_returned_on_sale, usdt_returned_on_sale FROM garden_stakes WHERE user_id = ? AND tree = ? AND status = 'active' AND return_currency = ? AND id <> ?", [s.user_id, s.tree, s.return_currency, s.id]);
     const answer = {
       id: Number(s.id), userId: s.user_id, pool: s.tree, returnCurrency: s.return_currency,
       before: { seeds: s.trees, returned: fromUnits(held) }, after: { seeds, returned: fromUnits(units) },
-      paid: fromUnits(paid), paidCurrency: paidIn, refund: fromUnits(refund),
+      paid: fromUnits(paid), paidCurrency: paidIn, refund: fromUnits(refund), notRefunded: fromUnits(due - refund),
+      others: { seeds: others.reduce((n, o) => n + o.trees, 0), returned: fromUnits(others.reduce((n, o) => n + toUnits(heldBy(o) ?? '0'), 0n)) },
     };
     if (preview) return answer;
 
     const back = returnColumns({ currency: s.return_currency, units });
-    const left = fromUnits(paid - refund);
-    const each = paidIn && seeds ? fromUnits((paid - refund) / BigInt(seeds)) : null;
+    const left = fromUnits(paid - due);
+    const each = paidIn && seeds ? fromUnits((paid - due) / BigInt(seeds)) : null;
     // ALLI recorded as paid on trees staff gave is what they return: nobody paid it.
     const alliPaid = s.alli_paid === null ? null : paidIn === 'ALLI' ? left : paidIn === null && s.return_currency === 'ALLI' ? fromUnits(units) : s.alli_paid;
-    const value = s.value === null || paid === 0n ? s.value : fromUnits((toUnits(s.value) * (paid - refund)) / paid);
+    const value = s.value === null || paid === 0n ? s.value : fromUnits((toUnits(s.value) * (paid - due)) / paid);
     await conn.query(
       `UPDATE garden_stakes SET trees = ?, alli_returned_on_sale = ?, usdt_returned_on_sale = ?, alli_paid = ?, usdt_paid = ?, value = ?,
               seed_size = COALESCE(?, seed_size), price_per_tree = COALESCE(?, price_per_tree), status = ?, sold_at = ? WHERE id = ?`,
@@ -460,7 +466,7 @@ export async function correctTrees(ctx, actor, stakeId, { seeds: rawSeeds, perTr
       kind: 'garden', title: 'Your trees were corrected',
       body: `${seeds
         ? `We corrected your ${GARDEN_POOL_NAMES[s.tree]} stake. It was ${was}. It is now ${n(seeds)} returning ${fmt(units)} ${s.return_currency} in total when the lock ends.`
-        : `We took back your ${GARDEN_POOL_NAMES[s.tree]} stake: ${was}.`}${refund > 0n ? ` ${fmt(refund)} ${paidIn} of what you paid is back in your ALLI APP balance.` : ''} Everything already earned stays yours.`,
+        : `We took back your ${GARDEN_POOL_NAMES[s.tree]} stake: ${was}.`}${refund > 0n ? ` ${fmt(refund)} ${paidIn} of what you paid is back in your ALLI APP balance.` : due > 0n ? ` Your stake was split, so the ${fmt(due)} ${paidIn} difference was not refunded.` : ''} Everything already earned stays yours.`,
       link: '/garden', cta: 'Open your Garden',
     });
     return answer;

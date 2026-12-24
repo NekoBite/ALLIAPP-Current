@@ -542,6 +542,28 @@ test('correcting trees a member staked: an old tree becomes two of today\'s size
   await assertBooksBalance();
 });
 
+test('a split into another stake: staff can lower a stake without refunding, and a later refund does not pay it twice', async () => {
+  await settings({ gardenPlantApproval: false, gardenPools: pools() });
+  const m = await user(); await giveAlli(m, 1);
+  const { stakeId: id } = await stake(m, 'public', 1); // 1,000,000 ALLI
+  await settings({ gardenPools: pools({ public: ORANGE }) });
+  await plantForMember(t.ctx, { id: staffA }, { pool: 'public', userId: m, seeds: 1, otcRef: 'X', reason: 'the other half' });
+  const before = [await usdt(m), await alli(m)];
+  const o = { seeds: 1, perTree: '500000' };
+  const other = { seeds: 1, returned: '500000' };
+  const asked = await fix(id, { ...o, preview: true });
+  assert.deepEqual([asked.refund, asked.notRefunded, asked.others], ['500000', '0', other], 'refunding stays the default');
+  await assert.rejects(() => fix(id, { seeds: 0, noRefund: true }), /always refunds/);
+  const r = await fix(id, { ...o, noRefund: true });
+  assert.deepEqual([r.refund, r.notRefunded, r.others], ['0', '500000', other]);
+  assert.deepEqual([await usdt(m), await alli(m)], before, 'no balance moves');
+  assert.equal(toUnits((await stakeRow(id)).alli_paid), M / 2n);
+  const [[told]] = await t.db.query("SELECT body FROM notifications WHERE user_id = ? AND title = 'Your trees were corrected' ORDER BY id DESC LIMIT 1", [m]);
+  assert.match(told.body, /500,000 ALLI difference was not refunded/);
+  assert.equal((await fix(id, { seeds: 0 })).refund, '500000', 'only what is left in this stake');
+  await assertBooksBalance();
+});
+
 test('correcting trees paid for in USDT and returned in ALLI refunds the USDT of trees taken away', async () => {
   await settings({ gardenPlantApproval: false, gardenPools: pools({ public: { ...ORANGE, returnSize: '1000000' } }) });
   const m = await user();
