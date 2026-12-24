@@ -366,6 +366,59 @@ export async function rejectPlant(ctx, actor, stakeId, { reason = null, ip = nul
   return { ...res, status: 'rejected' };
 }
 
+/**
+ * Corrects a mistake in seeds staff gave, after they were approved: fewer of them (0 takes them all back), or a smaller
+ * amount returned when the lock ends. `returned` left blank follows the seeds in proportion. It only ever lowers: giving
+ * more is a new planting, with its own approval. Seeds a member paid for are never touched. No balance moves: what the
+ * seeds already earned, and commission already paid on them, stay.
+ */
+export async function correctPlant(ctx, actor, stakeId, { seeds: rawSeeds, returned = null, reason, ip = null, now = new Date() }) {
+  const why = String(reason ?? '').trim().slice(0, 500);
+  if (!why) throw new ValidationError('Enter a reason for the audit log');
+  const seeds = Number(rawSeeds);
+  if (rawSeeds === null || rawSeeds === undefined || String(rawSeeds).trim() === '' || !Number.isInteger(seeds) || seeds < 0) throw new ValidationError('Enter how many trees it should have been (0 takes them all back)');
+  let want = null;
+  if (seeds > 0 && returned !== null && returned !== undefined && String(returned).trim() !== '') {
+    try { want = toUnits(returned); } catch { throw new ValidationError('The amount returned must be a number'); }
+    if (want <= 0n) throw new ValidationError('The amount returned must be more than 0');
+  }
+  const out = await withTx(ctx.db, async (conn) => {
+    const [[peek]] = await conn.query('SELECT tree, user_id FROM garden_stakes WHERE id = ?', [stakeId]);
+    if (!peek) throw refuse(404, 'Planting not found');
+    await lockPool(conn, peek.tree); // the pool before the member: see gardenPool.js
+    await conn.query('SELECT id FROM users WHERE id = ? FOR UPDATE', [peek.user_id]);
+    const [[s]] = await conn.query('SELECT * FROM garden_stakes WHERE id = ? FOR UPDATE', [stakeId]);
+    if (s.source !== 'staff_otc') throw refuse(409, 'The member paid for these trees. Only trees given by staff can be corrected.');
+    if (s.status !== 'active') throw refuse(409, 'Only active trees can be corrected.');
+    if (seeds > s.trees) throw new ValidationError(`This planting has ${s.trees} tree${s.trees === 1 ? '' : 's'}. To give more, use "Give seeds to a member".`);
+    const held = toUnits(heldBy(s));
+    const part = (units) => (units * BigInt(seeds)) / BigInt(s.trees);
+    const units = want ?? part(held);
+    if (units > held) throw new ValidationError(`These trees return ${fmt(held)} ${s.return_currency} now. A correction can only lower that.`);
+    if (seeds === s.trees && units === held) throw new ValidationError('Nothing to change: these are the trees and the amount it has now.');
+    const back = returnColumns({ currency: s.return_currency, units });
+    await conn.query(
+      'UPDATE garden_stakes SET trees = ?, alli_returned_on_sale = ?, usdt_returned_on_sale = ?, alli_paid = ?, status = ?, sold_at = ? WHERE id = ?',
+      [seeds || s.trees, back.alli, back.usdt, s.alli_paid === null ? null : fromUnits(part(toUnits(s.alli_paid))), seeds ? 'active' : 'sold', seeds ? null : now, s.id],
+    );
+    if (seeds !== s.trees) await changePoolSeeds(conn, s.tree, seeds - s.trees);
+    const n = (x) => `${x} tree${x === 1 ? '' : 's'}`;
+    await notify(conn, s.user_id, {
+      kind: 'garden', title: 'Trees given to you were corrected',
+      body: seeds
+        ? `The ${GARDEN_POOL_NAMES[s.tree]} trees we gave you were recorded wrongly. It is now ${n(seeds)}, returning ${fmt(units)} ${s.return_currency} when the lock ends (before: ${n(s.trees)}, ${fmt(held)} ${s.return_currency}). Trees you paid for yourself, and everything already earned, are unchanged.`
+        : `The ${GARDEN_POOL_NAMES[s.tree]} trees we gave you (${n(s.trees)}) were recorded by mistake and have been taken back. Trees you paid for yourself, and everything already earned, are unchanged.`,
+      link: '/garden', cta: 'Open your Garden',
+    });
+    return {
+      id: Number(s.id), userId: s.user_id, pool: s.tree, returnCurrency: s.return_currency,
+      before: { seeds: s.trees, returned: fromUnits(held) }, after: { seeds, returned: fromUnits(units) },
+    };
+  }, ISOLATION);
+  await audit(ctx.db, { actorId: actor.id, ip, action: 'garden.correct', details: { ...out, reason: why } });
+  return out;
+}
+
 // ------------------------------------------------------------------------------------------------ taking ALLI out
 
 /**

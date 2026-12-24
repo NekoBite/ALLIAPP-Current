@@ -26,7 +26,7 @@ import { sponsorOverview, placeUnsponsored, teamByGeneration, changeSponsorById 
 import { findUserByUsername } from '../services/users.js';
 import { shoeTierOf } from '../services/shoes.js';
 import { runReport, gardenReport, financeReport, membersByTier, TIER_RANK_SQL, tierRankArgs } from '../services/reports.js';
-import { plantForMember, approvePlant, rejectPlant, adminTrees, adminPools, dryRun, listWhitelist, addToWhitelist, removeFromWhitelist, searchMembers } from '../services/garden.js';
+import { plantForMember, approvePlant, rejectPlant, correctPlant, adminTrees, adminPools, dryRun, listWhitelist, addToWhitelist, removeFromWhitelist, searchMembers } from '../services/garden.js';
 import { previewBuyback, noticeBuyback, refundBuyback, cancelBuyback, listBuybacks } from '../services/gardenBuyback.js';
 import { toUnits, fromUnits } from '../lib/money.js';
 import { publicSeason, seasonCalendar } from '../services/season.js';
@@ -568,6 +568,9 @@ export default async function adminRoutes(app) {
   }));
   app.post('/garden/plant/:id/approve', need('garden.approve'), async (req) => approvePlant(ctx, req.user, Number(req.params.id), { ip: req.ip }));
   app.post('/garden/plant/:id/reject', need('garden.approve'), async (req) => rejectPlant(ctx, req.user, Number(req.params.id), { reason: req.body?.reason, ip: req.ip }));
+  app.post('/garden/plant/:id/correct', need('garden.approve'), async (req) => correctPlant(ctx, req.user, Number(req.params.id), {
+    seeds: req.body?.seeds, returned: req.body?.returned, reason: req.body?.reason, ip: req.ip,
+  }));
   // Buying trees back: tell the holders, then refund them. One staff member does both.
   app.get('/garden/buybacks', need('garden.buyback'), async () => listBuybacks(db));
   app.get('/garden/buybacks/preview', need('garden.buyback'), async (req) => previewBuyback(db, { pool: req.query.pool }));

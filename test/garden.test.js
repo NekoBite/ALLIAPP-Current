@@ -4,7 +4,7 @@ import { setup, makeUser, login, staffLogin, balance } from './helpers.js';
 import { currentSettings, saveSettings, SETTING_DEFAULTS } from '../src/services/settings.js';
 import { buyMembership, buyExtraRuns } from '../src/services/purchase.js';
 import {
-  addToWhitelist, removeFromWhitelist, listWhitelist, dividendReport, stakeAlli, buyUsdtSeeds, plantForMember, approvePlant, rejectPlant, unstake, pickUp, morningDew, gardenView, adminPools, dryRun,
+  addToWhitelist, removeFromWhitelist, listWhitelist, dividendReport, stakeAlli, buyUsdtSeeds, plantForMember, approvePlant, rejectPlant, correctPlant, unstake, pickUp, morningDew, gardenView, adminPools, dryRun,
 } from '../src/services/garden.js';
 import { previewBuyback, noticeBuyback, refundBuyback, cancelBuyback, listBuybacks } from '../src/services/gardenBuyback.js';
 import { financeReport, gardenReport } from '../src/services/reports.js';
@@ -489,6 +489,33 @@ test('buy-back routes need garden.buyback, and one staff member can do both step
   assert.equal((await call(boss, 'GET', '')).json()[0].status, 'refunded');
 });
 
+test('a mistake in trees staff gave can be corrected: fewer trees and less returned, never the ones the member bought', async () => {
+  await settings({ gardenPlantApproval: false, gardenPools: pools({ public: { seedCurrency: 'USDT', seedSize: '50', returnCurrency: 'ALLI', returnSize: '500000' } }) });
+  const m = await user();
+  const own = await buyUsdtSeeds(t.ctx, m, { pool: 'public', seeds: 1, idempotencyKey: key() });
+  const given = await plantForMember(t.ctx, { id: staffA }, { pool: 'public', userId: m, seeds: 2, otcRef: 'X', reason: 'gift' }); // meant to be 1
+  await sale(await user());
+  const before = [await usdt(m), await alli(m)];
+  const fix = (o, id = given.id) => correctPlant(t.ctx, { id: staffB }, id, { reason: 'gave 2 instead of 1', ...o });
+  for (const [bad, why] of [[{ seeds: 3 }, /has 2 trees/], [{ seeds: 2 }, /Nothing to change/], [{ seeds: 1, returned: '1000001' }, /only lower/], [{ seeds: '' }, /how many/], [{ seeds: -1 }, /how many/], [{ seeds: 1, reason: '' }, /reason/], [{ seeds: 1, returned: '0' }, /more than 0/]]) await assert.rejects(() => fix(bad), why);
+  await assert.rejects(() => fix({ seeds: 0 }, own.stakeId), /member paid/);
+
+  const r = await fix({ seeds: 1 });
+  assert.deepEqual([r.before, r.after], [{ seeds: 2, returned: '1000000' }, { seeds: 1, returned: '500000' }]);
+  await assert.rejects(() => fix({ seeds: 1 }), /Nothing to change/, 'a double click changes nothing more');
+  const v = await gardenView(t.db, m);
+  assert.equal(v.pools.find((p) => p.pool === 'public').mySeeds, 2);
+  assert.equal(v.groves.reduce((n, g) => n + toUnits(g.returned), 0n), M, 'two trees, 500,000 ALLI each');
+  assert.deepEqual([await usdt(m), await alli(m)], before, 'no balance moves');
+  await assertBooksBalance();
+  await fix({ seeds: 1, returned: '400000' });
+  await fix({ seeds: 0 });
+  await assert.rejects(() => fix({ seeds: 0 }), /Only active/);
+  assert.equal((await gardenView(t.db, m)).pools.find((p) => p.pool === 'public').mySeeds, 1);
+  assert.equal((await unstake(t.ctx, m, own.stakeId, { idempotencyKey: key(), now: later(95) })).returned, '500000');
+  await assertBooksBalance();
+});
+
 test('the member\'s portfolio shows every pool, their share and what one membership sale pays them', async () => {
   const a = await user({ activeDays: 30 }); await giveAlli(a, 30); await whitelist(a);
   await stake(a, 'members', 10); await stake(a, 'public', 20);
@@ -572,6 +599,9 @@ test('staff routes: planting needs garden.plant, approval garden.approve by some
   assert.equal((await t.app.inject({ method: 'POST', url: `/api/admin/garden/plant/${pid}/approve`, headers: { cookie: approver.cookie } })).statusCode, 200);
   const report = (await t.app.inject({ method: 'GET', url: '/api/admin/garden/pools', headers: { cookie: viewer.cookie } })).json();
   assert.equal(report.pools.find((p) => p.pool === 'investors').seedsStaked, 2);
+  const correct = (who) => t.app.inject({ method: 'POST', url: `/api/admin/garden/plant/${pid}/correct`, payload: { seeds: 1, reason: 'typo' }, headers: { cookie: who.cookie } });
+  assert.equal((await correct(planter)).statusCode, 403);
+  assert.equal((await correct(approver)).json().after.seeds, 1);
   const pools = await adminPools(t.db);
   assert.equal(pools.pools.length, 5);
   const wl = { pool: 'members', member: u.email, note: 'OTC client' };

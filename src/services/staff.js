@@ -19,7 +19,7 @@ export const PERMISSIONS = Object.freeze({
   'notifications.send': 'Send announcements to members (in the app and by email)',
   'garden.view': 'View Garden trees, pools and what is owed to members',
   'garden.plant': 'Give members seeds in any Garden pool (OTC and manual stakes)',
-  'garden.approve': 'Approve or reject seeds given by staff (a second staff member)',
+  'garden.approve': 'Approve or reject seeds given by staff (a second staff member), and correct a mistake in them later',
   'garden.whitelist': 'Add members to and remove them from each Garden pool\'s whitelist',
   'garden.buyback': 'Buy trees back from members: send the notice and pay the refund',
   'members.reports': 'View and answer members\' problem reports',
