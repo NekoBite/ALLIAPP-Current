@@ -419,6 +419,53 @@ export async function correctPlant(ctx, actor, stakeId, { seeds: rawSeeds, retur
   return out;
 }
 
+/** The most trees a stake can be split into: each must still return at least what one new tree of its pool does today. */
+function splitMax(s, cfg) {
+  if (s.source !== 'self' || s.status !== 'active') return 0;
+  const one = returnsFor(gardenPoolsOf(cfg)[s.tree], cfg, 1);
+  if (!one || one.units <= 0n || one.currency !== s.return_currency || heldBy(s) === null) return 0;
+  const max = Number(toUnits(heldBy(s)) / one.units);
+  return max > s.trees ? max : 0;
+}
+
+/**
+ * Splits trees a member staked on older, larger terms into more trees of today's size: 1 tree of 1,000,000 ALLI becomes 2
+ * of 500,000. What was staked, what comes back in total, the lock and everything earned stay the same and no balance
+ * moves; from the next sale the member shares by the new number of trees.
+ */
+export async function splitTrees(ctx, actor, stakeId, { trees: rawTrees, reason, ip = null }) {
+  const why = String(reason ?? '').trim().slice(0, 500);
+  if (!why) throw new ValidationError('Enter a reason for the audit log');
+  const trees = seedsOf(rawTrees, 'trees');
+  const out = await withTx(ctx.db, async (conn) => {
+    const [[peek]] = await conn.query('SELECT tree, user_id FROM garden_stakes WHERE id = ?', [stakeId]);
+    if (!peek) throw refuse(404, 'Stake not found');
+    const row = await lockPool(conn, peek.tree); // the pool before the member: see gardenPool.js
+    await conn.query('SELECT id FROM users WHERE id = ? FOR UPDATE', [peek.user_id]);
+    const { config: cfg } = await currentSettings(conn);
+    const [[s]] = await conn.query('SELECT * FROM garden_stakes WHERE id = ? FOR UPDATE', [stakeId]);
+    if (s.source !== 'self') throw refuse(409, 'Staff gave these trees. Only trees a member staked can be split.');
+    if (s.status !== 'active') throw refuse(409, 'Only active trees can be split.');
+    const max = splitMax(s, cfg);
+    if (!max) throw refuse(409, 'These trees cannot be split: each one already returns what a new tree does, or less, or in another currency.');
+    if (trees <= s.trees || trees > max) throw new ValidationError(`Enter ${s.trees + 1 === max ? max : `${s.trees + 1} to ${max}`} trees, so that each returns at least what a new tree does`);
+    const room = roomIn(row, gardenPoolsOf(cfg)[s.tree]);
+    if (trees - s.trees > room) throw new ValidationError(`That pool has room for ${room} more tree${room === 1 ? '' : 's'}`);
+    const each = (v) => (v === null ? null : fromUnits((toUnits(v) * BigInt(s.trees)) / BigInt(trees)));
+    await conn.query('UPDATE garden_stakes SET trees = ?, seed_size = ?, price_per_tree = ? WHERE id = ?', [trees, each(s.seed_size), each(s.price_per_tree), s.id]);
+    await changePoolSeeds(conn, s.tree, trees - s.trees);
+    const held = toUnits(heldBy(s));
+    await notify(conn, s.user_id, {
+      kind: 'garden', title: 'Your trees were split',
+      body: `Your ${GARDEN_POOL_NAMES[s.tree]} stake was ${s.trees} tree${s.trees === 1 ? '' : 's'} and is now ${trees}, each returning ${fmt(held / BigInt(trees))} ${s.return_currency}. The total you get back (${fmt(held)} ${s.return_currency}), the lock date and everything already earned are unchanged.`,
+      link: '/garden', cta: 'Open your Garden',
+    });
+    return { id: Number(s.id), userId: s.user_id, pool: s.tree, before: s.trees, after: trees, returned: fromUnits(held), returnCurrency: s.return_currency };
+  }, ISOLATION);
+  await audit(ctx.db, { actorId: actor.id, ip, action: 'garden.split', details: { ...out, reason: why } });
+  return out;
+}
+
 // ------------------------------------------------------------------------------------------------ taking ALLI out
 
 /**
@@ -649,7 +696,8 @@ export async function adminTrees(db, { status = null, tree = null, q = null, pag
       WHERE ${where.join(' AND ')} ORDER BY s.id DESC LIMIT ? OFFSET ?`,
     [...args, pageSize, (page - 1) * pageSize],
   );
-  return { rows, total: Number(total), page, pageSize };
+  const { config: cfg } = await currentSettings(db);
+  return { rows: rows.map((s) => ({ ...s, split_max: splitMax(s, cfg) })), total: Number(total), page, pageSize };
 }
 
 /** Per pool: seeds staked and how full, what was paid to stakers and kept by the platform; and the buyback and team totals. */

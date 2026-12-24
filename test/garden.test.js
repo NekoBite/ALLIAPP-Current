@@ -4,7 +4,7 @@ import { setup, makeUser, login, staffLogin, balance } from './helpers.js';
 import { currentSettings, saveSettings, SETTING_DEFAULTS } from '../src/services/settings.js';
 import { buyMembership, buyExtraRuns } from '../src/services/purchase.js';
 import {
-  addToWhitelist, removeFromWhitelist, listWhitelist, dividendReport, stakeAlli, buyUsdtSeeds, plantForMember, approvePlant, rejectPlant, correctPlant, unstake, pickUp, morningDew, gardenView, adminPools, dryRun,
+  addToWhitelist, removeFromWhitelist, listWhitelist, dividendReport, stakeAlli, buyUsdtSeeds, plantForMember, approvePlant, rejectPlant, correctPlant, splitTrees, adminTrees, unstake, pickUp, morningDew, gardenView, adminPools, dryRun,
 } from '../src/services/garden.js';
 import { previewBuyback, noticeBuyback, refundBuyback, cancelBuyback, listBuybacks } from '../src/services/gardenBuyback.js';
 import { financeReport, gardenReport } from '../src/services/reports.js';
@@ -516,6 +516,45 @@ test('a mistake in trees staff gave can be corrected: fewer trees and less retur
   await assertBooksBalance();
 });
 
+test('a tree staked on older, larger terms splits into trees of today\'s size, and its deposit and return stay', async () => {
+  const now = { seedCurrency: 'USDT', seedSize: '50', returnCurrency: 'ALLI', returnSize: '500000' };
+  await settings({ gardenPlantApproval: false, gardenPools: pools() });
+  const m = await user();
+  await giveAlli(m, 2);
+  const old = await stakeAlli(t.ctx, m, { pool: 'public', seeds: 1, idempotencyKey: key() }); // 1,000,000 ALLI
+  const split = (o, id = old.stakeId) => splitTrees(t.ctx, { id: staffA }, id, { reason: 'new Orange size', ...o });
+  await assert.rejects(() => split({ trees: 2 }), /cannot be split/, 'still the size of a new tree');
+  await settings({ gardenPlantApproval: false, gardenPools: pools({ public: now }) });
+  const given = await plantForMember(t.ctx, { id: staffA }, { pool: 'public', userId: m, seeds: 1, otcRef: 'X', reason: 'x' });
+  await sale(await user());
+  const before = [await usdt(m), await alli(m)];
+  const row = async () => (await t.db.query('SELECT * FROM garden_stakes WHERE id = ?', [old.stakeId]))[0][0];
+  const was = await row();
+  assert.deepEqual((await adminTrees(t.db, {})).rows.filter((r) => r.user_id === m).map((r) => r.split_max), [0, 2]);
+  for (const [bad, why] of [[{ trees: 1 }, /Enter 2 trees/], [{ trees: 3 }, /Enter 2 trees/], [{ trees: 2, reason: ' ' }, /reason/]]) await assert.rejects(() => split(bad), why);
+  await assert.rejects(() => split({ trees: 2 }, given.id), /Staff gave/);
+
+  await Promise.allSettled([split({ trees: 2 }), split({ trees: 2 })]); // a double click splits once
+  await correctPlant(t.ctx, { id: staffA }, given.id, { seeds: 0, reason: 'the split replaces it' });
+  const is = await row();
+  assert.equal(is.trees, 2);
+  for (const c of ['alli_paid', 'alli_returned_on_sale', 'earned_total', 'unpicked', 'status']) assert.equal(is[c], was[c], c);
+  assert.deepEqual([is.planted_at, is.lock_until], [was.planted_at, was.lock_until]);
+  const v = await gardenView(t.db, m);
+  assert.equal(v.pools.find((p) => p.pool === 'public').mySeeds, 2);
+  assert.deepEqual([await usdt(m), await alli(m)], before, 'no balance moves');
+  await assertBooksBalance();
+  assert.equal((await unstake(t.ctx, m, old.stakeId, { seeds: 1, idempotencyKey: key(), now: later(95) })).returned, '500000');
+  assert.equal((await unstake(t.ctx, m, old.stakeId, { idempotencyKey: key(), now: later(95) })).returned, '500000');
+  await assertBooksBalance();
+  await settings({ gardenPools: pools() });
+  const full = await stakeAlli(t.ctx, m, { pool: 'public', seeds: 1, idempotencyKey: key() });
+  const { config } = await currentSettings(t.db);
+  const [[p]] = await t.db.query("SELECT seeds_staked FROM garden_pools WHERE pool = 'public'");
+  await settings({ gardenPools: { ...config.gardenPools, public: { ...config.gardenPools.public, ...now, capSeeds: Number(p.seeds_staked) } } });
+  await assert.rejects(() => split({ trees: 2 }, full.stakeId), /room for 0 more/);
+});
+
 test('the member\'s portfolio shows every pool, their share and what one membership sale pays them', async () => {
   const a = await user({ activeDays: 30 }); await giveAlli(a, 30); await whitelist(a);
   await stake(a, 'members', 10); await stake(a, 'public', 20);
@@ -602,6 +641,7 @@ test('staff routes: planting needs garden.plant, approval garden.approve by some
   const correct = (who) => t.app.inject({ method: 'POST', url: `/api/admin/garden/plant/${pid}/correct`, payload: { seeds: 1, reason: 'typo' }, headers: { cookie: who.cookie } });
   assert.equal((await correct(planter)).statusCode, 403);
   assert.equal((await correct(approver)).json().after.seeds, 1);
+  assert.equal((await t.app.inject({ method: 'POST', url: `/api/admin/garden/trees/${pid}/split`, payload: { trees: 2, reason: 'x' }, headers: { cookie: planter.cookie } })).statusCode, 403);
   const pools = await adminPools(t.db);
   assert.equal(pools.pools.length, 5);
   const wl = { pool: 'members', member: u.email, note: 'OTC client' };
