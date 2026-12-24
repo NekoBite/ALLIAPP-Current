@@ -84,7 +84,7 @@ shoe tier through the old-account move (LEG-1 to LEG-6); old balances and old wa
 | Component | Technology | Source |
 |---|---|---|
 | Web app, API, back office host | Node 22+, Fastify 5, plain JS (ESM) | `src/app.js`, `src/routes/`, `src/services/` |
-| Database | MariaDB through mysql2; migrations `001` to `033` | `migrations/`, `src/migrate.js` |
+| Database | MariaDB through mysql2; migrations `001` to `034` | `migrations/`, `src/migrate.js` |
 | Deposit watcher | Node process: `eth_getLogs` plus live WebSocket, and the deposit check that backs them up | `src/workers/deposits.js`, `src/services/deposits.js`, `liveDeposits.js`, `reconcile.js` |
 | Treasury worker | Node process with the keys | `src/workers/payouts.js`, `src/services/payouts.js`, `sweeps.js`, `hotwallet.js` |
 | Member site | The alli-app Expo web build, committed as `web/app` (and `web/demo`) | `web/`, built by `scripts/build-web.sh` |
@@ -321,7 +321,7 @@ is tracked as GitHub issues in both repositories (`docs/GITHUB-ISSUES.md`).
   open the member site.
 - **ADM-2** Permissions: `members.view`, `members.manage`, `members.run_cycles`, `members.stars`, `members.legacy`,
   `withdrawals.process`, `finance.view`, `commission.edit`, `settings.edit`, `wallet.view`, `deposits.credit`,
-  `notifications.send`, `members.reports`, `audit.view`, `garden.view`, `garden.plant`, `garden.approve`, `garden.whitelist` (Garden trees and pools; staff give seeds in any pool and a second staff member approves; staff manage each pool's whitelist). SUPERADMIN has all of them plus staff management, treasury and balance
+  `notifications.send`, `members.reports`, `audit.view`, `garden.view`, `garden.plant`, `garden.approve`, `garden.whitelist`, `garden.buyback` (Garden trees and pools; staff give seeds in any pool and a second staff member approves; staff manage each pool's whitelist; buying trees back). SUPERADMIN has all of them plus staff management, treasury and balance
   adjustment. A superadmin cannot demote or suspend themselves, and the last superadmin cannot be removed.
 - **ADM-3** Staff can adjust a member's USDT balance (superadmin only, reason required, through the ledger), run cycles
   (a number to add or remove, reason required, bounded by `maxRunCycleAdjustment`, optimistic `expected` check; in bulk
@@ -335,7 +335,7 @@ is tracked as GitHub issues in both repositories (`docs/GITHUB-ISSUES.md`).
   applying a sponsor change (ACCT-6). A superadmin can also place every member who has no sponsor under the default
   sponsor in one step.
 - **ADM-8** The back-office menu is grouped by area (2 Dec 2026): **RUN** (RUN report, Quests & Rewards, Commission
-  Config), **Garden** (Garden report, Garden trees, Whitelist, Garden settings), **Members** (Members, Commissions, Old
+  Config), **Garden** (Garden report, Garden trees, Whitelist, Buy-back, Garden settings), **Members** (Members, Commissions, Old
   accounts, Announcements, Issue reports), **Finance** (Finance report, System Wallet & Gas, Withdrawals) and **System** (Settings,
   Staff & Roles, Admin Logs, Error Logs), under the overview Dashboard. A button beside the logo hides and shows the menu;
   the choice is remembered in that browser. Each report is one page for executives
@@ -460,10 +460,24 @@ Design and reasoning: [`garden-design.md`](garden-design.md) (section 0 is what 
   to be open only when it converts (blank, and the two currencies differ). A purchase carries the terms the member was
   shown (`terms`) and is refused with 409 if they have changed. The page warns when an amount gives back more than is paid
   in at today's price: the platform covers that difference. Seeds planted before this return the ALLI they were sold with.
+- **GAR-20** **Buying trees back** (23 Dec 2026; the Buy-back page, `garden.buyback`; `src/services/gardenBuyback.js`). The
+  community agreed to it, so members do not accept one by one, and **one staff member does both steps**. (1) **The notice**
+  goes to the holders of a pool, or the chosen ones, in the app and by email, with each member's own figures (`{trees}`,
+  `{refund}`), and a reason is recorded, such as where the members agreed. It moves no money. (2) **The refund** gives each of
+  them what they paid for the trees they still hold, in the currency they paid (`garden_buyback`), locked or not, and ends
+  those stakes; all in one transaction, once. It is refused if the figures differ from those staff confirmed, as when a
+  member took trees out in between. Only trees listed in the notice are refunded, never ones bought after it. Fruit already
+  paid stays with the member and referral commission with the sponsors. Trees given by staff are left out: nothing was paid
+  for them here. A buy-back can be cancelled before its refund, which tells the members. Everything is audited. It is not
+  `gardenBuybackPct` (GAR-3), which only records a share of sales.
 - **GAR-7** **Staff give trees in any pool** (a manual stake; `garden.plant`): nothing is taken from the member, they need
   not be whitelisted, and a **second staff member approves** (`garden.approve`) before the trees count. Staff may set the
   ALLI the member takes out for an OTC deal (`alliAmount`; blank is what the pool's seeds return, GAR-19). Planting, approval and rejection
   are audited.
+- **GAR-21** **Correcting trees given by mistake** (24 Dec 2026; "Correct" on the Garden trees page, `garden.approve`,
+  `correctPlant`). On an active planting given by staff, one staff member can lower its trees (0 takes them all back) and
+  the amount it returns (blank: in proportion). It never raises either, never touches trees a member paid for, and moves no
+  balance: rewards and commission already paid stay. The member is told, and before, after and reason are audited.
 - **GAR-8** **Whitelists** (`garden_whitelist`; `garden.whitelist`) list who may stake in a pool set to whitelist only.
   Taking a member off stops new stakes and leaves the trees they hold.
 - **GAR-9** **Taking trees out** (`POST /api/me/garden/stakes/:id/unstake`, `Idempotency-Key`) is possible after the stake's
@@ -572,11 +586,11 @@ Migrations are additive and numbered. The ledgers are append-only: a balance is 
 | Sponsors | `sponsor_changes` (014; `manual` since 023), `users.sponsor_source` |
 | Commission roll-up | `commissions.rolled_from_id` (024) |
 | Transfers between members | `transfers` (025) |
-| Garden | `garden_pools`, `garden_stakes`, `garden_inflows`, `garden_picks` (`fee_alli` since 030), `garden_commissions`, `garden_activity_plays` (027, reshaped for five pools in 028); `garden_unstakes`, `garden_allocations` (028); `garden_whitelist` (029); `alli_entries` kinds `garden_stake`, `garden_unstake`, `garden_collect_fee`, `garden_sellback`, `garden_commission` and `ledger_entries` kinds `garden_reward`, `garden_plant`, `garden_commission` |
+| Garden | `garden_pools`, `garden_stakes`, `garden_inflows`, `garden_picks` (`fee_alli` since 030), `garden_commissions`, `garden_activity_plays` (027, reshaped for five pools in 028); `garden_unstakes`, `garden_allocations` (028); `garden_whitelist` (029); `garden_buybacks`, `garden_buyback_stakes` (034); `alli_entries` kinds `garden_stake`, `garden_unstake`, `garden_collect_fee`, `garden_sellback`, `garden_commission` and `ledger_entries` kinds `garden_reward`, `garden_plant`, `garden_commission`, `garden_unstake` (033); `garden_buyback` in both (034) |
 | Sweeps, treasury | `sweeps` (015, 022), `hot_wallet_transfers`, `treasury_challenges`, `treasury_changes` (016) |
 | Notifications | `notifications`, `broadcasts`, `email_outbox` (017) |
 
-Garden v2 migrations start at **034** (027 to 030 are the Garden, 031 the error log, 032 problem reports and 033 what seeds come out as; all are already in).
+Garden v2 migrations start at **035** (027 to 030 are the Garden, 031 the error log, 032 problem reports , 033 what seeds come out as and 034 buy-backs; all are already in).
 
 ---
 
@@ -830,6 +844,8 @@ history, and the back office showed the address held more ALLI than had been cre
 | 23 Dec 2026 | Error Logs can be kept to named tech operators (ADM-10, CR-022) |
 | 23 Dec 2026 | A way out of other apps' browsers for Google sign-in (CR-023); the web app rebuilt |
 | 23 Dec 2026 | What a Garden tree comes out as, in ALLI or USDT, set per pool (GAR-19, CR-025); a button that hides the back-office menu (CR-026); the web app rebuilt |
+| 23 Dec 2026 | Garden buy-backs: a notice to the holders, then a refund of what they paid (GAR-20, CR-027); Garden entries named in the app's USDT and ALLI history; the web app rebuilt |
+| 24 Dec 2026 | Trees given by staff can be corrected after approval (GAR-21, CR-028) |
 
 ---
 
@@ -900,6 +916,8 @@ before this section existed were reconstructed from the pull requests and say so
 | CR-024 | 23 Dec 2026 | Owner, chat | A dropdown on each Garden pool to choose whether its trees are sold for ALLI or USDT | GAR-18, GAR-1, GAR-5, GAR-6 (alli-app GAR-4) | Done (this change) |
 | CR-025 | 23 Dec 2026 | Owner, chat | Garden trees can be paid for in one token and come out as another, at an amount staff set (Orange: 50 USDT in, 500,000 ALLI out) | GAR-19, GAR-7, GAR-9, GAR-12 (alli-app GAR-4, GAR-8) | Done (this change) |
 | CR-026 | 23 Dec 2026 | Owner, chat | A button to hide and show the back-office sidebar | ADM-8 | Done (this change) |
+| CR-027 | 23 Dec 2026 | Owner, chat | Buy trees back from members (Cherry first, to make room for investors): a notice, then a refund of the deposit, forced and run by one staff member, as the community agreed | GAR-20, ADM-2 | Done (this change) |
+| CR-028 | 24 Dec 2026 | Owner, chat | Fix trees staff gave by mistake (Orange: 2 given to each of two members instead of 1) | GAR-21, GAR-7 | Done (this change) |
 
 ### 15.4 What `npm run docs:check` verifies
 

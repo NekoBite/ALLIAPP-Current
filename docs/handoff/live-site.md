@@ -125,7 +125,7 @@ npm run make-superadmin -- you@example.com
   a member's shoe tier (`TIER_RANK_SQL`, the rule in `shoes.js` in SQL) so the Members list can filter and sort on it.
 - **`src/services/ledger.js`:** `post()`, the only way USDT moves. Use bigint units from
   `src/lib/money.js`.
-- **`migrations/`:** numbered SQL files, applied once in order. The next one is **034** (031 is the error log, 032 problem reports). 027 to 030 are the Garden (027 the
+- **`migrations/`:** numbered SQL files, applied once in order. The next one is **035** (031 is the error log, 032 problem reports, 033 what Garden seeds come out as, 034 Garden buy-backs). 027 to 030 are the Garden (027 the
   first two-tree tables, 028 reshaped for five pools, 029 whitelists, 030 the collect-all fee). Recent ones: 019 the native
   app's Google sign-in codes, 020 the unverified same-email setting, 021 ALLI deposits, 022 ALLI sweeps, 023 the `manual`
   sponsor source, 024 commission roll-up, 025 transfers, 026 `worker_state.value` as TEXT. (014 is old AURA RUN accounts
