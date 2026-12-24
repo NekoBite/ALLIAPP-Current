@@ -282,7 +282,7 @@ function modal({ title, text = '', fields = [], confirm = 'Confirm', danger = fa
       ${fields.map((f) => `<label class="field" style="margin-top:10px">${esc(f.label)}
         ${f.type === 'textarea' ? `<textarea name="${f.name}" rows="3" placeholder="${esc(f.placeholder || '')}">${esc(f.value || '')}</textarea>`
           : f.type === 'member' ? `<span data-member-field="${f.name}"></span>`
-          : f.type === 'select' ? `<select name="${f.name}">${f.options.map((o) => `<option value="${esc(o[0])}">${esc(o[1])}</option>`).join('')}</select>`
+          : f.type === 'select' ? `<select name="${f.name}"${f.required ? ' required' : ''}>${f.options.map((o) => `<option value="${esc(o[0])}">${esc(o[1])}</option>`).join('')}</select>`
           : f.type === 'checkbox' ? `<span class="row" style="color:var(--text);font-size:13px"><input type="checkbox" name="${f.name}" ${f.value ? 'checked' : ''} ${f.disabled ? 'disabled' : ''}>${esc(f.hint || '')}</span>`
           : `<input name="${f.name}" type="${f.type || 'text'}" placeholder="${esc(f.placeholder || '')}" value="${esc(f.value || '')}">`}
       </label>`).join('')}
@@ -1663,18 +1663,23 @@ async function pageGardenTrees(el) {
           { name: 'perTree', label: `${cur} each tree returns when the lock ends`, value: s.per_tree || '' }, { name: 'reason', label: 'Reason (staff only)', type: 'textarea' }],
       });
       if (!v) return;
-      const send = (preview) => api(`/admin/garden/trees/${s.id}/correct`, { method: 'POST', body: { ...v, preview, expected: { seeds: s.trees, returned: held } } });
+      const send = (preview, noRefund = false) => api(`/admin/garden/trees/${s.id}/correct`, { method: 'POST', body: { ...v, preview, noRefund, expected: { seeds: s.trees, returned: held } } });
       try {
         const p = await send(true);
         const line = (x) => `<b>${trees(x.seeds)}</b>, returning <b>${num(x.returned, 2)} ${cur}</b> in total`;
         const refund = Number(p.refund) > 0;
+        const back = `${num(p.refund, 6)} ${p.paidCurrency}`;
         const ok = await modal({
-          title: 'Check before you save', confirm: refund ? 'Save and refund' : 'Save the correction',
-          text: `Member: <b>${esc(s.username || s.email)}</b><br>Now: ${line(p.before)}<br>After: ${p.after.seeds ? line(p.after) : '<b>no trees</b>, the stake is closed'}<br>Refund to their balance: <b>${refund ? `${num(p.refund, 6)} ${p.paidCurrency}` : 'none'}</b><br><br>The lock date and everything already earned stay. The member is told.`,
+          title: 'Check before you save', confirm: 'Save the correction',
+          text: `Member: <b>${esc(s.username || s.email)}</b><br>Now: ${line(p.before)}<br>After: ${p.after.seeds ? line(p.after) : '<b>no trees</b>, the stake is closed'}<br>Their other trees in this pool: ${p.others.seeds ? line(p.others) : '<b>none</b>'}${refund ? '' : '<br>Refund to their balance: <b>none</b>'}<br><br>The lock date and everything already earned stay. The member is told.`,
+          // Taking every tree away always refunds. Otherwise staff may keep it: the other half of a split is another stake.
+          fields: refund && p.after.seeds ? [{ name: 'refund', label: `Refund ${back}?`, type: 'select', required: true, options: [['', 'Choose…'], ['yes', `Refund ${back} to their balance`], ['no', 'Do not refund: the stake was split into their other trees']] }]
+            : refund ? [{ name: 'refund', label: 'Refund', type: 'select', options: [['yes', `Refund ${back} to their balance`]] }] : [],
         });
         if (!ok) return;
-        await send(false);
-        toast('Corrected'); pools(); await list();
+        const keep = ok.refund === 'no';
+        await send(false, keep);
+        toast(keep ? 'Corrected, nothing refunded' : refund ? `Corrected, ${back} refunded` : 'Corrected'); pools(); await list();
       } catch (e) { fail(e); }
     });
     wrap.querySelectorAll('[data-no]').forEach((b) => b.onclick = async () => {

@@ -485,7 +485,9 @@ Design and reasoning: [`garden-design.md`](garden-design.md) (section 0 is what 
   any active stake in any pool, given by staff or paid for by the member, one staff member sets how many trees it is (0
   takes them all away) and what each returns. The page shows before, after and any refund to confirm first.
   Trees a member paid for never lose their deposit: a lower return refunds the same part of it to their balance; where
-  the deposit and the return are in different currencies, only trees taken away are refunded. While plantings need a
+  the deposit and the return are in different currencies, only trees taken away are refunded. Staff can choose not to
+  refund when the stake was split and the other half is another stake (CR-034): the member is told, the audit log records the
+  amount, and this stake's paid amount falls by it so it is never paid later. Taking every tree away always refunds. While plantings need a
   second approval, a correction cannot give more (dividing a stake into more trees of today's size is allowed). It needs
   room in the pool. The lock, rewards and commission already paid stay. The member is told, and it is audited.
 - **GAR-22** **Splitting older trees** is part of GAR-21 since CR-030: 1 Orange tree of 1,000,000 ALLI is corrected to 2
@@ -864,6 +866,7 @@ history, and the back office showed the address held more ALLI than had been cre
 | 24 Dec 2026 | Correct works on every active tree and refunds deposits; Split is part of it (GAR-21, CR-030) |
 | 24 Dec 2026 | One sorting system on every paged back-office list (ADM-12, CR-031) |
 | 24 Dec 2026 | Sorting by dropdowns, and Garden trees shows one tree at a time (ADM-12, CR-032) |
+| 24 Dec 2026 | Correct can skip the refund for a split stake (GAR-21, CR-034); the number of trees can be typed (CR-035) |
 | 24 Dec 2026 | Animated themes for every season; each theme's dates and messages are edited in the back office; the step counter and the Garden's trees redrawn and dressed for the season; the web app rebuilt (SITE-5, CR-033) |
 
 ---
@@ -941,6 +944,8 @@ before this section existed were reconstructed from the pull requests and say so
 | CR-030 | 24 Dec 2026 | Owner, chat | "Correct" as one general function for every Garden tree, instead of Split | GAR-21, GAR-22 | Done (this change) |
 | CR-031 | 24 Dec 2026 | Owner, chat | A sorting system for the back-office lists | ADM-12 | Done (this change) |
 | CR-032 | 24 Dec 2026 | Owner, chat | Sorting was hard to use: dropdowns for text, number and date order, and for the tree | ADM-12 | Done (this change) |
+| CR-034 | 24 Dec 2026 | Owner, chat | Correct a tree without refunding, when a stake was split into another | GAR-21 | Done (this change) |
+| CR-035 | 24 Dec 2026 | Client, through the owner | Members could not tell why Orange could not be bought; type the number of trees (alli-app CR-A16) | GAR-7 | Done (this change) |
 | CR-033 | 24 Dec 2026 | Owner, chat | Colourful, animated themes for every holiday and season on the app and the website; an admin page to switch each on or off, pick its From and To dates and edit its messages; holiday looks for the step counter and the Garden; prettier, moving trees | SITE-5 | Done (this change) |
 
 ### 15.4 What `npm run docs:check` verifies
