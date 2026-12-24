@@ -138,7 +138,7 @@ export async function buildApp(ctx, { logger = true } = {}) {
       googleEnabled: googleEnabled(ctx.cfg),
       maintenance: config.maintenanceMode,
       maintenanceMessage: config.maintenanceMode ? config.maintenanceMessage : null,
-      // The front page's seasonal theme: the mode and the themes the calendar skips; the app works out the date itself.
+      // The seasonal theme: the mode, the themes the calendar skips, picked dates and edited texts; the app works out the date itself.
       season: publicSeason(config),
     };
   });

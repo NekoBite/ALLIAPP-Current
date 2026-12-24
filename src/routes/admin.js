@@ -30,7 +30,7 @@ import { plantForMember, approvePlant, rejectPlant, correctTrees, adminTrees, ad
 import { previewBuyback, noticeBuyback, refundBuyback, cancelBuyback, listBuybacks } from '../services/gardenBuyback.js';
 import { toUnits, fromUnits } from '../lib/money.js';
 import { orderBy } from '../lib/sort.js';
-import { publicSeason, seasonCalendar } from '../services/season.js';
+import { publicSeason, seasonCalendar, seasonHiddenBy, SEASON_IDS, SEASON_NAMES, SEASON_TEXT, SEASON_TEXT_MAX } from '../services/season.js';
 import {
   PERMISSIONS, STAFF_ROLES, permissionsOf, can, canSeeErrors, listStaff, addStaff, updateStaff, setSuspended,
 } from '../services/staff.js';
@@ -617,14 +617,26 @@ export default async function adminRoutes(app) {
     return saveSettings(db, { config: merged, note: req.body?.note ?? null, actorId: req.user.id, ip: req.ip });
   });
 
-  // The seasonal-theme page: what visitors get today, and this year's and next year's calendar. Saved through /settings.
+  // The seasonal-theme page: what visitors get today, and every theme with its next two date ranges (and what hides it on
+  // some of those days), its standard texts and their limits. Saved through /settings.
   app.get('/season', need(null), async () => {
     const { config } = await currentSettings(db);
-    const year = new Date().getUTCFullYear();
+    const { siteSeason, siteSeasonUntil, siteSeasonsOff, siteSeasonDates, siteSeasonMessages } = config;
+    const today = new Date().toISOString().slice(0, 10);
+    const year = Number(today.slice(0, 4));
+    // From last year: its New Year and Winter run into this one.
+    const coming = [-1, 0, 1, 2].flatMap((n) => seasonCalendar(year + n, siteSeasonDates)).filter((r) => r.to >= today);
     return {
-      setting: { siteSeason: config.siteSeason, siteSeasonUntil: config.siteSeasonUntil, siteSeasonsOff: config.siteSeasonsOff },
+      setting: { siteSeason, siteSeasonUntil, siteSeasonsOff, siteSeasonDates, siteSeasonMessages },
       now: publicSeason(config),
-      calendar: [...seasonCalendar(year), ...seasonCalendar(year + 1)].filter((s) => s.to >= new Date().toISOString().slice(0, 10)).slice(0, 12),
+      themes: SEASON_IDS.map((id) => ({
+        id,
+        name: SEASON_NAMES[id],
+        text: SEASON_TEXT[id],
+        dates: coming.filter((r) => r.id === id).slice(0, 2)
+          .map(({ year: y, from, to, presetFrom, presetTo, custom }) => ({ year: y, from, to, presetFrom, presetTo, custom, hiddenBy: seasonHiddenBy(id, from, to, siteSeasonsOff, siteSeasonDates) })),
+      })),
+      textMax: SEASON_TEXT_MAX,
       previewUrl: cfg.publicUrl.replace(/\/+$/, ''),
     };
   });

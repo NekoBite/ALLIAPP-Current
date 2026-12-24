@@ -220,7 +220,11 @@ test('seasonal theme: staff with the settings permission choose it, and the publ
 
   const page = (await req('GET', '/api/admin/season', viewer)).json();
   assert.equal(page.setting.siteSeason, 'auto');
-  assert.ok(page.calendar.length > 0 && page.calendar.every((c) => c.from && c.to && c.name));
+  assert.equal(page.themes.length, 13);
+  for (const theme of page.themes) {
+    assert.ok(theme.name && theme.text.greeting && theme.text.message, theme.id);
+    assert.ok(theme.dates.length <= 2 && theme.dates.every((d) => d.from <= d.to && !d.custom), theme.id);
+  }
   assert.equal((await req('PUT', '/api/admin/settings', viewer, { config: { siteSeason: 'off' } })).statusCode, 403);
 
   assert.equal((await req('PUT', '/api/admin/settings', ops, { config: { siteSeason: 'easter', siteSeasonUntil: '2099-01-31', siteSeasonsOff: ['fall', 'summer'] } })).statusCode, 200);
@@ -234,11 +238,44 @@ test('seasonal theme: staff with the settings permission choose it, and the publ
   await patchSettings({ siteSeasonUntil: '2000-01-01' });
   assert.equal((await req('GET', '/api/public/season')).json().mode, 'auto');
 
-  for (const bad of [{ siteSeason: 'diwali' }, { siteSeasonsOff: ['nope'] }, { siteSeason: 'easter', siteSeasonUntil: '31/01/2099' }]) {
+  for (const bad of [
+    { siteSeason: 'diwali' }, { siteSeasonsOff: ['nope'] }, { siteSeason: 'easter', siteSeasonUntil: '31/01/2099' },
+    { siteSeasonDates: { easter: { 2027: { from: '2027-04-02', to: '2027-04-01' } } } }, { siteSeasonDates: { diwali: {} } }, { siteSeasonDates: null, siteSeasonMessages: 'x' },
+    { siteSeasonMessages: { easter: { greeting: 'x'.repeat(41) } } }, { siteSeasonMessages: { easter: { title: 'x' } } },
+  ]) {
     assert.equal((await req('PUT', '/api/admin/settings', ops, { config: bad })).statusCode, 400, JSON.stringify(bad));
   }
   // Automatic and Off clear the end date.
   await req('PUT', '/api/admin/settings', ops, { config: { siteSeason: 'off', siteSeasonUntil: '2099-01-31' } });
   assert.equal((await currentSettings(t.db)).config.siteSeasonUntil, '');
   await patchSettings({ siteSeason: 'auto', siteSeasonsOff: [] });
+});
+
+test('seasonal theme: staff pick a theme\'s dates and edit its words, and both reach visitors until they are reset', async () => {
+  await makeUser(t, { email: 'season2@x.com', username: 'seasonops2' });
+  const { cookie } = await staffLogin(t, 'season2@x.com', { permissions: ['settings.edit'] });
+  const put = (config) => req('PUT', '/api/admin/settings', cookie, { config });
+  const visitors = async () => (await req('GET', '/api/public/season')).json();
+  const today = new Date().toISOString().slice(0, 10);
+  const year = today.slice(0, 4);
+  const normal = await visitors();
+  assert.equal('dates' in normal || 'messages' in normal, false);
+
+  // New Year comes first in the priority order, so picked dates around today always show it.
+  const dates = { newyear: { [year]: { from: today, to: today } } };
+  assert.equal((await put({ siteSeasonDates: dates, siteSeasonMessages: { newyear: { greeting: '  Sawasdee   Pi Mai ', message: '' } } })).statusCode, 200);
+  const now = await visitors();
+  assert.equal(now.active, 'newyear');
+  assert.deepEqual(now.dates, dates);
+  assert.deepEqual(now.messages, { newyear: { greeting: 'Sawasdee Pi Mai' } });
+  assert.deepEqual((await req('GET', '/api/public/info')).json().season, now);
+
+  const themes = (await req('GET', '/api/admin/season', cookie)).json().themes;
+  const row = themes.find((x) => x.id === 'newyear').dates.find((d) => String(d.year) === year);
+  assert.deepEqual([row.from, row.to, row.custom], [today, today, true]);
+  assert.equal(row.presetFrom, `${year}-12-27`);
+  assert.ok(themes.some((x) => x.dates.some((d) => d.hiddenBy.some((h) => h.id === 'newyear'))), 'says which theme it hides');
+
+  assert.equal((await put({ siteSeasonDates: {}, siteSeasonMessages: {} })).statusCode, 200);
+  assert.deepEqual(await visitors(), normal);
 });

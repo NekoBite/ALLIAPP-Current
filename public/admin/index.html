@@ -129,6 +129,28 @@
   .toast { background: var(--panel); border: 1px solid var(--line); border-left: 4px solid var(--green); padding: 12px 16px; border-radius: 8px; max-width: 420px; }
   .toast.err { border-left-color: var(--red); }
 
+  /* Seasonal themes */
+  .se-cards { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 430px), 1fr)); gap: 16px; }
+  .se-card { min-width: 0; padding: 0; overflow: hidden; border-top: 3px solid var(--se, var(--line)); }
+  .se-card.off .se-pic { filter: grayscale(.85) brightness(.6); }
+  .se-pic { position: relative; height: 150px; overflow: hidden; background: var(--panel-2); }
+  .se-pic svg { position: absolute; } .se-pic > svg { inset: 0; width: 100%; height: 100%; }
+  .se-pic .a { position: absolute; transform: translate(-50%, -50%); } .se-pic .a svg { position: static; height: 100%; width: auto; display: block; }
+  .se-pic .m { height: 100%; animation: 2.4s ease-in-out infinite alternate paused; }
+  .se-pic .m-lean, .se-pic .m-run { animation-name: se-lean; transform-origin: 50% 100%; } .se-pic .m-sway { animation-name: se-lean; transform-origin: 50% 0; }
+  .se-pic .m-bob, .se-pic .m-cross, .se-pic .m-flutter, .se-pic .m-rise { animation-name: se-bob; } .se-pic .m-twinkle, .se-pic .m-pulse, .se-pic .m-burst { animation-name: se-glow; }
+  @media (prefers-reduced-motion: no-preference) { .se-card:hover .m, .se-card:focus-within .m { animation-play-state: running; } }
+  @keyframes se-lean { from { transform: rotate(-5deg); } to { transform: rotate(5deg); } }
+  @keyframes se-bob { from { transform: translateY(5%); } to { transform: translateY(-12%); } }
+  @keyframes se-glow { from { transform: scale(1); } to { transform: scale(.82); opacity: .55; } }
+  .se-pic .pill { position: absolute; left: 12px; top: 12px; background: rgba(9,12,20,.78); color: #fff; } .se-pic .pill.on { background: var(--accent); color: #04120a; }
+  .se-say { padding: 12px 18px; background: var(--panel-2); border-bottom: 1px solid var(--line); min-height: 68px; } .se-say b { color: var(--se, var(--text)); font-size: 16px; } .se-say div { overflow-wrap: anywhere; }
+  .se-body { padding: 16px 18px 18px; display: grid; grid-template-columns: minmax(0, 1fr); gap: 14px; }
+  .se-body h4 { margin: 0; font-size: 12px; color: var(--muted); font-weight: 600; }
+  .se-date { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) 74px; gap: 8px; align-items: end; } .se-date input, #se-until { width: 100%; min-width: 0; color-scheme: dark; } .se-date .note { grid-column: 1 / -1; }
+  .se-text { display: grid; grid-template-columns: minmax(0, 1fr); gap: 10px; } .se-text input, .se-text textarea { width: 100%; } .se-text textarea { resize: vertical; min-height: 54px; } .se-text .cap { display: flex; justify-content: space-between; gap: 8px; }
+  .se-save { position: sticky; bottom: 0; z-index: 5; box-shadow: 0 -8px 24px rgba(0,0,0,.35); }
+
   /* Sign-in */
   .auth { min-height: 100vh; display: grid; place-items: center; padding: 16px; }
   .auth .card { width: min(400px, 100%); padding: 28px; } .auth h2 { margin: 0 0 4px; } .auth form { display: flex; flex-direction: column; gap: 12px; margin-top: 18px; }
@@ -388,7 +410,7 @@ const PAGES = [
   { id: 'withdrawals', label: 'Withdrawals', icon: '⇪', allow: () => can('withdrawals.process') || can('finance.view'), render: pageWithdrawals },
   { group: 'System' },
   { id: 'settings', label: 'Settings', icon: '⚙', allow: () => true, render: pageSettings },
-  { id: 'season', label: 'Seasonal theme', icon: '❄', allow: () => true, render: pageSeason },
+  { id: 'season', label: 'Seasonal themes', icon: '❄', allow: () => true, render: pageSeason },
   { id: 'staff', label: 'Staff & Roles', icon: '⛨', allow: () => isSuper(), render: pageStaff },
   { id: 'audit', label: 'Admin Logs', icon: '☰', allow: () => can('audit.view'), render: pageAudit },
   { id: 'errors', label: 'Error Logs', icon: '⚠', allow: () => state.me.errorLogs, render: pageErrors },
@@ -1823,52 +1845,143 @@ async function pageGarden(el) {
   $('#g-save', el).onclick = ((fn) => () => fn().catch(fail))($('#g-save', el).onclick);
 }
 
-// ============================== Seasonal theme ==============================
-// The front page's holiday decoration (snow, hearts, falling leaves…). Automatic follows the calendar below; a chosen
-// theme stays on until its end date, then the calendar takes over again. Saved as settings: versioned and logged.
+// ============================== Seasonal themes ==============================
+// The seasonal pictures, colours and words of the member app and allicoin.io. One card per theme: on or off, its From and
+// To dates, and its words. Automatic follows those dates; a chosen theme stays on until its end date, then the dates take
+// over again. Saved as settings: versioned and logged. The pictures (festive-scenes.json) are the ones visitors see.
+const SEASON_ICON = { newyear: '🎆', christmas: '🎄', valentines: '💘', lunarnewyear: '🧧', easter: '🐣', mothersday: '💐', fathersday: '🏆', halloween: '🎃', thanksgiving: '🦃', summer: '🏖️', fall: '🍁', spring: '🌸', winter: '❄️' };
+const SEASON_FIELDS = [
+  ['greeting', 'Greeting', 'front page, step counter, Run tab, allicoin.io'],
+  ['headline', 'Headline', 'front page, before "Earn The Glow."'],
+  ['line', 'Rotating line', 'front page, above the headline'],
+  ['message', 'Message', 'step counter, Run tab, allicoin.io'],
+];
+
+/** A theme's picture at rest: the sky, who stands behind the ground, the ground, and who stands in front of it. */
+function seasonPicture(art, id) {
+  const p = art?.themes?.[id];
+  if (!p) return '';
+  const cast = (back) => p.actors.filter((x) => !!x.back === back).map((x) => {
+    const d = art.sprites[x.s];
+    return `<div class="a" style="left:${x.x}%;top:${x.y}%;height:${x.h}%"><div class="m m-${x.m}" style="animation-delay:-${x.d || 0}s"><svg viewBox="0 0 ${d.w} ${d.h}"${x.flip ? ' style="transform:scaleX(-1)"' : ''}>${d.svg}</svg></div></div>`;
+  }).join('');
+  return `<div aria-hidden="true" style="position:absolute;inset:0;background:linear-gradient(${p.sky.join(',')})"></div>${cast(true)}<svg aria-hidden="true" viewBox="0 0 1200 300" preserveAspectRatio="xMidYMax slice">${p.ground}</svg>${cast(false)}`;
+}
+
+let seasonArt = null;
 async function pageSeason(el) {
-  const s = await api('/admin/season');
+  const [s, art] = await Promise.all([
+    api('/admin/season'),
+    // Without the pictures the page still works.
+    seasonArt || fetch('/admin/festive-scenes.json').then((r) => (r.ok ? r.json() : null)).catch(() => null),
+  ]);
+  seasonArt = art;
   const editable = can('settings.edit');
   const dis = editable ? '' : 'disabled';
-  const names = Object.fromEntries(s.calendar.map((x) => [x.id, x.name]));
-  const ids = [...new Set(s.calendar.map((x) => x.id))];
+  const names = Object.fromEntries(s.themes.map((x) => [x.id, x.name]));
   const mode = s.setting.siteSeason;
   const off = new Set(s.setting.siteSeasonsOff);
-  const nowLabel = s.now.active === 'none' ? 'The normal front page (no theme)' : `${esc(names[s.now.active] || s.now.active)}`;
-  const why = s.now.mode === 'off' ? 'themes are switched off' : s.now.mode === 'auto' ? 'by the calendar' : `chosen by staff${s.setting.siteSeasonUntil ? `, until ${esc(s.setting.siteSeasonUntil)}` : ''}`;
-  const preview = (id) => `<a href="${esc(s.previewUrl)}/?season=${esc(id)}" target="_blank" rel="noopener">Preview</a>`;
-  el.innerHTML = header('Seasonal theme', 'Holiday decoration on the front page of the member site. Changes show the next time a visitor opens the page.') + `
-    <div class="grid" style="gap:14px">
+  const day = (d) => new Date(`${d}T00:00:00Z`).toLocaleDateString(undefined, { day: 'numeric', month: 'short', year: 'numeric', timeZone: 'UTC' });
+  // The theme on now first, then in the order they come up.
+  const themes = [...s.themes].sort((a, b) => (b.id === s.now.active) - (a.id === s.now.active) || (a.dates[0]?.from || '9').localeCompare(b.dates[0]?.from || '9'));
+  const why = s.now.mode === 'off' ? 'themes are switched off' : s.now.mode === 'auto' ? 'by its dates' : `chosen by staff${s.setting.siteSeasonUntil ? `, until ${day(s.setting.siteSeasonUntil)}` : ''}`;
+
+  const dateRow = (x, d) => `<div class="se-date" data-year="${d.year}" data-from="${esc(d.presetFrom || '')}" data-to="${esc(d.presetTo || '')}">
+      <label class="field">From<input type="date" class="se-from" value="${esc(d.from)}" ${dis}></label>
+      <label class="field">To<input type="date" class="se-to" value="${esc(d.to)}" ${dis}></label>
+      <button class="se-reset" ${dis} title="Back to the calendar's dates">Reset</button>
+      <div class="note"><span class="se-picked"></span>${d.hiddenBy.length ? ` <span class="warn">Hidden on ${d.hiddenBy.map((h) => `${h.days} day${h.days === 1 ? '' : 's'} by ${esc(h.name)}`).join(', ')}.</span>` : ''}</div>
+    </div>`;
+  const textField = (x, [key, label, where]) => {
+    const value = s.setting.siteSeasonMessages[x.id]?.[key] ?? '';
+    const attrs = `class="se-word" data-key="${key}" maxlength="${s.textMax[key]}" placeholder="${esc(x.text[key])}" ${dis}`;
+    return `<label class="field"><span class="cap"><span>${label} <span class="note">(${esc(where)})</span></span><span class="se-count"></span></span>
+      ${key === 'message' ? `<textarea rows="2" ${attrs}>${esc(value)}</textarea>` : `<input ${attrs} value="${esc(value)}">`}</label>`;
+  };
+  const card = (x) => {
+    const next = x.dates[0];
+    const status = s.now.active === x.id ? 'On now' : off.has(x.id) ? 'Switched off' : !next ? 'No dates' : next.from <= new Date().toISOString().slice(0, 10) ? 'Another theme is on' : `Next: ${day(next.from)}`;
+    return `<section class="card se-card" data-id="${esc(x.id)}" style="--se:${esc(art?.themes?.[x.id]?.accent.dark || 'var(--accent)')}" aria-label="${esc(x.name)}">
+      <div class="se-pic">${seasonPicture(art, x.id)}<span class="pill ${s.now.active === x.id ? 'on' : ''}">${esc(status)}</span></div>
+      <div class="se-say"><b></b><div></div></div>
+      <div class="se-body">
+        <div class="toggle"><div><h3 style="margin:0">${SEASON_ICON[x.id] || ''} ${esc(x.name)}</h3><a class="note" href="${esc(s.previewUrl)}/welcome?season=${esc(x.id)}" target="_blank" rel="noopener">Preview on the site (signed out)</a></div>
+          <label class="switch" title="Show this theme on its dates"><input type="checkbox" class="se-on" aria-label="Show ${esc(x.name)} on its dates" ${off.has(x.id) ? '' : 'checked'} ${dis}><span></span></label></div>
+        <h4>Dates</h4>
+        ${x.dates.map((d) => dateRow(x, d)).join('') || '<p class="note" style="margin:0">The calendar has no more dates for this theme.</p>'}
+        <h4>Seasonal messages</h4>
+        <div class="se-text">${SEASON_FIELDS.map((f) => textField(x, f)).join('')}</div>
+      </div></section>`;
+  };
+
+  el.innerHTML = header('Seasonal themes', 'Pictures, colours and words for the seasons and holidays, on the member app and allicoin.io. Changes show the next time a visitor opens the page.') + `
+    <div class="grid" style="gap:16px">
       <div class="card"><h3 style="margin:0">Visitors see now</h3>
-        <p style="font-size:18px;margin:8px 0"><b>${nowLabel}</b> <span class="note">(${why})</span></p>
-        <p class="note">The site uses each visitor's own date, so near midnight a visitor in another time zone may see the next or the last theme. Preview links show a theme only to you.</p></div>
-      <div class="card"><h3 style="margin:0">Which theme to show</h3>
-        <div class="grid g4" style="margin-top:12px">
+        <p style="font-size:18px;margin:8px 0"><b>${s.now.active === 'none' ? 'The normal look (no theme)' : `${SEASON_ICON[s.now.active] || ''} ${esc(names[s.now.active])}`}</b> <span class="note">(${esc(why)})</span></p>
+        <div class="grid g4">
           <label class="field">Mode<select id="se-mode" ${dis}>
-            <option value="auto" ${mode === 'auto' ? 'selected' : ''}>Automatic (follow the calendar)</option>
-            <option value="off" ${mode === 'off' ? 'selected' : ''}>Off (normal front page)</option>
-            ${ids.map((id) => `<option value="${esc(id)}" ${mode === id ? 'selected' : ''}>Always: ${esc(names[id])}</option>`).join('')}
+            <option value="auto" ${mode === 'auto' ? 'selected' : ''}>Automatic (follow the dates below)</option>
+            <option value="off" ${mode === 'off' ? 'selected' : ''}>Off (normal look)</option>
+            ${s.themes.map((x) => `<option value="${esc(x.id)}" ${mode === x.id ? 'selected' : ''}>Always: ${esc(x.name)}</option>`).join('')}
           </select></label>
           <label class="field" id="se-until-f">Until (last day, then back to Automatic; empty = until changed)<input id="se-until" type="date" value="${esc(s.setting.siteSeasonUntil || '')}" ${dis}></label>
         </div>
-        <p class="note">Use "Always" to start a theme early, keep it on longer, or show one on a different date (e.g. Mother's Day on 12 August). Off hides every theme.</p></div>
-      <div class="card"><h3 style="margin:0">Calendar</h3><p class="note">In Automatic mode each theme turns on and off by itself on these dates. Untick a theme to skip it. When two overlap, the holiday wins over the season (Halloween over Autumn), and Lunar New Year wins its first week (New Year's Day to the 7th day) over Valentine's Day. Lunar New Year dates are listed up to 2036.</p>
-        <table><thead><tr><th>Show</th><th>Theme</th><th>From</th><th>To</th><th></th></tr></thead><tbody>
-        ${s.calendar.map((x) => `<tr><td><input type="checkbox" class="se-on" data-id="${esc(x.id)}" ${off.has(x.id) ? '' : 'checked'} ${dis}></td><td>${esc(x.name)}</td><td>${esc(x.from)}</td><td>${esc(x.to)}</td><td>${preview(x.id)}</td></tr>`).join('')}
-        </tbody></table></div>
-      <div class="row"><input id="se-note" placeholder="Note for the audit log (optional)" style="flex:1"><button class="primary" id="se-save" ${editable ? '' : 'disabled title="Needs the settings permission"'}>Save</button></div>
+        <p class="note" style="margin-bottom:0">Each theme shows from its From day to its To day, both included, on the visitor's own date. When two overlap, the shorter holiday wins over the season (Halloween over Autumn), and Lunar New Year wins its first week over Valentine's Day. A date you pick is for that one time; later years follow the calendar. Leave a message empty for the standard one, shown in grey. Never promise a reward, bonus or price in a message.</p></div>
+      <div class="se-cards">${themes.map(card).join('')}</div>
+      <div class="card row se-save"><input id="se-note" placeholder="Note for the audit log (optional)" style="flex:1;min-width:180px" ${dis}><button class="primary" id="se-save" ${editable ? '' : 'disabled title="Needs the settings permission"'}>Save</button></div>
     </div>`;
+
   const syncUntil = () => { $('#se-until-f', el).style.display = ['auto', 'off'].includes($('#se-mode', el).value) ? 'none' : ''; };
   $('#se-mode', el).onchange = syncUntil;
   syncUntil();
-  // Each theme appears twice in the calendar (this year and next): both boxes are one switch.
-  el.querySelectorAll('.se-on').forEach((box) => { box.onchange = () => el.querySelectorAll(`.se-on[data-id="${box.dataset.id}"]`).forEach((b) => { b.checked = box.checked; }); });
+  const cards = [...el.querySelectorAll('.se-card')];
+  const wordsOf = (c) => Object.fromEntries([...c.querySelectorAll('.se-word')].map((w) => [w.dataset.key, w.value.trim()]));
+  const rangeOf = (r) => ({ from: $('.se-from', r).value, to: $('.se-to', r).value });
+  const isPreset = (r) => { const v = rangeOf(r); return v.from === r.dataset.from && v.to === r.dataset.to; };
+  for (const c of cards) {
+    const standard = s.themes.find((x) => x.id === c.dataset.id).text;
+    const sync = () => {
+      c.classList.toggle('off', !$('.se-on', c).checked);
+      const words = wordsOf(c);
+      $('.se-say b', c).textContent = words.greeting || standard.greeting;
+      $('.se-say div', c).textContent = words.message || standard.message;
+      c.querySelectorAll('.se-word').forEach((w) => { $('.se-count', w.closest('label')).textContent = w.value ? `${w.value.length}/${w.maxLength}` : 'standard'; });
+      c.querySelectorAll('.se-date').forEach((r) => {
+        const { from, to } = rangeOf(r);
+        const bad = !from || !to || to < from;
+        const note = $('.se-picked', r);
+        note.className = `se-picked${bad ? ' error' : ''}`;
+        note.textContent = bad ? 'Pick a From day and a To day on or after it.' : isPreset(r) ? "The calendar's dates." : `Your dates.${r.dataset.from ? ` The calendar's: ${day(r.dataset.from)} to ${day(r.dataset.to)}.` : ''}`;
+        $('.se-reset', r).style.visibility = isPreset(r) || !r.dataset.from ? 'hidden' : '';
+      });
+    };
+    c.oninput = sync;
+    c.querySelectorAll('.se-reset').forEach((b) => { b.onclick = () => { const r = b.closest('.se-date'); $('.se-from', r).value = r.dataset.from; $('.se-to', r).value = r.dataset.to; sync(); }; });
+    sync();
+  }
+
   $('#se-save', el).onclick = () => {
+    // Dates of years not shown here are kept as they are; the calendar's own dates are not stored.
+    const dates = structuredClone(s.setting.siteSeasonDates);
+    const messages = {};
+    for (const c of cards) {
+      const id = c.dataset.id;
+      for (const r of c.querySelectorAll('.se-date')) {
+        const range = rangeOf(r);
+        if (!range.from || !range.to || range.to < range.from) { $('.se-from', r).focus(); return toast(`${names[id]}: pick a From day and a To day on or after it.`, true); }
+        if (isPreset(r)) delete dates[id]?.[r.dataset.year];
+        else (dates[id] ??= {})[r.dataset.year] = range;
+      }
+      if (dates[id] && !Object.keys(dates[id]).length) delete dates[id];
+      const words = Object.fromEntries(Object.entries(wordsOf(c)).filter(([, v]) => v));
+      if (Object.keys(words).length) messages[id] = words;
+    }
     const m = $('#se-mode', el).value;
-    const skip = ids.filter((id) => !el.querySelector(`.se-on[data-id="${id}"]`).checked);
-    api('/admin/settings', { method: 'PUT', body: { note: $('#se-note', el).value || 'Seasonal theme', config: {
-      siteSeason: m, siteSeasonUntil: ['auto', 'off'].includes(m) ? '' : $('#se-until', el).value, siteSeasonsOff: skip,
-    } } }).then(() => { toast('Seasonal theme saved'); pageSeason(el); }).catch(fail);
+    $('#se-save', el).disabled = true;
+    api('/admin/settings', { method: 'PUT', body: { note: $('#se-note', el).value || 'Seasonal themes', config: {
+      siteSeason: m, siteSeasonUntil: ['auto', 'off'].includes(m) ? '' : $('#se-until', el).value,
+      siteSeasonsOff: cards.filter((c) => !$('.se-on', c).checked).map((c) => c.dataset.id), siteSeasonDates: dates, siteSeasonMessages: messages,
+    } } }).then(() => { toast('Seasonal themes saved'); return pageSeason(el); }).catch((e) => { $('#se-save', el).disabled = false; fail(e); });
   };
 }
 

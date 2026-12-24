@@ -1,6 +1,6 @@
 import { toUnits, fromUnits } from '../lib/money.js';
 import { audit } from './audit.js';
-import { SEASON_IDS } from './season.js';
+import { SEASON_IDS, cleanSeasonDates, cleanSeasonMessages } from './season.js';
 
 export class ValidationError extends Error {
   constructor(message) { super(message); this.statusCode = 400; }
@@ -79,12 +79,16 @@ export const SETTING_DEFAULTS = Object.freeze({
   // The "Start test run" button on the member site (for accounts without a membership). Off removes it and refuses web test
   // runs; the app's endpoint is unaffected.
   webTestRun: true,
-  // The front page's seasonal theme (src/services/season.js): 'auto' follows the calendar, 'off' never shows one, a theme's
+  // The seasonal theme (src/services/season.js): 'auto' follows the calendar, 'off' never shows one, a theme's
   // id shows it now. `siteSeasonUntil` ('YYYY-MM-DD', UTC) is the last day a chosen theme stays on before going back to
-  // 'auto' ('' = until changed). `siteSeasonsOff` lists themes the calendar skips.
+  // 'auto' ('' = until changed). `siteSeasonsOff` lists themes the calendar skips. `siteSeasonDates` holds From and To dates picked in
+  // place of the calendar's ({ themeId: { year: { from, to } } }), `siteSeasonMessages` a theme's edited words
+  // ({ themeId: { greeting, headline, line, message } }); what is not in them is the calendar's date and the standard text.
   siteSeason: 'auto',
   siteSeasonUntil: '',
   siteSeasonsOff: [],
+  siteSeasonDates: {},
+  siteSeasonMessages: {},
   // Step rewards, per shoe tier (the NFT shoe model): every `stepsPerReward` steps is one reward, which uses one run cycle
   // and pays `starsPerReward` stars. `dailyStarLimit` caps the stars a member can earn per day (UTC); 0 = no limit.
   // `runsPerRenewal` run cycles are added with every membership purchase or renewal. An inactive tier cannot start runs.
@@ -321,6 +325,12 @@ export function validateSettings(cfg) {
   const off = Array.isArray(w.siteSeasonsOff) ? w.siteSeasonsOff : [];
   if (off.some((id) => !SEASON_IDS.includes(id))) throw new ValidationError(`siteSeasonsOff may only list: ${SEASON_IDS.join(', ')}`);
   out.siteSeasonsOff = SEASON_IDS.filter((id) => off.includes(id));
+  try {
+    out.siteSeasonDates = cleanSeasonDates(w.siteSeasonDates ?? {});
+    out.siteSeasonMessages = cleanSeasonMessages(w.siteSeasonMessages ?? {});
+  } catch (e) {
+    throw new ValidationError(`Seasonal theme: ${e.message}`);
+  }
   out.shoeTiers = validateShoeTiers(w.shoeTiers);
   if (!Number.isInteger(w.goldDirectReferrals) || w.goldDirectReferrals < 1 || w.goldDirectReferrals > 1000) {
     throw new ValidationError('Gold needs a whole number of direct referrals from 1 to 1000');
