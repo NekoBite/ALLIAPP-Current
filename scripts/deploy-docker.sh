@@ -167,7 +167,9 @@ restart|rollback)
 esac
 
 say "Checking the code"
-[ -z "$(git status --porcelain --untracked-files=no)" ] || { git status --short --untracked-files=no >&2; die "the code on the server was changed by hand (listed above)"; }
+CHANGED="$(git status --porcelain --untracked-files=no)" || die "git cannot read the code in $ALLI_DIR"
+[ -z "$CHANGED" ] || die "the code on the server was changed by hand:
+$CHANGED"
 git fetch --quiet origin "$BRANCH"
 HEAD_NOW="$(git rev-parse HEAD)" NEW="$(git rev-parse "origin/$BRANCH")"
 git merge-base --is-ancestor "$HEAD_NOW" "$NEW" || die "the code on the server is not an older version of $BRANCH. Look at it by hand."

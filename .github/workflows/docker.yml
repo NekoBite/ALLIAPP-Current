@@ -28,6 +28,8 @@ jobs:
     env:
       DEPLOY_BRANCH: ci-test
       BACKUP_DIR: /tmp/backups
+      # sudo no longer passes the environment on, so the settings are named here.
+      AS_ROOT: sudo DEPLOY_BRANCH=ci-test BACKUP_DIR=/tmp/backups
     steps:
       - uses: actions/checkout@v4
         with:
@@ -51,11 +53,13 @@ jobs:
       - name: It refuses to start next to a payout worker outside Docker
         run: |
           (exec -a "node src/workers/payouts.js" sleep 600) & old=$!
-          if sudo -E bash scripts/deploy-docker.sh; then echo "::error::it started a second payout worker"; exit 1; fi
+          if $AS_ROOT bash scripts/deploy-docker.sh > /tmp/refused.txt 2>&1; then echo "::error::it started a second payout worker"; exit 1; fi
+          cat /tmp/refused.txt
+          grep -q "still running outside Docker" /tmp/refused.txt || { echo "::error::it stopped, but for another reason"; exit 1; }
           test -z "$(docker ps -q --filter name=alliapp-)"
           kill "$old"
       - name: It deploys
-        run: sudo -E bash scripts/deploy-docker.sh
+        run: $AS_ROOT bash scripts/deploy-docker.sh
       - name: Only the payouts container can see the keys
         run: |
           docker exec alliapp-payouts test -r /app/.env.payout
@@ -66,6 +70,6 @@ jobs:
           test -z "$(docker run --rm --entrypoint sh "$(docker inspect -f '{{.Config.Image}}' alliapp-web)" -c 'ls -a /app | grep "^\.env" || true')"
       - name: It restarts, backs up and writes the log
         run: |
-          sudo -E bash scripts/deploy-docker.sh --restart
-          sudo -E bash scripts/deploy-docker.sh --backup
+          $AS_ROOT bash scripts/deploy-docker.sh --restart
+          $AS_ROOT bash scripts/deploy-docker.sh --backup
           sudo sh -c 'gzip -t /tmp/backups/*.sql.gz && zcat /tmp/backups/*.sql.gz | grep -q schema_migrations && grep -q ": ok" /tmp/backups/deploy.log'
