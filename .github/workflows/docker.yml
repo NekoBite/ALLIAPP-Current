@@ -1,0 +1,71 @@
+name: Docker
+
+# Runs the real deploy script against a real MariaDB, with throwaway keys. Nothing here reaches the server.
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  deploy-test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    services:
+      mariadb:
+        image: mariadb:10.11
+        env:
+          MARIADB_ROOT_PASSWORD: root
+          MARIADB_DATABASE: allirun
+          MARIADB_USER: allirun
+          MARIADB_PASSWORD: test
+        ports: ["3306:3306"]
+        options: >-
+          --health-cmd="healthcheck.sh --connect --innodb_initialized"
+          --health-interval=5s --health-timeout=5s --health-retries=20
+    env:
+      DEPLOY_BRANCH: ci-test
+      BACKUP_DIR: /tmp/backups
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Throwaway settings and keys
+        run: |
+          sudo apt-get update -qq && sudo apt-get install -y -qq mariadb-client
+          git checkout -q -B ci-test && git remote set-url origin "$PWD"
+          sudo git config --global --add safe.directory '*'
+          mkdir /tmp/keys && (cd /tmp/keys && npm init -y >/dev/null && npm i --silent ethers@6)
+          (cd /tmp/keys && node -e '
+            const { HDNodeWallet, Wallet } = require("ethers"), fs = require("fs");
+            const w = HDNodeWallet.createRandom(undefined, "m/44\u0027/60\u0027/0\u0027");
+            fs.writeFileSync("env", ["NODE_ENV=production", "PORT=3000", "DB_HOST=127.0.0.1", "DB_NAME=allirun", "DB_USER=allirun", "DB_PASSWORD=test",
+              "APP_SECRET=ci-only-not-a-real-secret-0123456789", "CHAIN_ID=97", "BSC_RPC_URL=http://127.0.0.1:9", "DEPOSIT_XPUB=" + w.neuter().extendedKey, ""].join("\n"));
+            fs.writeFileSync("payout", ["PAYOUT_PRIVATE_KEY=" + Wallet.createRandom().privateKey, "DEPOSIT_MNEMONIC=" + w.mnemonic.phrase, ""].join("\n"));')
+          cp /tmp/keys/env .env && cp /tmp/keys/payout .env.payout
+      - name: It refuses to start next to a payout worker outside Docker
+        run: |
+          (exec -a "node src/workers/payouts.js" sleep 600) & old=$!
+          if sudo -E bash scripts/deploy-docker.sh; then echo "::error::it started a second payout worker"; exit 1; fi
+          test -z "$(docker ps -q --filter name=alliapp-)"
+          kill "$old"
+      - name: It deploys
+        run: sudo -E bash scripts/deploy-docker.sh
+      - name: Only the payouts container can see the keys
+        run: |
+          docker exec alliapp-payouts test -r /app/.env.payout
+          for c in web deposits; do
+            if docker exec "alliapp-$c" ls /app/.env.payout 2>/dev/null; then echo "::error::$c can see the keys"; exit 1; fi
+          done
+          test "$(docker exec alliapp-web id -u)" = 61001
+          test -z "$(docker run --rm --entrypoint sh "$(docker inspect -f '{{.Config.Image}}' alliapp-web)" -c 'ls -a /app | grep "^\.env" || true')"
+      - name: It restarts, backs up and writes the log
+        run: |
+          sudo -E bash scripts/deploy-docker.sh --restart
+          sudo -E bash scripts/deploy-docker.sh --backup
+          sudo sh -c 'gzip -t /tmp/backups/*.sql.gz && zcat /tmp/backups/*.sql.gz | grep -q schema_migrations && grep -q ": ok" /tmp/backups/deploy.log'

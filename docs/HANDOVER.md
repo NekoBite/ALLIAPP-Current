@@ -21,6 +21,8 @@ it here in the same pull request._
 | `allirun-payouts` | PM2 | Pays withdrawals, sends gas, sweeps deposits, moves funds to your treasury. The only process that holds a spending key |
 | Code | GitHub: `NekoBite/ALLIAPP-Current` (server, back office, the built site) and `NekoBite/alli-app` (the app) | Both private. The server folder is `/home/allirun.allicoin.io/app` |
 
+PM2 stays in use until the switch to Docker is done. That switch is prepared in [docker.md](docker.md).
+
 The platform's name is **ALLI APP**. "ALLI RUN" is only the walking feature; technical names (the PM2 processes, the
 database, `.env` variables) keep the old names on purpose.
 

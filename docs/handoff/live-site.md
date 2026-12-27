@@ -54,6 +54,7 @@ _Earlier notes (RPC and live deposits, 23 Nov) are under "Decisions already made
 - `/demo/` is the same app on sample data.
 - `/classic` is the old member page.
 - **admin.allicoin.io/admin/** is the back office, a single file: `public/admin/index.html`.
+- PM2 is still what runs the live site. The Docker files (`docker/`, `scripts/deploy-docker.sh`) are prepared, not in use: [docker.md](../docker.md).
 - The owner deploys with `scripts/deploy.sh` (README, "Updating the app"). Migrations run during
   the deploy.
 
