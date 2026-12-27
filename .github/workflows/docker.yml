@@ -73,3 +73,22 @@ jobs:
           $AS_ROOT bash scripts/deploy-docker.sh --restart
           $AS_ROOT bash scripts/deploy-docker.sh --backup
           sudo sh -c 'gzip -t /tmp/backups/*.sql.gz && zcat /tmp/backups/*.sql.gz | grep -q schema_migrations && grep -q ": ok" /tmp/backups/deploy.log'
+      - name: The backup can be restored
+        run: |
+          db() { mariadb -h 127.0.0.1 -uroot -proot --skip-ssl -N "$@"; }
+          db -e "CREATE DATABASE restored"
+          sudo sh -c 'zcat "$(ls -t /tmp/backups/*.sql.gz | head -1)"' | db restored
+          count() { db -e "SELECT COUNT(*) FROM information_schema.tables WHERE table_schema = '$1'"; }
+          echo "tables: $(count allirun) live, $(count restored) restored"
+          test "$(count allirun)" -gt 10 && test "$(count allirun)" = "$(count restored)"
+          test "$(db -e "SELECT COUNT(*) FROM allirun.schema_migrations")" = "$(db -e "SELECT COUNT(*) FROM restored.schema_migrations")"
+      - name: A broken version goes back by itself
+        run: |
+          good="$(docker inspect -f '{{.Config.Image}}' alliapp-web)"
+          echo 'throw new Error("broken on purpose");' | sudo tee src/server.js >/dev/null
+          sudo git -c user.name=ci -c user.email=ci@example.invalid commit -qam "Broken on purpose"
+          if $AS_ROOT bash scripts/deploy-docker.sh > /tmp/broken.txt 2>&1; then echo "::error::a broken version was accepted"; exit 1; fi
+          tail -n 25 /tmp/broken.txt
+          grep -q "is running again" /tmp/broken.txt
+          for c in web deposits payouts; do test "$(docker inspect -f '{{.State.Running}} {{.Config.Image}}' "alliapp-$c")" = "true $good"; done
+          curl -fsS http://127.0.0.1:3000/api/public/info | grep -q membershipPrice
