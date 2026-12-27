@@ -1,0 +1,94 @@
+name: Docker
+
+# Runs the real deploy script against a real MariaDB, with throwaway keys. Nothing here reaches the server.
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  deploy-test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    services:
+      mariadb:
+        image: mariadb:10.11
+        env:
+          MARIADB_ROOT_PASSWORD: root
+          MARIADB_DATABASE: allirun
+          MARIADB_USER: allirun
+          MARIADB_PASSWORD: test
+        ports: ["3306:3306"]
+        options: >-
+          --health-cmd="healthcheck.sh --connect --innodb_initialized"
+          --health-interval=5s --health-timeout=5s --health-retries=20
+    env:
+      DEPLOY_BRANCH: ci-test
+      BACKUP_DIR: /tmp/backups
+      # sudo no longer passes the environment on, so the settings are named here.
+      AS_ROOT: sudo DEPLOY_BRANCH=ci-test BACKUP_DIR=/tmp/backups
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Throwaway settings and keys
+        run: |
+          sudo apt-get update -qq && sudo apt-get install -y -qq mariadb-client
+          git checkout -q -B ci-test && git remote set-url origin "$PWD"
+          sudo git config --global --add safe.directory '*'
+          mkdir /tmp/keys && (cd /tmp/keys && npm init -y >/dev/null && npm i --silent ethers@6)
+          (cd /tmp/keys && node -e '
+            const { HDNodeWallet, Wallet } = require("ethers"), fs = require("fs");
+            const w = HDNodeWallet.createRandom(undefined, "m/44\u0027/60\u0027/0\u0027");
+            fs.writeFileSync("env", ["NODE_ENV=production", "PORT=3000", "DB_HOST=127.0.0.1", "DB_NAME=allirun", "DB_USER=allirun", "DB_PASSWORD=test",
+              "APP_SECRET=ci-only-not-a-real-secret-0123456789", "CHAIN_ID=97", "BSC_RPC_URL=http://127.0.0.1:9", "DEPOSIT_XPUB=" + w.neuter().extendedKey, ""].join("\n"));
+            fs.writeFileSync("payout", ["PAYOUT_PRIVATE_KEY=" + Wallet.createRandom().privateKey, "DEPOSIT_MNEMONIC=" + w.mnemonic.phrase, ""].join("\n"));')
+          cp /tmp/keys/env .env && cp /tmp/keys/payout .env.payout
+      - name: It refuses to start next to a payout worker outside Docker
+        run: |
+          (exec -a "node src/workers/payouts.js" sleep 600) & old=$!
+          if $AS_ROOT bash scripts/deploy-docker.sh > /tmp/refused.txt 2>&1; then echo "::error::it started a second payout worker"; exit 1; fi
+          cat /tmp/refused.txt
+          grep -q "still running outside Docker" /tmp/refused.txt || { echo "::error::it stopped, but for another reason"; exit 1; }
+          test -z "$(docker ps -q --filter name=alliapp-)"
+          kill "$old"
+      - name: It deploys
+        run: $AS_ROOT bash scripts/deploy-docker.sh
+      - name: Only the payouts container can see the keys
+        run: |
+          docker exec alliapp-payouts test -r /app/.env.payout
+          for c in web deposits; do
+            if docker exec "alliapp-$c" ls /app/.env.payout 2>/dev/null; then echo "::error::$c can see the keys"; exit 1; fi
+          done
+          test "$(docker exec alliapp-web id -u)" = 61001
+          test -z "$(docker run --rm --entrypoint sh "$(docker inspect -f '{{.Config.Image}}' alliapp-web)" -c 'ls -a /app | grep "^\.env" || true')"
+      - name: It restarts, backs up and writes the log
+        run: |
+          $AS_ROOT bash scripts/deploy-docker.sh --restart
+          $AS_ROOT bash scripts/deploy-docker.sh --backup
+          sudo sh -c 'gzip -t /tmp/backups/*.sql.gz && zcat /tmp/backups/*.sql.gz | grep -q schema_migrations && grep -q ": ok" /tmp/backups/deploy.log'
+      - name: The backup can be restored
+        run: |
+          db() { mariadb -h 127.0.0.1 -uroot -proot --skip-ssl -N "$@"; }
+          db -e "CREATE DATABASE restored"
+          sudo sh -c 'zcat "$(ls -t /tmp/backups/*.sql.gz | head -1)"' | db restored
+          count() { db -e "SELECT COUNT(*) FROM information_schema.tables WHERE table_schema = '$1'"; }
+          echo "tables: $(count allirun) live, $(count restored) restored"
+          test "$(count allirun)" -gt 10 && test "$(count allirun)" = "$(count restored)"
+          test "$(db -e "SELECT COUNT(*) FROM allirun.schema_migrations")" = "$(db -e "SELECT COUNT(*) FROM restored.schema_migrations")"
+      - name: A broken version goes back by itself
+        run: |
+          good="$(docker inspect -f '{{.Config.Image}}' alliapp-web)"
+          echo 'throw new Error("broken on purpose");' | sudo tee src/server.js >/dev/null
+          sudo git -c user.name=ci -c user.email=ci@example.invalid commit -qam "Broken on purpose"
+          if $AS_ROOT bash scripts/deploy-docker.sh > /tmp/broken.txt 2>&1; then echo "::error::a broken version was accepted"; exit 1; fi
+          tail -n 25 /tmp/broken.txt
+          grep -q "is running again" /tmp/broken.txt
+          for c in web deposits payouts; do test "$(docker inspect -f '{{.State.Running}} {{.Config.Image}}' "alliapp-$c")" = "true $good"; done
+          curl -fsS http://127.0.0.1:3000/api/public/info | grep -q membershipPrice

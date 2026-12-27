@@ -697,6 +697,8 @@ Commands that change money or members **show what they would do first and change
 
 ### Deploying and the three processes
 
+The live site runs on PM2. Moving it to Docker is prepared but not done: see [docs/docker.md](docs/docker.md).
+
 | What | Command |
 |---|---|
 | See what a deploy would bring (changes nothing) | `scripts/deploy.sh --dry-run` |

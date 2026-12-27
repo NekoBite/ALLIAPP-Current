@@ -1,0 +1,57 @@
+# Started by scripts/deploy-docker.sh, which sets ALLI_NAME, ALLI_TAG and ALLI_DIR. Do not start it by hand.
+name: ${ALLI_NAME:?run scripts/deploy-docker.sh}
+
+x-app: &app
+  image: alliapp:${ALLI_TAG:?run scripts/deploy-docker.sh}
+  # The app and MariaDB keep talking over 127.0.0.1, and port 3000 stays closed to the internet.
+  network_mode: host
+  restart: unless-stopped
+  init: true
+  user: "61001:61001"
+  read_only: true
+  tmpfs: [/tmp]
+  cap_drop: [ALL]
+  security_opt: ["no-new-privileges:true"]
+  stop_grace_period: 30s
+  logging:
+    driver: json-file
+    options: { max-size: 10m, max-file: "5" }
+
+x-env: &env
+  type: bind
+  source: ${ALLI_DIR:?run scripts/deploy-docker.sh}/.env
+  target: /app/.env
+  read_only: true
+  bind: { create_host_path: false }
+
+services:
+  web:
+    <<: *app
+    container_name: ${ALLI_NAME}-web
+    command: ["node", "src/server.js"]
+    mem_limit: 1g
+    volumes:
+      - *env
+
+  deposits:
+    <<: *app
+    container_name: ${ALLI_NAME}-deposits
+    command: ["node", "src/workers/deposits.js"]
+    mem_limit: 512m
+    volumes:
+      - *env
+
+  # The only container that can see the hot wallet key and the deposit seed.
+  payouts:
+    <<: *app
+    container_name: ${ALLI_NAME}-payouts
+    command: ["node", "--env-file=.env.payout", "src/workers/payouts.js"]
+    group_add: ["61002"]
+    mem_limit: 512m
+    volumes:
+      - *env
+      - type: bind
+        source: ${ALLI_DIR}/.env.payout
+        target: /app/.env.payout
+        read_only: true
+        bind: { create_host_path: false }
