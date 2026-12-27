@@ -89,10 +89,12 @@ backup() {
   say "Backing up the database"
   cnf="$(mktemp)"
   # The login goes through a private file, never the command line.
+  # Newer dump tools insist on TLS. A database on this same machine usually has none, and nothing leaves the machine.
   in_app "$tag" node -e '
     require("dotenv").config({ quiet: true });
     const e = process.env, q = (v) => "\"" + String(v).replace(/\\/g, "\\\\").replace(/"/g, "\\\"") + "\"";
-    console.log(["[client]", "user=" + q(e.DB_USER), "password=" + q(e.DB_PASSWORD || ""), "host=" + q(e.DB_HOST || "127.0.0.1"), "port=" + (e.DB_PORT || 3306)].join("\n"));' > "$cnf" \
+    console.log(["[client]", "user=" + q(e.DB_USER), "password=" + q(e.DB_PASSWORD || ""), "host=" + q(e.DB_HOST || "127.0.0.1"), "port=" + (e.DB_PORT || 3306),
+      ...(["127.0.0.1", "localhost"].includes(e.DB_HOST || "127.0.0.1") ? ["loose-skip-ssl"] : [])].join("\n"));' > "$cnf" \
     || { rm -f "$cnf"; die "could not read the database login"; }
   db="$(in_app "$tag" node -e 'require("dotenv").config({ quiet: true }); process.stdout.write(process.env.DB_NAME || "")')"
   [ -n "$db" ] || { rm -f "$cnf"; die "DB_NAME is not set in .env"; }
